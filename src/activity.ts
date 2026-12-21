@@ -47,9 +47,9 @@ export function dailyReviews(
   return counts;
 }
 
-function previousDay(date: string) {
+export function offsetDay(date: string, days: number) {
   const day = new Date(date);
-  day.setUTCDate(day.getUTCDate() - 1);
+  day.setUTCDate(day.getUTCDate() + days);
   return dateKey(day);
 }
 
@@ -61,11 +61,11 @@ export function studyStreaks(counts: ReadonlyMap<string, number>, today: string)
   for (const date of activeDays) {
     if (date > today) break;
     if (!counts.get(date)) continue;
-    run = latest === previousDay(date) ? run + 1 : 1;
+    run = latest === offsetDay(date, -1) ? run + 1 : 1;
     longest = Math.max(longest, run);
     latest = date;
   }
-  const current = latest === today || latest === previousDay(today) ? run : 0;
+  const current = latest === today || latest === offsetDay(today, -1) ? run : 0;
   return { current, longest };
 }
 

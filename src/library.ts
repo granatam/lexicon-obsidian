@@ -29,7 +29,7 @@ export interface Store {
   replace(path: string, expected: string, next: string): Promise<void>;
 }
 const settings = "Flashcards/Profile.md";
-export type Item = { card: Card; state?: State; history: string; lastId?: string };
+export type Item = { card: Card; state?: State; reviews: readonly Review[]; lastId?: string };
 type DeckStudy = {
   deck: Deck;
   items: Item[];
@@ -37,6 +37,7 @@ type DeckStudy = {
   newToday: number;
   reviewedToday: number;
 };
+type RatedActivity = ActivityReview & { readonly rating: Grade; readonly first: boolean };
 export type Library = {
   profile: Profile;
   decks: Deck[];
@@ -44,7 +45,7 @@ export type Library = {
   warnings: number;
   reviewedToday: number;
   study: Map<string, DeckStudy>;
-  activity: readonly ActivityReview[];
+  activity: readonly RatedActivity[];
 };
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 export function queue(lib: Library, at: number, deckId: string) {
@@ -122,7 +123,7 @@ export async function load(store: Store, at: number): Promise<Library | null> {
     ]),
   );
   const byId = new Map(cards.map((c) => [c.id, c]));
-  const activity: ActivityReview[] = [];
+  const activity: RatedActivity[] = [];
   const items: Item[] = [];
   for (const [id, group] of groups) {
     group.sort((a, b) => Date.parse(a.ratedAt) - Date.parse(b.ratedAt) || cmp(a.id, b.id));
@@ -132,7 +133,13 @@ export async function load(store: Store, at: number): Promise<Library | null> {
     for (const [index, event] of group.entries()) {
       const ratedAt = Date.parse(event.ratedAt);
       const date = localDay(p.day, ratedAt);
-      activity.push({ ratedAt, date, deckId: card?.deck });
+      activity.push({
+        ratedAt,
+        date,
+        deckId: card?.deck,
+        rating: event.rating,
+        first: index === 0,
+      });
       if (skewed || date !== today) continue;
       reviewedToday++;
       if (bucket) {
@@ -153,8 +160,7 @@ export async function load(store: Store, at: number): Promise<Library | null> {
       if (e.previousEventId !== (group[index - 1]?.id ?? null)) warnings++;
       state = apply(fsrs, e.directionId, state, e.rating, Date.parse(e.ratedAt));
     }
-    if (bucket)
-      items.push({ card, state, history: JSON.stringify(group), lastId: group.at(-1)?.id });
+    if (bucket) items.push({ card, state, reviews: group, lastId: group.at(-1)?.id });
   }
   for (const card of cards) {
     if (card.archived) continue;
@@ -164,7 +170,7 @@ export async function load(store: Store, at: number): Promise<Library | null> {
       continue;
     }
     bucket.cardCount++;
-    if (!groups.has(card.id)) items.push({ card, history: "" });
+    if (!groups.has(card.id)) items.push({ card, reviews: [] });
   }
   items.sort(
     (a, b) =>
@@ -181,7 +187,11 @@ export async function load(store: Store, at: number): Promise<Library | null> {
   return { profile: p, decks, items, warnings, reviewedToday, study, activity };
 }
 export function same(a: Item, b: Item | undefined) {
-  return b?.card.raw === a.card.raw && a.history === b.history;
+  return (
+    b?.card.raw === a.card.raw &&
+    a.reviews.length === b.reviews.length &&
+    JSON.stringify(a.reviews) === JSON.stringify(b.reviews)
+  );
 }
 export class Service {
   private saving = false;

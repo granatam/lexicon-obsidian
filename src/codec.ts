@@ -144,12 +144,23 @@ export function note(path: string, raw: string) {
     };
   }
   check(path.startsWith("Flashcards/Cards/") && f.pf_type === "flashcard" && f.kind === "basic");
+  // These optional fields were previously ignored. Only expose values in the documented
+  // shapes so older cards with other user-defined values still load and round-trip.
+  const optional = (value: unknown) =>
+    typeof value === "string" && value.trim() ? value : undefined;
+  const tags = Array.isArray(f.tags)
+    ? f.tags.filter((tag): tag is string => typeof tag === "string" && !!tag.trim())
+    : [];
   return {
     type: "card" as const,
     id,
     deck: uuid(f.deck_id),
     front: text(f.front),
     back: text(f.back),
+    category: optional(f.category),
+    tags,
+    example: optional(f.example),
+    exampleTranslation: optional(f.example_translation),
     created: instant(f.created_at),
     archived,
     path,

@@ -77,7 +77,10 @@ it("preserves unknown fields, body and schedule after rename; protects external 
   await service.commit(item, event);
   const card = item.card;
   const raw =
-    card.raw.replace("pf_schema:", "custom: [one, two]\npf_schema:") + "# Private\n[[Link]]\n";
+    card.raw.replace(
+      "pf_schema:",
+      "custom: [one, two]\ntags: legacy scalar\ncategory: [old]\npf_schema:",
+    ) + "# Private\n[[Link]]\n";
   data.set(card.path, raw);
   await expect(service.card(deck, "a", "b", card)).rejects.toThrow("changed");
   expect(data.get(card.path)).toBe(raw);
@@ -88,6 +91,10 @@ it("preserves unknown fields, body and schedule after rename; protects external 
   await service.card(deck, "a\n---\nb", "yes", latest.card);
   const result = (await service.scan())!.items[0];
   expect(result.card.raw).toContain("custom: [ one, two ]");
+  expect(result.card.raw).toContain("tags: legacy scalar");
+  expect(result.card.raw).toContain("category: [ old ]");
+  expect(result.card.tags).toEqual([]);
+  expect(result.card.category).toBeUndefined();
   expect(result.card.raw.endsWith("# Private\n[[Link]]\n")).toBe(true);
   expect(result.card.id).toBe(card.id);
   expect(result.state).toEqual(latest.state);
@@ -102,6 +109,7 @@ it("replays concurrent events by instant then UUID, deduplicates, blocks conflic
   const lib = (await service.scan())!;
   expect(lib.items[0].state?.reps).toBe(2);
   expect(lib.items[0].lastId).toBe(other.id);
+  expect(lib.items[0].reviews.map((review) => review.id)).toEqual([event.id, other.id]);
   expect(lib.warnings).toBe(2);
   store.paths = () => [...data.keys()].reverse();
   expect((await service.scan())!.items).toEqual(lib.items);

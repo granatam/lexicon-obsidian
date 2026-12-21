@@ -93,6 +93,7 @@ try {
   await click("Save card");
   await click("la ventana");
   await page.getByRole("heading", { name: "la ventana" }).waitFor();
+  await page.locator(".card-markdown").getByText("окно").waitFor();
   assert.equal(await page.getByRole("table").isVisible(), false);
   await fit();
   await click("Edit");

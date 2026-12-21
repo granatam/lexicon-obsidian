@@ -2,6 +2,7 @@
   import { onMount, tick } from "svelte";
   import { queue, same, type Item, type Library, type Service } from "./library";
   import { Problem, type Card, type Review } from "./codec";
+  import CardMarkdown from "./CardMarkdown.svelte";
   import { ratings, type Grade } from "./scheduler";
   interface Props {
     service: Service;
@@ -492,7 +493,7 @@
           </header>
           <div class="inspector-body">
             <h2 tabindex="-1">{detail.card.front}</h2>
-            <p class="definition">{detail.card.back}</p>
+            <div class="definition"><CardMarkdown source={detail.card.back} /></div>
             <dl class="facts">
               <dt>Deck</dt>
               <dd>{deckNames.get(detail.card.deck)}</dd>

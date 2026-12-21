@@ -69,7 +69,9 @@ const options = {
           const notices = [];
           for (const root of [...modules].sort()) {
             const pkg = JSON.parse(await readFile(root + "/package.json", "utf8"));
-            const license = (await readdir(root)).find((f) => /^license(\.txt|\.md)?$/i.test(f));
+            const license = (await readdir(root)).find((f) =>
+              /^license(?:-mit)?(\.txt|\.md)?$/i.test(f),
+            );
             if (!license) throw Error("Missing license for " + pkg.name);
             notices.push(
               `${pkg.name}@${pkg.version} (${pkg.license})\n${await readFile(root + "/" + license, "utf8")}`,
