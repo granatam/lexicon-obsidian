@@ -19,6 +19,7 @@ import {
   type Review,
 } from "./codec";
 import { apply, engine, ratings, type Grade, type State } from "./scheduler";
+import { localDay, type ActivityReview } from "./activity";
 
 export interface Store {
   paths(): string[];
@@ -32,6 +33,7 @@ export type Item = { card: Card; state?: State; history: string; lastId?: string
 type DeckStudy = {
   deck: Deck;
   items: Item[];
+  cardCount: number;
   newToday: number;
   reviewedToday: number;
 };
@@ -40,7 +42,9 @@ export type Library = {
   decks: Deck[];
   items: Item[];
   warnings: number;
+  reviewedToday: number;
   study: Map<string, DeckStudy>;
+  activity: readonly ActivityReview[];
 };
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 export function queue(lib: Library, at: number, deckId: string) {
@@ -109,27 +113,38 @@ export async function load(store: Store, at: number): Promise<Library | null> {
     group.push(event);
     groups.set(key, group);
   }
-  const today = p.day.format(at);
+  const today = localDay(p.day, at);
+  let reviewedToday = 0;
   const study = new Map<string, DeckStudy>(
-    decks.map((deck) => [deck.id, { deck, items: [], newToday: 0, reviewedToday: 0 }]),
+    decks.map((deck) => [
+      deck.id,
+      { deck, items: [], cardCount: 0, newToday: 0, reviewedToday: 0 },
+    ]),
   );
   const byId = new Map(cards.map((c) => [c.id, c]));
+  const activity: ActivityReview[] = [];
   const items: Item[] = [];
   for (const [id, group] of groups) {
     group.sort((a, b) => Date.parse(a.ratedAt) - Date.parse(b.ratedAt) || cmp(a.id, b.id));
     const card = byId.get(id);
-    if (!card || Date.parse(group[group.length - 1].ratedAt) > at + 300000) {
+    const skewed = Date.parse(group[group.length - 1].ratedAt) > at + 300000;
+    const bucket = card && study.get(card.deck);
+    for (const [index, event] of group.entries()) {
+      const ratedAt = Date.parse(event.ratedAt);
+      const date = localDay(p.day, ratedAt);
+      activity.push({ ratedAt, date, deckId: card?.deck });
+      if (skewed || date !== today) continue;
+      reviewedToday++;
+      if (bucket) {
+        bucket.reviewedToday++;
+        if (index === 0) bucket.newToday++;
+      }
+    }
+    if (skewed) {
       warnings++;
       continue;
     }
-    const bucket = study.get(card.deck);
-    if (bucket) {
-      if (p.day.format(Date.parse(group[0].ratedAt)) === today) bucket.newToday++;
-      for (const event of group) {
-        if (p.day.format(Date.parse(event.ratedAt)) === today) bucket.reviewedToday++;
-      }
-    }
-    if (card.archived) {
+    if (!card || card.archived) {
       warnings++;
       continue;
     }
@@ -143,10 +158,12 @@ export async function load(store: Store, at: number): Promise<Library | null> {
   }
   for (const card of cards) {
     if (card.archived) continue;
-    if (!study.has(card.deck)) {
+    const bucket = study.get(card.deck);
+    if (!bucket) {
       warnings++;
       continue;
     }
+    bucket.cardCount++;
     if (!groups.has(card.id)) items.push({ card, history: "" });
   }
   items.sort(
@@ -161,7 +178,7 @@ export async function load(store: Store, at: number): Promise<Library | null> {
   );
   for (const item of items) study.get(item.card.deck)?.items.push(item);
   decks.sort((a, b) => a.name.localeCompare(b.name));
-  return { profile: p, decks, items, warnings, study };
+  return { profile: p, decks, items, warnings, reviewedToday, study, activity };
 }
 export function same(a: Item, b: Item | undefined) {
   return b?.card.raw === a.card.raw && a.history === b.history;

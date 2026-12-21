@@ -1,6 +1,7 @@
 import { it, expect } from "vitest";
 import { Service, queue, load, type Store } from "../../src/library";
 import { Problem, eventNote } from "../../src/codec";
+import { dailyReviews, localDay, studyStreaks } from "../../src/activity";
 
 async function setup() {
   let time = Date.parse("2026-03-08T06:59:30.000Z");
@@ -194,6 +195,66 @@ it("limits repeat answers independently and retains due and reviewed counts", as
   lib = (await service.scan())!;
   expect(queue(lib, service.now(), deck).due).toHaveLength(1);
   expect(queue(lib, service.now(), deck).reviewedToday).toBe(0);
+});
+
+it("keeps completed reviews in global daily totals when the source card is missing", async () => {
+  const { service, data, deck, item, event, advance } = await setup();
+  await service.commit(item, event);
+  data.set("Flashcards/Reviews/duplicate.md", eventNote(event));
+  let lib = (await service.scan())!;
+  expect(lib.reviewedToday).toBe(1);
+  expect(lib.study.get(deck)).toMatchObject({ cardCount: 1, reviewedToday: 1 });
+
+  data.delete(item.card.path);
+  lib = (await service.scan())!;
+  expect(lib.reviewedToday).toBe(1);
+  expect(lib.study.get(deck)).toMatchObject({ cardCount: 0, reviewedToday: 0 });
+
+  advance(24 * 60 * 60000);
+  expect((await service.scan())!.reviewedToday).toBe(0);
+});
+
+it("derives activity from committed unique reviews and follows current deck membership", async () => {
+  const { service, data, deck, item, event } = await setup();
+  const english = await service.deck("English");
+  const count = async (deckId?: string) => {
+    const lib = (await service.scan())!;
+    return dailyReviews(lib.activity, service.now(), "2025-09-08", deckId).get("2026-03-08") ?? 0;
+  };
+  expect(await count()).toBe(0);
+  await service.commit(item, event);
+  data.set("Flashcards/Reviews/duplicate.md", eventNote(event));
+  expect(await count()).toBe(1);
+  expect(await count(deck)).toBe(1);
+  expect(await count(english)).toBe(0);
+
+  const { path, raw } = item.card;
+  data.set(path, raw.replace(`deck_id: ${deck}`, `deck_id: ${english}`));
+  expect(await count(deck)).toBe(0);
+  expect(await count(english)).toBe(1);
+  data.delete(path);
+  expect(await count(english)).toBe(0);
+  expect(await count()).toBe(1);
+});
+
+it("derives independent global and deck streaks from completed reviews", async () => {
+  const { service, item, event, advance } = await setup();
+  await service.commit(item, event);
+  const english = await service.deck("English");
+  await service.card(english, "window", "окно");
+
+  const now = advance(24 * 60 * 60000);
+  const before = (await service.scan())!;
+  const englishItem = before.items.find(({ card }) => card.deck === english)!;
+  await service.commit(englishItem, service.prepare(before, englishItem, "good", service.id()));
+
+  const after = (await service.scan())!;
+  const today = localDay(after.profile.day, now);
+  const streaks = (deckId?: string) =>
+    studyStreaks(dailyReviews(after.activity, now, undefined, deckId), today);
+  expect(streaks()).toEqual({ current: 2, longest: 2 });
+  expect(streaks(item.card.deck)).toEqual({ current: 1, longest: 1 });
+  expect(streaks(english)).toEqual({ current: 1, longest: 1 });
 });
 
 it("loads old settings and history unchanged when a deck overrides or clears its limits", async () => {
