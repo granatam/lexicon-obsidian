@@ -15,6 +15,7 @@ import {
   readDeletedWords,
   readEvent,
   readUndo,
+  renameNote,
   review,
   text,
   undoNote,
@@ -412,14 +413,7 @@ export class Service {
       )
         throw new Problem("changed");
 
-      // Keep history attributable after the card notes move to the trash.
-      for (let offset = 0; offset < current.words.length; offset += 1000) {
-        const words = current.words.slice(offset, offset + 1000).map(({ id }) => id);
-        await this.store.create(
-          `${deletedWordsFolder}${uuid(this.id())}.md`,
-          markdown({ pf_type: "deleted_words", language: plan.code, words }),
-        );
-      }
+      await this.recordDeletedWords(current.words, plan.code);
       // Remove words before their topics so a failed trash operation leaves the rest reachable.
       for (const { path, raw } of pending) await this.store.trash(path, raw);
       if (isBuiltInLanguage(plan.code) && !lib.profile.hiddenLanguages.has(plan.code)) {
@@ -432,6 +426,52 @@ export class Service {
     } finally {
       this.deleting = false;
     }
+  }
+  private async recordDeletedWords(cards: readonly Card[], language: string) {
+    for (let offset = 0; offset < cards.length; offset += 1000) {
+      const words = cards.slice(offset, offset + 1000).map(({ id }) => id);
+      await this.store.create(
+        `${deletedWordsFolder}${uuid(this.id())}.md`,
+        markdown({ pf_type: "deleted_words", language, words }),
+      );
+    }
+  }
+  async deleteVocabulary(expected: Card | Deck, words: readonly Card[]) {
+    if (this.deleting || this.saving || this.libraryWrites) throw new Problem("busy");
+    this.deleting = true;
+    try {
+      const lib = await this.scan();
+      check(lib);
+      const deck = lib.allDecks.find(
+        (d) => d.id === (expected.type === "deck" ? expected.id : expected.deck),
+      );
+      const current = lib.cards.filter((card) =>
+        expected.type === "deck" ? card.deck === expected.id : card.id === expected.id,
+      );
+      const before = new Map(words.map((card) => [card.path, card.raw]));
+      if (
+        !deck ||
+        (expected.type === "deck" && deck.raw !== expected.raw) ||
+        current.length !== before.size ||
+        current.some((card) => before.get(card.path) !== card.raw)
+      )
+        throw new Problem("changed");
+      await this.recordDeletedWords(current, deck.language ?? "");
+      for (const card of current) await this.store.trash(card.path, card.raw);
+      if (expected.type === "deck") await this.store.trash(deck.path, deck.raw);
+    } finally {
+      this.deleting = false;
+    }
+  }
+  async renameTopic(deck: Deck, name: string) {
+    return this.writeLibrary(async () => {
+      const lib = await this.scan();
+      check(lib);
+      const key = name.trim().normalize().toLowerCase();
+      if (lib.decks.some((d) => d.id !== deck.id && d.name.normalize().toLowerCase() === key))
+        throw new Problem("duplicate");
+      await this.store.replace(deck.path, deck.raw, renameNote(deck.raw, name, deck));
+    });
   }
   async moveDeck(deck: Deck, language: string) {
     return this.writeLibrary(() =>

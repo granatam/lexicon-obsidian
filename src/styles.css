@@ -9,7 +9,8 @@
   overflow: hidden;
 }
 
-.pf {
+.pf-host > .pf,
+.pf.dialog-body {
   /* Map the plugin's roles to Obsidian's theme. System colors support the standalone view. */
   --surface: var(--background-primary, Canvas);
   --sidebar: var(--background-secondary, var(--surface));
@@ -53,14 +54,16 @@
   container-type: inline-size;
   min-width: 0;
   min-height: 0;
-  display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   background: var(--surface);
   color: var(--ink);
   font-family: var(--font-interface, system-ui, sans-serif);
   font-size: max(14px, var(--font-ui-small, 14px));
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+.pf-host > .pf {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 }
 @supports (color: color-mix(in srgb, black, white)) {
   .pf {
@@ -102,7 +105,9 @@
 }
 
 /* Controls and interaction states */
-.pf-host .pf :is(button, input:not(:where([type="checkbox"])), textarea, select) {
+:is(.pf-host, .lexicon-dialog)
+  .pf
+  :is(button, input:not(:where([type="checkbox"])), textarea, select) {
   font: inherit;
   color: inherit;
   border: 1px solid var(--line);
@@ -111,7 +116,7 @@
   min-width: 0;
   max-width: 100%;
 }
-.pf-host .pf :is(input:not(:where([type="checkbox"])), textarea, select) {
+:is(.pf-host, .lexicon-dialog) .pf :is(input:not(:where([type="checkbox"])), textarea, select) {
   font-size: max(1em, var(--font-ui-small, 14px));
   height: auto;
   min-height: var(--control);
@@ -388,17 +393,7 @@
 .pf .library-header > .topic-back {
   margin-block-end: var(--space-12);
 }
-.pf
-  .library
-  > :is(
-    header,
-    .page-grid,
-    .section-content,
-    .dictionary-tools,
-    .dictionary-list,
-    .dictionary-more,
-    .empty
-  ) {
+.pf .library > :is(header, .page-grid, .section-content, .topic-vocabulary, .empty) {
   width: min(100%, var(--page-width));
   margin-inline: auto;
 }
@@ -630,10 +625,19 @@
 .pf .topic-study {
   padding-bottom: 0;
 }
+.pf button.words-toggle {
+  justify-content: flex-start;
+  padding-inline: var(--space-4);
+  text-align: start;
+  font-weight: inherit;
+}
+.pf .words-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
 .pf .dictionary-tools .searchbar {
   padding-block-start: var(--space-8);
 }
-.pf .library > .empty {
+.pf :is(.library, .topic-vocabulary) > .empty {
   padding: var(--space-16) var(--gutter);
 }
 
@@ -891,7 +895,7 @@
 .pf .progress-track::-moz-progress-bar {
   background: var(--chart-fill);
 }
-/* Feedback and in-pane confirmation */
+/* Feedback and dialogs */
 .pf .problem {
   --notice-rule: var(--error);
 }
@@ -1002,13 +1006,37 @@
 .pf .editor select {
   height: var(--control);
 }
-.pf .confirmation {
-  justify-self: center;
-  width: min(100%, 28rem);
-  padding: clamp(var(--space-16), 4cqi, var(--space-24));
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--sidebar);
+.lexicon-dialog .modal {
+  width: min(36rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.lexicon-dialog .modal-content {
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.is-mobile .lexicon-dialog .modal {
+  width: 100%;
+  max-height: min(100%, 100dvh);
+}
+.pf.dialog-body {
+  display: grid;
+  gap: var(--space-16);
+}
+.pf.dialog-body h2 {
+  padding-inline-end: var(--space-32);
+}
+.pf.dialog-body form > .field {
+  width: 100%;
+}
+@media (pointer: coarse), (max-width: 600px) {
+  .lexicon-dialog .pf :is(input, textarea, select) {
+    font-size: max(16px, 1em);
+  }
 }
 .pf .study-launch {
   flex-wrap: nowrap;

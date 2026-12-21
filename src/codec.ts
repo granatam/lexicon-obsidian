@@ -114,7 +114,10 @@ const legacyLanguageNames = new Map([
   ["испанский", "es"],
 ]);
 function deckLanguage(name: string, frontLanguage: unknown) {
-  if (typeof frontLanguage === "string" && frontLanguage.trim()) return languageCode(frontLanguage);
+  if (typeof frontLanguage === "string" && frontLanguage.trim()) {
+    const code = languageCode(frontLanguage);
+    return code === "und" ? undefined : code;
+  }
   // Old deck notes had no language field. Only infer from a recognizable title prefix.
   const firstWord = name
     .trim()
@@ -122,6 +125,12 @@ function deckLanguage(name: string, frontLanguage: unknown) {
     .toLowerCase()
     .split(/[^\p{L}]+/u, 1)[0];
   return legacyLanguageNames.get(firstWord);
+}
+export function renameNote(raw: string, name: string, deck: Deck) {
+  const { doc, body } = parse(raw);
+  doc.set("name", text(name.trim(), 160));
+  doc.set("front_language", deck.language ?? "und");
+  return `---\n${doc.toString({ lineWidth: 0 })}---\n${body}`;
 }
 export function editDeckLanguage(raw: string, code: string) {
   const { doc, fields, body } = parse(raw);
@@ -157,7 +166,7 @@ export function readDeletedWords(raw: string) {
   check(
     fields.pf_type === "deleted_words" &&
       typeof language === "string" &&
-      languageCode(language) === language,
+      (language === "" || languageCode(language) === language),
   );
   check(Array.isArray(words));
   return { language, words: words.map(uuid) };

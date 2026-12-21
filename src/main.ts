@@ -58,7 +58,8 @@ function vaultStore(vault: Vault): Store {
     },
     async replace(path, expected, next) {
       check(
-        (safe(path) === "Flashcards/Profile.md" || /^Flashcards\/(Cards|Decks)\//.test(path)) &&
+        (safe(path) === "Flashcards/Profile.md" ||
+          /^Flashcards\/(Cards|Decks|Languages)\//.test(path)) &&
           new TextEncoder().encode(next).length <= 262144,
       );
       const f = file(path);
@@ -121,6 +122,7 @@ class FlashView extends ItemView {
         target,
         props: {
           service: this.service,
+          app: this.app,
           studyPreferences: this.studyPreferences,
           target,
         },

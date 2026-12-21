@@ -7,6 +7,7 @@ const bundle = await readFile(dir + "main.js", "utf8");
 const browser = await webkit.launch();
 try {
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, timezoneId: "UTC" });
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.clock.install({ time: new Date("2026-01-15T12:00:00Z") });
   page.setDefaultTimeout(5000);
   const errors = [];
@@ -18,6 +19,10 @@ try {
       input[type=checkbox] { appearance: none; width: 16px; height: 16px; padding: 0; }
       input[type=checkbox]:checked { background-color: #6253bf; }
       input[type=checkbox]:checked:hover { background-color: #5545ae; }
+      .modal-container { padding: 0; border: 0; width: 100%; max-width: 100%; max-height: 100%; background: transparent; }
+      .modal-container::backdrop { background: #0008; }
+      .modal { margin: auto; position: relative; padding: 20px; background: white; }
+      .modal-close-button { position: absolute; right: 4px; top: 4px; }
       kbd { background: black; }`,
   });
   await page.addStyleTag({ path: dir + "styles.css" });
@@ -112,11 +117,36 @@ try {
       registerEvent() {}
       registerDomEvent() {}
     }
+    class Modal {
+      constructor() {
+        this.containerEl = document.createElement("dialog");
+        this.containerEl.className = "modal-container";
+        this.containerEl.innerHTML = `<div class="modal"><button class="modal-close-button">×</button>
+          <div class="modal-title"></div><div class="modal-content"></div></div>`;
+        this.modalEl = this.containerEl.firstElementChild;
+        this.titleEl = this.modalEl.querySelector(".modal-title");
+        this.contentEl = this.modalEl.querySelector(".modal-content");
+        this.modalEl.querySelector("button").onclick = () => this.close();
+        this.containerEl.oncancel = (event) => {
+          event.preventDefault();
+          this.close();
+        };
+      }
+      open() {
+        document.body.append(this.containerEl);
+        this.containerEl.showModal();
+      }
+      close() {
+        this.containerEl.close();
+        this.containerEl.remove();
+      }
+    }
     window.module = { exports: {} };
     window.require = () => ({
       Plugin,
       ItemView,
       TFolder,
+      Modal,
       setTooltip: (el, text) => (el.dataset.hostTooltip = text),
     });
     window.vault = vault;
@@ -186,6 +216,11 @@ try {
     });
   const refresh = () => host.evaluate((el) => el.dispatchEvent(new CustomEvent("pf-refresh")));
   const openTopic = (name) => page.locator(".topic-link").filter({ hasText: name }).click();
+  const wordsToggle = () => page.getByRole("button", { name: /^Words [\d,]+ words?$/ });
+  async function expandWords() {
+    if ((await wordsToggle().getAttribute("aria-expanded")) === "false")
+      await wordsToggle().click();
+  }
   async function addTopic(name) {
     await button("Add topic").click();
     await page.getByLabel("Topic name").fill(name);
@@ -199,6 +234,7 @@ try {
     for (const [label, value] of Object.entries(details))
       await page.getByLabel(label, { exact: true }).fill(value);
     await button("Add word").click();
+    await expandWords();
     await text(word);
   }
   async function start(name) {
@@ -256,6 +292,7 @@ try {
   await heading("French");
   await answerCount(0);
   await page.getByLabel("Language options").click();
+  assert.equal(await button("Rename language").count(), 0);
   await button("Delete language").click();
   await heading("Delete French?");
   await button("Delete language").click();
@@ -272,6 +309,8 @@ try {
 
   await openLanguage("English");
   await addTopic("Greetings");
+  assert.equal(await wordsToggle().getAttribute("aria-expanded"), "false");
+  assert.equal(await page.getByRole("searchbox", { name: "Search vocabulary" }).count(), 0);
   await addWord("window", "an opening in a wall");
   await openLanguage("Spanish");
   await addTopic("Food & drinks");
@@ -361,10 +400,23 @@ try {
   await openLanguage("Spanish");
   await openTopic("Food & drinks");
   await heading("Food & drinks");
+  await expandWords();
   const card = (await markdown("Flashcards/Cards/")).find(({ raw }) =>
     raw.includes("Café con leche"),
   );
   const originalRatings = await ratings();
+  await button("Edit el café").click();
+  await page.getByRole("dialog", { name: "Edit word" }).waitFor();
+  assert.equal(await host.locator("h1").textContent(), " Food & drinks");
+  await page.getByLabel("Meaning or answer").fill("draft translation");
+  await page.keyboard.press("Escape");
+  await heading("Discard changes?");
+  await button("Stay").click();
+  assert.equal(await page.getByLabel("Meaning or answer").inputValue(), "draft translation");
+  await button("Close dialog").click();
+  await button("Leave").click();
+  assert(await button("Edit el café").evaluate((el) => el === document.activeElement));
+  assert.deepEqual(await markdown(card.path), [card]);
   await button("Edit el café").click();
   await page.getByLabel("Meaning or answer").fill("coffee with milk");
   await button("Save changes").click();
@@ -467,6 +519,7 @@ try {
   await reload();
   await openLanguage("French");
   await openTopic("Phrases");
+  await expandWords();
   assert.equal(await page.locator(".dictionary-list li").count(), 2);
 
   // Obsidian pane width can change independently of the desktop window.
@@ -563,6 +616,7 @@ try {
   });
   await refresh();
   await text("2,003 words");
+  await expandWords();
   const words = page.getByRole("list", { name: "Words" });
   assert.equal(await words.getByRole("listitem").count(), 50);
   const firstWord = await words.locator(".dictionary-word").first().innerText();
@@ -573,6 +627,10 @@ try {
   const topicSearch = page.getByRole("searchbox", { name: "Search vocabulary" });
   await topicSearch.fill("CAFE\u0301 HELADO");
   await text("Matches: 1 of 2003");
+  await wordsToggle().click();
+  assert.equal(await topicSearch.count(), 0);
+  await expandWords();
+  assert.equal(await topicSearch.inputValue(), "CAFE\u0301 HELADO");
   await words.locator(".word-row").click();
   await words.locator(".word-details strong").getByText("café helado", { exact: true }).waitFor();
   await text("An iced coffee, please.");
@@ -629,6 +687,7 @@ try {
   await button("Cancel").click();
   await heading("English");
   await openTopic("Greetings");
+  await expandWords();
   await text("window");
   await openLanguage("English");
   await page.getByLabel("Language options").click();

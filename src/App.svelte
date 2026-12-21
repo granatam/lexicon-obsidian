@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { setTooltip } from "obsidian";
+  import { setTooltip, type App as ObsidianApp } from "obsidian";
   import {
     builtInLanguageCodes,
     languageDeletion,
@@ -26,6 +26,7 @@
   import ActivityHeatmap from "./ActivityHeatmap.svelte";
   import CardMarkdown from "./CardMarkdown.svelte";
   import ContextMenu from "./ContextMenu.svelte";
+  import Dialog from "./Dialog.svelte";
   import ProgressMeter from "./ProgressMeter.svelte";
   import {
     answerHint,
@@ -49,6 +50,7 @@
     type VocabularyFilters,
   } from "./vocabulary";
   interface Props {
+    app: ObsidianApp;
     service: Service;
     studyPreferences: {
       read: () => Promise<SessionOptions>;
@@ -57,11 +59,11 @@
     target: HTMLElement;
   }
 
-  let { service, studyPreferences, target }: Props = $props();
+  let { app, service, studyPreferences, target }: Props = $props();
   const libraryTitle = $props.id();
   const sidebarId = `${libraryTitle}-sidebar`;
   const browseOptionsId = `${libraryTitle}-options`;
-  const confirmationTitle = `${libraryTitle}-confirmation`;
+  const topicWordsId = `${libraryTitle}-words`;
   const sections = {
     home: "Home",
     catalog: "Add language",
@@ -162,19 +164,24 @@
   let languageSearchOpen = $state(false);
   let languageQuery = $state("");
   let topicsExpanded = $state(false);
+  let wordsExpanded = $state(false);
   let browsePanel = $state<"filter" | "sort">();
   let workspaces = $state<Record<string, Workspace>>({ ":en": newWorkspace() });
   let workspace = $derived(workspaces[`:${language}`]);
-  let screen:
-    | "list"
+  let screen: "list" | "study-options" | "study" | "done" = $state("list");
+  let dialog:
     | "delete-language"
+    | "delete-vocabulary"
+    | "rename"
     | "move"
     | "deck"
     | "edit"
     | "limits"
-    | "study-options"
-    | "study"
-    | "done" = $state("list");
+    | "study-discard"
+    | undefined = $state();
+  let renameTarget = $state.raw<Deck>();
+  let dialogTrigger = $state.raw<HTMLElement>();
+  let deleting = $state.raw<{ target: Card | Deck; words: readonly Card[] }>();
   let searchTimer: number;
   let name = $state(""),
     front = $state(""),
@@ -440,6 +447,7 @@
     languageSearchOpen = false;
     languageQuery = "";
     topicsExpanded = false;
+    wordsExpanded = false;
     if (deckId) {
       workspace.topic = deckId;
       workspace.query = workspace.search = "";
@@ -460,6 +468,7 @@
     const destination = lib?.study.get(item.card.deck)?.deck;
     if (!destination) return;
     openDeck(destination);
+    wordsExpanded = true;
     workspace.inspected = item.card.id;
     const index = matches.findIndex(({ item: row }) => row.card.id === item.card.id);
     workspace.page = Math.max(0, Math.floor(index / vocabularyPageSize));
@@ -515,31 +524,69 @@
     if (browsePanel)
       focus(`#${browseOptionsId} ${panel === "sort" ? '[aria-pressed="true"]' : "select"}`);
   }
-  function newDeck() {
-    name = "";
-    screen = "deck";
+  function showDialog(next: NonNullable<typeof dialog>, trigger?: HTMLElement) {
+    if (!dialog) dialogTrigger = trigger;
     error = "";
-    focus(".editor input");
+    dialog = next;
   }
-  function confirmDeleteLanguage() {
+  function newDeck(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
+    name = "";
+    showDialog("deck", event.currentTarget);
+  }
+  function confirmDeleteLanguage(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
     if (!lib) return;
     deletingLanguage = languageDeletion(lib, language);
     if (!deletingLanguage) return;
     confirmTopicDeletion = false;
-    screen = "delete-language";
+    showDialog("delete-language", event.currentTarget);
+  }
+  function rename(target: Deck, trigger: HTMLElement) {
+    renameTarget = target;
+    name = target.name;
+    showDialog("rename", trigger);
+  }
+  function deleteVocabulary(target: Card | Deck, trigger: HTMLElement) {
+    deleting = {
+      target,
+      words:
+        target.type === "card" ? [target] : (lib?.cards.filter((c) => c.deck === target.id) ?? []),
+    };
+    showDialog("delete-vocabulary", trigger);
+  }
+  function cancelVocabularyDeletion() {
+    if (deleting?.target.type === "card") {
+      dialog = "edit";
+      error = "";
+    } else closeDialog();
+  }
+  function closeDialog() {
+    dialog = undefined;
+    discard = false;
     error = "";
-    focus(".cancel-delete");
   }
-  function cancelDeleteLanguage() {
-    list();
-    focus('.context-actions summary[aria-label="Language options"]');
+  function requestDialogClose() {
+    if (busy) return;
+    if (dialog === "study-discard") closeDialog();
+    else if (dialog === "delete-vocabulary") cancelVocabularyDeletion();
+    else if (
+      (dialog === "edit" &&
+        (front !== (editing?.front ?? "") ||
+          back !== (editing?.back ?? "") ||
+          JSON.stringify(cardDetails) !== JSON.stringify(detailsFor(editing)))) ||
+      (dialog === "deck" && name.trim()) ||
+      (dialog === "rename" && name !== renameTarget?.name) ||
+      (dialog === "move" && moveTo) ||
+      (dialog === "limits" &&
+        (newPerDay !== (editingLimits?.limits.newPerDay ?? null) ||
+          reviewPerDay !== (editingLimits?.limits.reviewPerDay ?? null)))
+    )
+      discard = true;
+    else closeDialog();
   }
-  function moveDeck(deck: Deck) {
+  function moveDeck(deck: Deck, trigger: HTMLElement) {
     movingDeck = deck;
     moveTo = "";
-    screen = "move";
-    error = "";
-    focus(".editor select");
+    showDialog("move", trigger);
   }
   function leave() {
     if (screen === "study-options" && options) {
@@ -548,23 +595,11 @@
       focus(`[data-study-options="${trigger}"]`);
       return;
     }
-    if (
-      (screen === "edit" &&
-        (front !== (editing?.front ?? "") ||
-          back !== (editing?.back ?? "") ||
-          JSON.stringify(cardDetails) !== JSON.stringify(detailsFor(editing)))) ||
-      (screen === "deck" && name.trim()) ||
-      (screen === "limits" &&
-        (newPerDay !== (editingLimits?.limits.newPerDay ?? null) ||
-          reviewPerDay !== (editingLimits?.limits.reviewPerDay ?? null))) ||
-      pending
-    ) {
-      discard = true;
-      focus(".confirmation button");
-    } else if (screen === "study") finishReview(true);
+    if (pending) showDialog("study-discard", main?.querySelector(".retry") ?? undefined);
+    else if (screen === "study") finishReview(true);
     else list();
   }
-  function editor(card?: Card) {
+  function editor(card: Card | undefined, trigger: HTMLElement) {
     if (!topic) return;
     rememberVocabularyScroll();
     browsePanel = undefined;
@@ -573,17 +608,13 @@
     front = card?.front ?? "";
     back = card?.back ?? "";
     cardDetails = detailsFor(card);
-    screen = "edit";
-    error = "";
-    focus(".editor textarea");
+    showDialog("edit", trigger);
   }
-  function editLimits(deck: Deck) {
+  function editLimits(deck: Deck, trigger: HTMLElement) {
     editingLimits = deck;
     newPerDay = deck.limits.newPerDay ?? null;
     reviewPerDay = deck.limits.reviewPerDay ?? null;
-    screen = "limits";
-    error = "";
-    focus(".editor input");
+    showDialog("limits", trigger);
   }
   function advance() {
     const eligible = new Map(sessionQueue?.all.map((item) => [item.card.id, item]));
@@ -717,6 +748,7 @@
         finishReview(true, error);
         focus(".reload");
       } else {
+        dialog = undefined;
         screen = "list";
         session = undefined;
         current = undefined;
@@ -801,6 +833,7 @@
     );
   }
   function keyboard(e: KeyboardEvent) {
+    if (dialog) return;
     if (e.key === "Escape" && screen === "list" && languageSearchOpen) {
       e.preventDefault();
       e.stopPropagation();
@@ -809,13 +842,12 @@
     }
     if (
       e.key === "Escape" &&
-      (screen === "study-options" || screen === "study" || screen === "delete-language") &&
+      (screen === "study-options" || screen === "study") &&
       !busy &&
       !discard &&
       !e.isComposing
     ) {
-      if (screen === "delete-language") cancelDeleteLanguage();
-      else leave();
+      leave();
       e.preventDefault();
       e.stopPropagation();
       return;
@@ -1026,8 +1058,12 @@
 
 {#snippet topicOptions(d: Deck)}
   <ContextMenu label={`Topic options: ${d.name}`} trigger={moreIcon}>
-    <button class="quiet" onclick={() => editLimits(d)}> Study limits </button>
-    <button class="quiet" onclick={() => moveDeck(d)}>Move topic</button>
+    <button class="quiet" onclick={(e) => rename(d, e.currentTarget)}>Rename topic</button>
+    <button class="quiet" onclick={(e) => editLimits(d, e.currentTarget)}>Study limits</button>
+    <button class="quiet" onclick={(e) => moveDeck(d, e.currentTarget)}>Move topic</button>
+    <button class="quiet" onclick={(e) => deleteVocabulary(d, e.currentTarget)}>
+      Delete topic
+    </button>
   </ContextMenu>
 {/snippet}
 
@@ -1068,7 +1104,7 @@
   {/if}
 {/snippet}
 
-<main class="pf" bind:this={main}>
+<main class="pf" bind:this={main} inert={!!dialog} aria-hidden={dialog ? true : undefined}>
   {#if lib && !blocked && screen === "list"}
     <div class={["pf-workspace", { "sidebar-collapsed": sidebarCollapsed }]}>
       <button
@@ -1188,7 +1224,7 @@
             {/if}
           </div>
         </header>
-        {#if error}<p class="problem pf-notice" role="alert">{error}</p>{/if}
+        {#if error && !dialog}<p class="problem pf-notice" role="alert">{error}</p>{/if}
         {#if lib.warnings}
           <p class="pf-notice warning">
             Check for duplicate, missing or out-of-order records: {lib.warnings}
@@ -1456,215 +1492,238 @@
           <div class="page-grid topic-study">
             {@render studyCard(ready, { deckId: topic.id }, topic.name, "Study topic")}
             <div class="toolbar">
-              <h2>Words</h2>
-              <button onclick={() => editor()}>Add word</button>
+              <h2>
+                <button
+                  type="button"
+                  class="quiet words-toggle"
+                  aria-expanded={wordsExpanded}
+                  aria-controls={topicWordsId}
+                  onclick={() => {
+                    wordsExpanded = !wordsExpanded;
+                    browsePanel = undefined;
+                  }}
+                >
+                  {@render icon("chevron")} Words
+                  <span class="caption">{wordCount(lib.study.get(topic.id)?.cardCount ?? 0)}</span>
+                </button>
+              </h2>
+              <button onclick={(e) => editor(undefined, e.currentTarget)}>Add word</button>
             </div>
           </div>
         {/if}
-        {#if topic && pool.length}
-          <div class="dictionary-tools">
-            <div class="searchbar">
-              <label>
-                {@render icon("search")}
-                <input
-                  type="search"
-                  aria-label="Search vocabulary"
-                  placeholder="Find a word…"
-                  value={workspace.query}
-                  oninput={(e) => searchCards(e.currentTarget.value)}
-                />
-              </label>
-              <div class="actions">
-                <button
-                  class="quiet"
-                  data-browse="filter"
-                  aria-expanded={browsePanel === "filter"}
-                  aria-controls={browsePanel === "filter" ? browseOptionsId : undefined}
-                  onclick={() => toggleBrowse("filter")}
-                >
-                  {@render icon("settings")}
-                  Filter{filterChips.length ? ` (${filterChips.length})` : ""}
-                </button>
-                <button
-                  class="quiet"
-                  data-browse="sort"
-                  aria-expanded={browsePanel === "sort"}
-                  aria-controls={browsePanel === "sort" ? browseOptionsId : undefined}
-                  onclick={() => toggleBrowse("sort")}
-                >
-                  Sort
-                </button>
-              </div>
-              {#if browsePanel === "sort"}
-                <div
-                  id={browseOptionsId}
-                  class="context-panel sort-panel"
-                  role="group"
-                  aria-label="Sort by"
-                >
-                  {#each vocabularySorts as key (key)}
+        {#if topic}
+          <div class="topic-vocabulary" id={topicWordsId} hidden={!wordsExpanded}>
+            {#if wordsExpanded && pool.length}
+              <div class="dictionary-tools">
+                <div class="searchbar">
+                  <label>
+                    {@render icon("search")}
+                    <input
+                      type="search"
+                      aria-label="Search vocabulary"
+                      placeholder="Find a word…"
+                      value={workspace.query}
+                      oninput={(e) => searchCards(e.currentTarget.value)}
+                    />
+                  </label>
+                  <div class="actions">
                     <button
                       class="quiet"
-                      aria-pressed={workspace.sort === key}
-                      onclick={() => {
-                        workspace.sort = key;
-                        resetResults();
-                        browsePanel = undefined;
-                        focus('[data-browse="sort"]');
-                      }}
+                      data-browse="filter"
+                      aria-expanded={browsePanel === "filter"}
+                      aria-controls={browsePanel === "filter" ? browseOptionsId : undefined}
+                      onclick={() => toggleBrowse("filter")}
                     >
-                      {sorts[key]}{#if workspace.sort === key}<span aria-hidden="true">✓</span>{/if}
+                      {@render icon("settings")}
+                      Filter{filterChips.length ? ` (${filterChips.length})` : ""}
                     </button>
-                  {/each}
-                </div>
-              {:else if browsePanel === "filter"}
-                <div
-                  id={browseOptionsId}
-                  class="context-panel vocabulary-controls"
-                  role="group"
-                  aria-label="Filter words"
-                >
-                  <label class="field caption">
-                    Learning state
-                    <select bind:value={workspace.filters.learning} onchange={resetResults}>
-                      <option value="">Any state</option>
-                      {#each learningStates as phase (phase)}
-                        <option value={String(phase)}>{phases[phase]}</option>
-                      {/each}
-                    </select>
-                  </label>
-                  <label class="field caption">
-                    Due status
-                    <select bind:value={workspace.filters.due} onchange={resetResults}>
-                      <option value="">Any due status</option>
-                      {#each dueStatuses as key (key)}
-                        <option value={key}>{dueLabels[key]}</option>
-                      {/each}
-                    </select>
-                  </label>
-                  {#if categories.length}
-                    <label class="field caption">
-                      Category
-                      <select bind:value={workspace.filters.category} onchange={resetResults}>
-                        <option value="">All categories</option>
-                        {#each categories as category (category)}
-                          <option value={category}>{category}</option>
-                        {/each}
-                      </select>
-                    </label>
-                  {/if}
-                  {#if tags.length}
-                    <label class="field caption">
-                      Tag
-                      <select bind:value={workspace.filters.tag} onchange={resetResults}>
-                        <option value="">All tags</option>
-                        {#each tags as tag (tag)}
-                          <option value={tag}>{tag}</option>
-                        {/each}
-                      </select>
-                    </label>
-                  {/if}
-                  <button
-                    class="quiet"
-                    onclick={() => {
-                      browsePanel = undefined;
-                      focus('[data-browse="filter"]');
-                    }}
-                  >
-                    Done
-                  </button>
-                </div>
-              {/if}
-            </div>
-            {#if filterChips.length}
-              <div class="filter-chips actions" role="group" aria-label="Active filters">
-                {#each filterChips as { key, label } (key)}
-                  <button aria-label={`Remove filter: ${label}`} onclick={() => removeFilter(key)}>
-                    {label}{@render icon("close")}
-                  </button>
-                {/each}
-                <button class="quiet" onclick={clearFilters}> Clear all </button>
-              </div>
-            {/if}
-            <p class="dictionary-results caption" role="status">
-              {#if workspace.search || filterChips.length}
-                {`Matches: ${matches.length} of ${pool.length}`}
-              {:else}
-                {wordCount(matches.length)}
-              {/if}
-            </p>
-          </div>
-        {/if}
-        {#if topic && matches.length}
-          <ul class="dictionary-list" role="list" aria-label="Words">
-            {#each rows as { item, front: frontPreview, back: backPreview } (item.card.id)}
-              {const card = $derived(item.card)}
-              {const expandable = $derived(
-                !!(card.example || card.exampleTranslation || card.hint),
-              )}
-              {const expanded = $derived(expandable && card.id === workspace.inspected)}
-              {#snippet wordColumns()}
-                <span class="dictionary-word">{frontPreview}</span>
-                <span class="dictionary-meaning">{backPreview}</span>
-                {#if expandable}{@render icon("chevron")}{:else}<span></span>{/if}
-              {/snippet}
-              <li>
-                <div class="word-item">
-                  {#if expandable}
                     <button
-                      class="quiet word-row"
-                      aria-expanded={expanded}
-                      data-card-id={card.id}
-                      onclick={() => toggleWord(card.id)}
+                      class="quiet"
+                      data-browse="sort"
+                      aria-expanded={browsePanel === "sort"}
+                      aria-controls={browsePanel === "sort" ? browseOptionsId : undefined}
+                      onclick={() => toggleBrowse("sort")}
                     >
-                      {@render wordColumns()}
+                      Sort
                     </button>
-                  {:else}
-                    <div class="word-row" data-card-id={card.id} tabindex="-1">
-                      {@render wordColumns()}
+                  </div>
+                  {#if browsePanel === "sort"}
+                    <div
+                      id={browseOptionsId}
+                      class="context-panel sort-panel"
+                      role="group"
+                      aria-label="Sort by"
+                    >
+                      {#each vocabularySorts as key (key)}
+                        <button
+                          class="quiet"
+                          aria-pressed={workspace.sort === key}
+                          onclick={() => {
+                            workspace.sort = key;
+                            resetResults();
+                            browsePanel = undefined;
+                            focus('[data-browse="sort"]');
+                          }}
+                        >
+                          {sorts[key]}{#if workspace.sort === key}<span aria-hidden="true">
+                              ✓
+                            </span>{/if}
+                        </button>
+                      {/each}
+                    </div>
+                  {:else if browsePanel === "filter"}
+                    <div
+                      id={browseOptionsId}
+                      class="context-panel vocabulary-controls"
+                      role="group"
+                      aria-label="Filter words"
+                    >
+                      <label class="field caption">
+                        Learning state
+                        <select bind:value={workspace.filters.learning} onchange={resetResults}>
+                          <option value="">Any state</option>
+                          {#each learningStates as phase (phase)}
+                            <option value={String(phase)}>{phases[phase]}</option>
+                          {/each}
+                        </select>
+                      </label>
+                      <label class="field caption">
+                        Due status
+                        <select bind:value={workspace.filters.due} onchange={resetResults}>
+                          <option value="">Any due status</option>
+                          {#each dueStatuses as key (key)}
+                            <option value={key}>{dueLabels[key]}</option>
+                          {/each}
+                        </select>
+                      </label>
+                      {#if categories.length}
+                        <label class="field caption">
+                          Category
+                          <select bind:value={workspace.filters.category} onchange={resetResults}>
+                            <option value="">All categories</option>
+                            {#each categories as category (category)}
+                              <option value={category}>{category}</option>
+                            {/each}
+                          </select>
+                        </label>
+                      {/if}
+                      {#if tags.length}
+                        <label class="field caption">
+                          Tag
+                          <select bind:value={workspace.filters.tag} onchange={resetResults}>
+                            <option value="">All tags</option>
+                            {#each tags as tag (tag)}
+                              <option value={tag}>{tag}</option>
+                            {/each}
+                          </select>
+                        </label>
+                      {/if}
+                      <button
+                        class="quiet"
+                        onclick={() => {
+                          browsePanel = undefined;
+                          focus('[data-browse="filter"]');
+                        }}
+                      >
+                        Done
+                      </button>
                     </div>
                   {/if}
-                  <button
-                    class="quiet icon word-edit"
-                    aria-label={`Edit ${frontPreview}`}
-                    {@attach iconTooltip}
-                    onclick={() => editor(card)}
-                  >
-                    {@render icon("edit")}
-                  </button>
                 </div>
-                {#if expanded}
-                  <div class="word-details">
-                    {#if card.example || card.exampleTranslation}
-                      <p class="caption">Example</p>
-                      {#if card.example}<CardMarkdown source={card.example} />{/if}
-                      {#if card.exampleTranslation}<div class="caption">
-                          <CardMarkdown source={card.exampleTranslation} />
-                        </div>{/if}
-                    {/if}
-                    {#if card.hint}<p class="caption">Hint: {card.hint}</p>{/if}
+                {#if filterChips.length}
+                  <div class="filter-chips actions" role="group" aria-label="Active filters">
+                    {#each filterChips as { key, label } (key)}
+                      <button
+                        aria-label={`Remove filter: ${label}`}
+                        onclick={() => removeFilter(key)}
+                      >
+                        {label}{@render icon("close")}
+                      </button>
+                    {/each}
+                    <button class="quiet" onclick={clearFilters}> Clear all </button>
                   </div>
                 {/if}
-              </li>
-            {/each}
-          </ul>
-          {#if pageCount > 1}
-            <div class="dictionary-more actions">
-              <button class="quiet" disabled={!page} onclick={() => changePage(page - 1)}>
-                Previous
-              </button>
-              <span class="caption">{page + 1} / {pageCount}</span>
-              <button
-                class="quiet"
-                disabled={page + 1 >= pageCount}
-                onclick={() => changePage(page + 1)}
-              >
-                Next
-              </button>
-            </div>
-          {/if}
-        {:else if topic && pool.length}
-          <p class="empty">No matching words.</p>
+                <p class="dictionary-results caption" role="status">
+                  {#if workspace.search || filterChips.length}
+                    {`Matches: ${matches.length} of ${pool.length}`}
+                  {:else}
+                    {wordCount(matches.length)}
+                  {/if}
+                </p>
+              </div>
+            {/if}
+            {#if wordsExpanded && matches.length}
+              <ul class="dictionary-list" role="list" aria-label="Words">
+                {#each rows as { item, front: frontPreview, back: backPreview } (item.card.id)}
+                  {const card = $derived(item.card)}
+                  {const expandable = $derived(
+                    !!(card.example || card.exampleTranslation || card.hint),
+                  )}
+                  {const expanded = $derived(expandable && card.id === workspace.inspected)}
+                  {#snippet wordColumns()}
+                    <span class="dictionary-word">{frontPreview}</span>
+                    <span class="dictionary-meaning">{backPreview}</span>
+                    {#if expandable}{@render icon("chevron")}{:else}<span></span>{/if}
+                  {/snippet}
+                  <li>
+                    <div class="word-item">
+                      {#if expandable}
+                        <button
+                          class="quiet word-row"
+                          aria-expanded={expanded}
+                          data-card-id={card.id}
+                          onclick={() => toggleWord(card.id)}
+                        >
+                          {@render wordColumns()}
+                        </button>
+                      {:else}
+                        <div class="word-row" data-card-id={card.id} tabindex="-1">
+                          {@render wordColumns()}
+                        </div>
+                      {/if}
+                      <button
+                        class="quiet icon word-edit"
+                        aria-label={`Edit ${frontPreview}`}
+                        {@attach iconTooltip}
+                        onclick={(e) => editor(card, e.currentTarget)}
+                      >
+                        {@render icon("edit")}
+                      </button>
+                    </div>
+                    {#if expanded}
+                      <div class="word-details">
+                        {#if card.example || card.exampleTranslation}
+                          <p class="caption">Example</p>
+                          {#if card.example}<CardMarkdown source={card.example} />{/if}
+                          {#if card.exampleTranslation}<div class="caption">
+                              <CardMarkdown source={card.exampleTranslation} />
+                            </div>{/if}
+                        {/if}
+                        {#if card.hint}<p class="caption">Hint: {card.hint}</p>{/if}
+                      </div>
+                    {/if}
+                  </li>
+                {/each}
+              </ul>
+              {#if pageCount > 1}
+                <div class="dictionary-more actions">
+                  <button class="quiet" disabled={!page} onclick={() => changePage(page - 1)}>
+                    Previous
+                  </button>
+                  <span class="caption">{page + 1} / {pageCount}</span>
+                  <button
+                    class="quiet"
+                    disabled={page + 1 >= pageCount}
+                    onclick={() => changePage(page + 1)}
+                  >
+                    Next
+                  </button>
+                </div>
+              {/if}
+            {:else if wordsExpanded && pool.length}
+              <p class="empty">No matching words.</p>
+            {/if}
+          </div>
         {/if}
       </section>
       <nav class="mobile-nav" aria-label="Navigation">
@@ -1689,7 +1748,7 @@
     </div>
   {:else}
     <div class="single">
-      {#if lib && !blocked && !discard && screen !== "list" && screen !== "done" && screen !== "study-options" && screen !== "delete-language"}
+      {#if lib && !blocked && screen === "study"}
         <header class={["screen-bar", { "review-bar": screen === "study" }]}>
           {#if screen === "study"}
             <span>{sessionContext}</span>
@@ -1703,34 +1762,7 @@
         class={["single-scroll", { "review-scroll": screen === "study" && !discard && !blocked }]}
       >
         {#if error}<p class="problem pf-notice" role="alert" tabindex="-1">{error}</p>{/if}
-        {#if discard}
-          <div class="sheet">
-            <div class="confirmation stack" role="dialog" aria-labelledby={confirmationTitle}>
-              <h1 id={confirmationTitle}>
-                {pending ? "Leave without confirming this answer?" : "Discard changes?"}
-              </h1>
-              <div class="actions">
-                <button
-                  onclick={() => {
-                    discard = false;
-                    focus(pending ? ".retry" : ".editor :is(input, textarea, select)");
-                  }}
-                >
-                  Stay
-                </button>
-                <button
-                  onclick={() => {
-                    if (screen === "study") finishReview(true);
-                    else list();
-                    void refresh();
-                  }}
-                >
-                  Leave
-                </button>
-              </div>
-            </div>
-          </div>
-        {:else if blocked}
+        {#if blocked}
           <section class="sheet">
             <h1 tabindex="-1">Library unavailable</h1>
             <button class="reload" aria-disabled={reloading} onclick={() => !reloading && reload()}>
@@ -1762,427 +1794,536 @@
               {busy ? "Setting up…" : "Initialize library"}
             </button>
           </section>
-        {:else if screen === "delete-language" && deletingLanguage}
-          {const destination = $derived(deletingLanguage)}
-          <section class="sheet">
-            <div class="confirmation stack" role="dialog" aria-labelledby={confirmationTitle}>
-              <h1 id={confirmationTitle}>
-                {`Delete ${languageName(destination.code)}?`}
-              </h1>
-              <p>The language will be removed from your library. Study history is kept.</p>
-              {#if destination.topics.length}
-                <label class="delete-confirmation">
-                  <input type="checkbox" bind:checked={confirmTopicDeletion} disabled={busy} />
-                  <span>
-                    Move all {number.format(destination.topics.length)}
-                    {destination.topics.length === 1 ? "topic" : "topics"} and
-                    {wordCount(destination.words.length)} in this language to the vault trash.
-                  </span>
-                </label>
-              {/if}
-              <div class="actions">
-                <button class="cancel-delete" disabled={busy} onclick={cancelDeleteLanguage}>
-                  Cancel
-                </button>
-                <button
-                  class="danger"
-                  disabled={busy || (destination.topics.length > 0 && !confirmTopicDeletion)}
-                  onclick={() =>
-                    save(
-                      () => service.deleteLanguage(destination),
-                      () => {
-                        navigate("home");
-                        workspaces[`:${destination.code}`] = newWorkspace();
-                      },
-                    )}
-                >
-                  {busy ? "Deleting…" : "Delete language"}
-                </button>
-              </div>
-            </div>
-          </section>
-        {:else if screen === "limits" && editingLimits}
-          {const destination = $derived(editingLimits)}
-          <form
-            class="sheet editor"
-            onsubmit={(e) => {
-              e.preventDefault();
-              void save(
-                () =>
-                  service.setDeckLimits(destination, {
-                    newPerDay: newPerDay ?? undefined,
-                    reviewPerDay: reviewPerDay ?? undefined,
-                  }),
-                list,
-              );
-            }}
-          >
-            <h1 tabindex="-1">Study limits</h1>
-            <p>{destination.name}</p>
-            <p>Leave a limit blank to use the default. Set it to 0 to pause that type of study.</p>
-            <label class="field">
-              New words per day
-              <input
-                type="number"
-                min="0"
-                max={Number.MAX_SAFE_INTEGER}
-                placeholder={String(lib.profile.newPerDay)}
-                bind:value={newPerDay}
-                disabled={busy}
-              />
-            </label>
-            <label class="field">
-              Practice answers per day
-              <input
-                type="number"
-                min="0"
-                max={Number.MAX_SAFE_INTEGER}
-                placeholder={lib.profile.reviewPerDay === undefined
-                  ? "Unlimited"
-                  : String(lib.profile.reviewPerDay)}
-                bind:value={reviewPerDay}
-                disabled={busy}
-              />
-            </label>
-            <p>The practice limit counts answers after a word’s first answer.</p>
-            <button class="primary" disabled={busy}>
-              {busy ? "Saving…" : "Save limits"}
-            </button>
-          </form>
-        {:else if screen === "move" && movingDeck}
-          {const source = $derived(movingDeck)}
-          <form
-            class="sheet editor"
-            onsubmit={(e) => {
-              e.preventDefault();
-              if (!moveTo || !languages.includes(moveTo)) return;
-              const destination = moveTo;
-              void save(
-                () => service.moveDeck(source, destination),
-                () => {
-                  if (languages.includes(language)) {
-                    if (workspace.topic === source.id) workspace.topic = undefined;
-                    list();
-                  } else openLanguage(destination);
-                },
-              );
-            }}
-          >
-            <h1 tabindex="-1">Move topic</h1>
-            <p>{source.name}</p>
-            <label class="field">
-              Destination language
-              <select bind:value={moveTo} required disabled={busy}>
-                <option value="">Choose a language</option>
-                {#each languages.filter((code) => code && code !== language) as code (code)}
-                  <option value={code}>{languageName(code)}</option>
-                {/each}
-              </select>
-            </label>
-            <button class="primary" disabled={busy || !moveTo}>
-              {busy ? "Saving…" : "Move topic"}
-            </button>
-          </form>
-        {:else if screen === "deck" || screen === "edit"}
-          <form
-            class="sheet editor"
-            onsubmit={(e) => {
-              e.preventDefault();
-              if (screen === "deck") {
-                let created: string | undefined;
-                void save(
-                  async () => {
-                    created = await service.deck(name, language);
-                  },
-                  () => {
-                    const createdDeck = lib?.decks.find((d) => d.id === created);
-                    if (createdDeck) openDeck(createdDeck);
-                    else list();
-                  },
-                );
-              } else {
-                void save(
-                  () => service.card(editingDeckId, front, back, editing, language, cardDetails),
-                  list,
-                );
-              }
-            }}
-          >
-            <h1 tabindex="-1">
-              {screen === "deck" ? "New topic" : editing ? "Edit word" : "Add word"}
-            </h1>
-            {#if screen === "deck"}
-              <p>{languageName(language)}</p>
-              <label class="field">
-                Topic name
-                <input bind:value={name} maxlength="160" required disabled={busy} />
-              </label>
-            {:else}
-              <p class="caption">{languageName(language)} · {deckNames.get(editingDeckId)}</p>
-              <label class="field">
-                Word or phrase
-                <textarea bind:value={front} rows="3" maxlength="8000" required disabled={busy}
-                ></textarea>
-              </label>
-              <label class="field">
-                Meaning or answer
-                <textarea
-                  bind:value={back}
-                  rows="2"
-                  maxlength="8000"
-                  required
-                  disabled={busy}
-                  placeholder="Any language or definition"></textarea>
-              </label>
-              <label class="field">
-                Hint (optional)
-                <input bind:value={cardDetails.hint} maxlength="8000" disabled={busy} />
-              </label>
-              <label class="field">
-                Example (optional)
-                <textarea bind:value={cardDetails.example} rows="2" maxlength="8000" disabled={busy}
-                ></textarea>
-              </label>
-              <label class="field">
-                Example translation or note (optional)
-                <textarea
-                  bind:value={cardDetails.exampleTranslation}
-                  rows="2"
-                  maxlength="8000"
-                  disabled={busy}></textarea>
-              </label>
-            {/if}
-            <button
-              class="primary"
-              disabled={busy ||
-                (screen === "deck"
-                  ? !name.trim()
-                  : !languageDeckIds.has(editingDeckId) || !front.trim() || !back.trim())}
-            >
-              {busy
-                ? "Saving…"
-                : screen === "deck"
-                  ? "Create topic"
-                  : editing
-                    ? "Save changes"
-                    : "Add word"}
-            </button>
-          </form>
-        {:else if screen === "study-options" && options}
-          <form class="sheet study-setup" onsubmit={startConfiguredStudy}>
-            <button type="button" class="quiet setup-back" disabled={busy} onclick={leave}>
-              {@render icon("back")} Back
-            </button>
-            <h1 tabindex="-1">Study session</h1>
-            <p>{studyContext(options.scope, options.name)}</p>
-            {#if optionQueue}
-              <p class="caption">
-                {optionQueue.all.length}
-                {optionQueue.all.length === 1 ? "card" : "cards"} ·
-                {optionQueue.due.length} to practice · {optionQueue.fresh.length} new
-              </p>
-            {/if}
-            <fieldset class="study-mode-choices" disabled={busy}>
-              <legend>Mode</legend>
-              <div class="setup-choices">
-                {#each modeChoices as { value, label, description } (value)}
-                  <label class="mode-choice">
-                    <span><strong>{label}</strong><small>{description}</small></span>
-                    <input
-                      type="radio"
-                      name={`${libraryTitle}-mode`}
-                      {value}
-                      aria-label={label}
-                      bind:group={choices.mode}
-                    />
-                  </label>
-                {/each}
-              </div>
-            </fieldset>
-            <fieldset class="study-mode-choices" disabled={busy}>
-              <legend>Direction</legend>
-              <div class="setup-choices">
-                {#each directionChoices as { value, label, description } (value)}
-                  <label class="mode-choice">
-                    <span><strong>{label}</strong><small>{description}</small></span>
-                    <input
-                      type="radio"
-                      name={`${libraryTitle}-direction`}
-                      {value}
-                      aria-label={label}
-                      bind:group={choices.direction}
-                    />
-                  </label>
-                {/each}
-              </div>
-            </fieldset>
-            <button class="primary setup-start" disabled={busy || !optionQueue?.all.length}>
-              Start session
-            </button>
-          </form>
-        {:else if screen === "study" && current}
-          <section class="practice">
-            <div class="session-progress">
-              <ProgressMeter fraction={practiced.size / sessionTotal} label="Session progress" />
-              <p class="progress">
-                <span>{practiced.size} of {sessionTotal} answered</span>
-                <span>
-                  {practiced.has(current.card.id)
-                    ? "Repeat practice"
-                    : `${sessionTotal - practiced.size} remaining`}
-                </span>
-              </p>
-            </div>
-            <p class="caption study-label">{sessionLabel}</p>
-            <div class="study-body">
-              {#key current.card.id}
-                <div class="study">
-                  <p class="study-instruction caption">
-                    {reversed ? "Recall the word" : "Recall the meaning"}
-                  </p>
-                  <div class="study-prompt" role="heading" aria-level="1" tabindex="-1">
-                    <CardMarkdown source={reversed ? current.card.back : current.card.front} />
-                  </div>
-                  {#if typing && !intervals.length}
-                    <form
-                      id={`${libraryTitle}-typed-answer`}
-                      class="study-input"
-                      onsubmit={(e) => {
-                        e.preventDefault();
-                        void reveal(true);
-                      }}
-                    >
-                      <input
-                        class="typed-answer"
-                        aria-label="Your answer"
-                        placeholder="Type your answer…"
-                        autocomplete="off"
-                        spellcheck={false}
-                        bind:value={typedAnswer}
-                      />
-                    </form>
-                  {/if}
-                  {#if hinted && hint && !intervals.length}
-                    <p class="hint-box">Hint: {hint}</p>
-                  {/if}
-                  {#if intervals.length}
-                    <div class="study-answer" role="group" aria-label="Answer" tabindex="-1">
-                      {#if typing}
-                        <p class="caption your-answer">Your answer: {typedAnswer.trim() || "—"}</p>
-                        <p class="caption">Expected answer</p>
-                      {/if}
-                      <div class="expected-answer"><CardMarkdown source={expected} /></div>
-                      {#if typing && typedAnswer.trim()}
-                        <p class={["caption", { "exact-match": exactMatch }]}>
-                          {exactMatch ? "Exact match" : "Compare your answer and rate yourself"}
-                        </p>
-                      {/if}
-                      {#if current.card.example || current.card.exampleTranslation}
-                        <div class="entry-example">
-                          {#if current.card.example}<CardMarkdown
-                              source={current.card.example}
-                            />{/if}
-                          {#if current.card.exampleTranslation}<CardMarkdown
-                              source={current.card.exampleTranslation}
-                            />{/if}
-                        </div>
-                      {/if}
-                    </div>
-                  {/if}
-                </div>
-              {/key}
-              <div class="review-controls">
-                {#if pending}
-                  <button
-                    class="primary retry"
-                    disabled={busy}
-                    onclick={() => pending && rate(pending.rating)}
-                  >
-                    {busy ? "Saving…" : "Retry"} · {labels[pending.rating]}
-                  </button>
-                {:else if intervals.length}
-                  <div class="grades">
-                    {#each ratings as grade, i}
-                      <button
-                        disabled={busy}
-                        data-grade={grade}
-                        aria-keyshortcuts={`${i + 1}`}
-                        title={ratingHelp[grade]}
-                        onclick={() => rate(grade)}
-                      >
-                        <span class="grade-label">{labels[grade]}</span>
-                        <small>≈ {duration(intervals[i])}</small>
-                        <kbd aria-hidden="true">{i + 1}</kbd>
-                      </button>
-                    {/each}
-                  </div>
-                {:else}
-                  <div class="answer-tools">
-                    {#if hint}
-                      <button
-                        class="quiet"
-                        type="button"
-                        aria-expanded={hinted}
-                        onclick={(event) => {
-                          hinted = !hinted;
-                          if (typing) focus(".typed-answer", true);
-                          else event.currentTarget.focus({ preventScroll: true });
-                        }}
-                      >
-                        {hinted ? "Hide hint" : "Hint"}
-                      </button>
-                    {/if}
-                    {#if typing}
-                      <button
-                        class="primary reveal"
-                        type="submit"
-                        form={`${libraryTitle}-typed-answer`}
-                        disabled={previewing || busy}
-                      >
-                        Check answer
-                      </button>
-                    {:else}
-                      <button
-                        class="primary reveal"
-                        disabled={previewing || busy}
-                        aria-keyshortcuts="Space"
-                        onclick={(event) => reveal(event.detail === 0)}
-                      >
-                        {previewing ? "Preparing answer…" : "Show answer"}
-                      </button>
-                    {/if}
-                  </div>
-                  <kbd class="reveal-key" aria-hidden="true">{typing ? "Enter" : "Space"}</kbd>
-                {/if}
-              </div>
-            </div>
-            <div class="study-footer">{@render undoButton()}</div>
-          </section>
-        {:else if screen === "done" && session}
-          <section class="sheet session-summary">
-            <div class="complete-symbol">{@render icon("check")}</div>
-            <div>
-              <h1 tabindex="-1">
-                {endedEarly ? "Session ended" : "Session completed"}
-              </h1>
-              <p>{sessionContext}</p>
-            </div>
-            <dl class="session-metrics">
-              <div>
-                <dt>Words practiced</dt>
-                <dd>{practiced.size}</dd>
-              </div>
-              <div>
-                <dt>New words introduced</dt>
-                <dd>{introduced}</dd>
-              </div>
-            </dl>
-            <button class="primary" disabled={busy} onclick={() => navigate("home")}>
-              Go Home
-            </button>
-          </section>
+        {:else}
+          {@render studyContent()}
         {/if}
       </div>
     </div>
   {/if}
 </main>
+
+{#if dialog && lib}
+  <Dialog
+    {app}
+    title={dialog === "study-discard"
+      ? "Leave without confirming this answer?"
+      : discard
+        ? "Discard changes?"
+        : dialog === "delete-language" && deletingLanguage
+          ? `Delete ${languageName(deletingLanguage.code)}?`
+          : dialog === "delete-vocabulary"
+            ? deleting?.target.type === "deck"
+              ? `Delete ${deleting.target.name}?`
+              : "Delete word?"
+            : dialog === "rename"
+              ? "Rename topic"
+              : dialog === "limits"
+                ? "Study limits"
+                : dialog === "move"
+                  ? "Move topic"
+                  : dialog === "deck"
+                    ? "New topic"
+                    : editing
+                      ? "Edit word"
+                      : "Add word"}
+    dismiss={requestDialogClose}
+    restoreFocus={dialogTrigger}
+    fallbackFocus={() => main?.querySelector("h1")}
+  >
+    {#if error && dialog !== "study-discard"}<p class="problem" role="alert">{error}</p>{/if}
+    {#if discard || dialog === "study-discard"}
+      <div class="actions">
+        <button
+          data-dialog-focus
+          onclick={() => (dialog === "study-discard" ? closeDialog() : (discard = false))}
+        >
+          Stay
+        </button>
+        <button
+          class="danger"
+          onclick={() => {
+            const endingStudy = dialog === "study-discard";
+            closeDialog();
+            if (endingStudy) {
+              finishReview(true);
+              void refresh();
+            }
+          }}
+        >
+          Leave
+        </button>
+      </div>
+    {:else if dialog === "rename" && renameTarget}
+      {const source = $derived(renameTarget)}
+      <form
+        class="stack editor"
+        onsubmit={(e) => {
+          e.preventDefault();
+          void save(() => service.renameTopic(source, name), closeDialog);
+        }}
+      >
+        <label class="field">
+          Name <input
+            bind:value={name}
+            maxlength="160"
+            required
+            disabled={busy}
+            data-dialog-focus
+          />
+        </label>
+        <button class="primary" disabled={busy || !name.trim()}>Save name</button>
+      </form>
+    {:else if dialog === "delete-vocabulary" && deleting}
+      {const plan = $derived(deleting)}
+      <p>
+        {plan.target.type === "deck"
+          ? `Move this topic and ${wordCount(plan.words.length)} to the vault trash.`
+          : `Move “${markdownPreview(plan.target.front)}” to the vault trash.`} Study history is kept.
+      </p>
+      <div class="actions">
+        <button disabled={busy} data-dialog-focus onclick={cancelVocabularyDeletion}>Cancel</button>
+        <button
+          class="danger"
+          disabled={busy}
+          onclick={() =>
+            save(
+              () => service.deleteVocabulary(plan.target, plan.words),
+              () => {
+                if (plan.target.type === "deck" && workspace.topic === plan.target.id)
+                  workspace.topic = undefined;
+                closeDialog();
+              },
+            )}
+        >
+          {busy ? "Deleting…" : plan.target.type === "deck" ? "Delete topic" : "Delete word"}
+        </button>
+      </div>
+    {:else if dialog === "delete-language" && deletingLanguage}
+      {const destination = $derived(deletingLanguage)}
+      <p>The language will be removed from your library. Study history is kept.</p>
+      {#if destination.topics.length}
+        <label class="delete-confirmation">
+          <input type="checkbox" bind:checked={confirmTopicDeletion} disabled={busy} />
+          <span>
+            Move all {number.format(destination.topics.length)}
+            {destination.topics.length === 1 ? "topic" : "topics"} and
+            {wordCount(destination.words.length)} in this language to the vault trash.
+          </span>
+        </label>
+      {/if}
+      <div class="actions">
+        <button data-dialog-focus disabled={busy} onclick={closeDialog}> Cancel </button>
+        <button
+          class="danger"
+          disabled={busy || (destination.topics.length > 0 && !confirmTopicDeletion)}
+          onclick={() =>
+            save(
+              () => service.deleteLanguage(destination),
+              () => {
+                closeDialog();
+                navigate("home");
+                workspaces[`:${destination.code}`] = newWorkspace();
+              },
+            )}
+        >
+          {busy ? "Deleting…" : "Delete language"}
+        </button>
+      </div>
+    {:else if dialog === "limits" && editingLimits}
+      {const destination = $derived(editingLimits)}
+      <form
+        class="stack editor"
+        onsubmit={(e) => {
+          e.preventDefault();
+          void save(
+            () =>
+              service.setDeckLimits(destination, {
+                newPerDay: newPerDay ?? undefined,
+                reviewPerDay: reviewPerDay ?? undefined,
+              }),
+            closeDialog,
+          );
+        }}
+      >
+        <p>{destination.name}</p>
+        <p>Leave a limit blank to use the default. Set it to 0 to pause that type of study.</p>
+        <label class="field">
+          New words per day
+          <input
+            type="number"
+            min="0"
+            max={Number.MAX_SAFE_INTEGER}
+            placeholder={String(lib.profile.newPerDay)}
+            bind:value={newPerDay}
+            disabled={busy}
+          />
+        </label>
+        <label class="field">
+          Practice answers per day
+          <input
+            type="number"
+            min="0"
+            max={Number.MAX_SAFE_INTEGER}
+            placeholder={lib.profile.reviewPerDay === undefined
+              ? "Unlimited"
+              : String(lib.profile.reviewPerDay)}
+            bind:value={reviewPerDay}
+            disabled={busy}
+          />
+        </label>
+        <p>The practice limit counts answers after a word’s first answer.</p>
+        <button class="primary" disabled={busy}>
+          {busy ? "Saving…" : "Save limits"}
+        </button>
+      </form>
+    {:else if dialog === "move" && movingDeck}
+      {const source = $derived(movingDeck)}
+      <form
+        class="stack editor"
+        onsubmit={(e) => {
+          e.preventDefault();
+          if (!moveTo || !languages.includes(moveTo)) return;
+          const destination = moveTo;
+          void save(
+            () => service.moveDeck(source, destination),
+            () => {
+              closeDialog();
+              if (languages.includes(language)) {
+                if (workspace.topic === source.id) workspace.topic = undefined;
+                list();
+              } else openLanguage(destination);
+            },
+          );
+        }}
+      >
+        <p>{source.name}</p>
+        <label class="field">
+          Destination language
+          <select bind:value={moveTo} required disabled={busy}>
+            <option value="">Choose a language</option>
+            {#each languages.filter((code) => code && code !== language) as code (code)}
+              <option value={code}>{languageName(code)}</option>
+            {/each}
+          </select>
+        </label>
+        <button class="primary" disabled={busy || !moveTo}>
+          {busy ? "Saving…" : "Move topic"}
+        </button>
+      </form>
+    {:else if dialog === "deck" || dialog === "edit"}
+      <form
+        class="stack editor"
+        onsubmit={(e) => {
+          e.preventDefault();
+          if (dialog === "deck") {
+            let created: string | undefined;
+            void save(
+              async () => {
+                created = await service.deck(name, language);
+              },
+              () => {
+                closeDialog();
+                const createdDeck = lib?.decks.find((d) => d.id === created);
+                if (createdDeck) openDeck(createdDeck);
+                else list();
+              },
+            );
+          } else {
+            void save(
+              () => service.card(editingDeckId, front, back, editing, language, cardDetails),
+              closeDialog,
+            );
+          }
+        }}
+      >
+        {#if dialog === "deck"}
+          <p>{languageName(language)}</p>
+          <label class="field">
+            Topic name
+            <input bind:value={name} maxlength="160" required disabled={busy} data-dialog-focus />
+          </label>
+        {:else}
+          <p class="caption">{languageName(language)} · {deckNames.get(editingDeckId)}</p>
+          <label class="field">
+            Word or phrase
+            <textarea
+              bind:value={front}
+              rows="3"
+              maxlength="8000"
+              required
+              disabled={busy}
+              data-dialog-focus></textarea>
+          </label>
+          <label class="field">
+            Meaning or answer
+            <textarea
+              bind:value={back}
+              rows="2"
+              maxlength="8000"
+              required
+              disabled={busy}
+              placeholder="Any language or definition"></textarea>
+          </label>
+          <label class="field">
+            Hint (optional)
+            <input bind:value={cardDetails.hint} maxlength="8000" disabled={busy} />
+          </label>
+          <label class="field">
+            Example (optional)
+            <textarea bind:value={cardDetails.example} rows="2" maxlength="8000" disabled={busy}
+            ></textarea>
+          </label>
+          <label class="field">
+            Example translation or note (optional)
+            <textarea
+              bind:value={cardDetails.exampleTranslation}
+              rows="2"
+              maxlength="8000"
+              disabled={busy}></textarea>
+          </label>
+        {/if}
+        <div class="actions">
+          <button
+            class="primary"
+            disabled={busy ||
+              (dialog === "deck"
+                ? !name.trim()
+                : !languageDeckIds.has(editingDeckId) || !front.trim() || !back.trim())}
+          >
+            {busy
+              ? "Saving…"
+              : dialog === "deck"
+                ? "Create topic"
+                : editing
+                  ? "Save changes"
+                  : "Add word"}
+          </button>
+          {#if dialog === "edit" && editing}
+            {const card = $derived(editing)}
+            <button
+              type="button"
+              class="quiet"
+              disabled={busy}
+              onclick={(e) => deleteVocabulary(card, e.currentTarget)}
+            >
+              Delete word
+            </button>
+          {/if}
+        </div>
+      </form>
+    {/if}
+  </Dialog>
+{/if}
+
+{#snippet studyContent()}
+  {#if screen === "study-options" && options}
+    <form class="sheet study-setup" onsubmit={startConfiguredStudy}>
+      <button type="button" class="quiet setup-back" disabled={busy} onclick={leave}>
+        {@render icon("back")} Back
+      </button>
+      <h1 tabindex="-1">Study session</h1>
+      <p>{studyContext(options.scope, options.name)}</p>
+      {#if optionQueue}
+        <p class="caption">
+          {optionQueue.all.length}
+          {optionQueue.all.length === 1 ? "card" : "cards"} ·
+          {optionQueue.due.length} to practice · {optionQueue.fresh.length} new
+        </p>
+      {/if}
+      <fieldset class="study-mode-choices" disabled={busy}>
+        <legend>Mode</legend>
+        <div class="setup-choices">
+          {#each modeChoices as { value, label, description } (value)}
+            <label class="mode-choice">
+              <span><strong>{label}</strong><small>{description}</small></span>
+              <input
+                type="radio"
+                name={`${libraryTitle}-mode`}
+                {value}
+                aria-label={label}
+                bind:group={choices.mode}
+              />
+            </label>
+          {/each}
+        </div>
+      </fieldset>
+      <fieldset class="study-mode-choices" disabled={busy}>
+        <legend>Direction</legend>
+        <div class="setup-choices">
+          {#each directionChoices as { value, label, description } (value)}
+            <label class="mode-choice">
+              <span><strong>{label}</strong><small>{description}</small></span>
+              <input
+                type="radio"
+                name={`${libraryTitle}-direction`}
+                {value}
+                aria-label={label}
+                bind:group={choices.direction}
+              />
+            </label>
+          {/each}
+        </div>
+      </fieldset>
+      <button class="primary setup-start" disabled={busy || !optionQueue?.all.length}>
+        Start session
+      </button>
+    </form>
+  {:else if screen === "study" && current}
+    <section class="practice">
+      <div class="session-progress">
+        <ProgressMeter fraction={practiced.size / sessionTotal} label="Session progress" />
+        <p class="progress">
+          <span>{practiced.size} of {sessionTotal} answered</span>
+          <span>
+            {practiced.has(current.card.id)
+              ? "Repeat practice"
+              : `${sessionTotal - practiced.size} remaining`}
+          </span>
+        </p>
+      </div>
+      <p class="caption study-label">{sessionLabel}</p>
+      <div class="study-body">
+        {#key current.card.id}
+          <div class="study">
+            <p class="study-instruction caption">
+              {reversed ? "Recall the word" : "Recall the meaning"}
+            </p>
+            <div class="study-prompt" role="heading" aria-level="1" tabindex="-1">
+              <CardMarkdown source={reversed ? current.card.back : current.card.front} />
+            </div>
+            {#if typing && !intervals.length}
+              <form
+                id={`${libraryTitle}-typed-answer`}
+                class="study-input"
+                onsubmit={(e) => {
+                  e.preventDefault();
+                  void reveal(true);
+                }}
+              >
+                <input
+                  class="typed-answer"
+                  aria-label="Your answer"
+                  placeholder="Type your answer…"
+                  autocomplete="off"
+                  spellcheck={false}
+                  bind:value={typedAnswer}
+                />
+              </form>
+            {/if}
+            {#if hinted && hint && !intervals.length}
+              <p class="hint-box">Hint: {hint}</p>
+            {/if}
+            {#if intervals.length}
+              <div class="study-answer" role="group" aria-label="Answer" tabindex="-1">
+                {#if typing}
+                  <p class="caption your-answer">Your answer: {typedAnswer.trim() || "—"}</p>
+                  <p class="caption">Expected answer</p>
+                {/if}
+                <div class="expected-answer"><CardMarkdown source={expected} /></div>
+                {#if typing && typedAnswer.trim()}
+                  <p class={["caption", { "exact-match": exactMatch }]}>
+                    {exactMatch ? "Exact match" : "Compare your answer and rate yourself"}
+                  </p>
+                {/if}
+                {#if current.card.example || current.card.exampleTranslation}
+                  <div class="entry-example">
+                    {#if current.card.example}<CardMarkdown source={current.card.example} />{/if}
+                    {#if current.card.exampleTranslation}<CardMarkdown
+                        source={current.card.exampleTranslation}
+                      />{/if}
+                  </div>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        {/key}
+        <div class="review-controls">
+          {#if pending}
+            <button
+              class="primary retry"
+              disabled={busy}
+              onclick={() => pending && rate(pending.rating)}
+            >
+              {busy ? "Saving…" : "Retry"} · {labels[pending.rating]}
+            </button>
+          {:else if intervals.length}
+            <div class="grades">
+              {#each ratings as grade, i}
+                <button
+                  disabled={busy}
+                  data-grade={grade}
+                  aria-keyshortcuts={`${i + 1}`}
+                  title={ratingHelp[grade]}
+                  onclick={() => rate(grade)}
+                >
+                  <span class="grade-label">{labels[grade]}</span>
+                  <small>≈ {duration(intervals[i])}</small>
+                  <kbd aria-hidden="true">{i + 1}</kbd>
+                </button>
+              {/each}
+            </div>
+          {:else}
+            <div class="answer-tools">
+              {#if hint}
+                <button
+                  class="quiet"
+                  type="button"
+                  aria-expanded={hinted}
+                  onclick={(event) => {
+                    hinted = !hinted;
+                    if (typing) focus(".typed-answer", true);
+                    else event.currentTarget.focus({ preventScroll: true });
+                  }}
+                >
+                  {hinted ? "Hide hint" : "Hint"}
+                </button>
+              {/if}
+              {#if typing}
+                <button
+                  class="primary reveal"
+                  type="submit"
+                  form={`${libraryTitle}-typed-answer`}
+                  disabled={previewing || busy}
+                >
+                  Check answer
+                </button>
+              {:else}
+                <button
+                  class="primary reveal"
+                  disabled={previewing || busy}
+                  aria-keyshortcuts="Space"
+                  onclick={(event) => reveal(event.detail === 0)}
+                >
+                  {previewing ? "Preparing answer…" : "Show answer"}
+                </button>
+              {/if}
+            </div>
+            <kbd class="reveal-key" aria-hidden="true">{typing ? "Enter" : "Space"}</kbd>
+          {/if}
+        </div>
+      </div>
+      <div class="study-footer">{@render undoButton()}</div>
+    </section>
+  {:else if screen === "done" && session}
+    <section class="sheet session-summary">
+      <div class="complete-symbol">{@render icon("check")}</div>
+      <div>
+        <h1 tabindex="-1">
+          {endedEarly ? "Session ended" : "Session completed"}
+        </h1>
+        <p>{sessionContext}</p>
+      </div>
+      <dl class="session-metrics">
+        <div>
+          <dt>Words practiced</dt>
+          <dd>{practiced.size}</dd>
+        </div>
+        <div>
+          <dt>New words introduced</dt>
+          <dd>{introduced}</dd>
+        </div>
+      </dl>
+      <button class="primary" disabled={busy} onclick={() => navigate("home")}> Go Home </button>
+    </section>
+  {/if}
+{/snippet}

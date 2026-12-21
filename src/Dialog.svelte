@@ -1,0 +1,102 @@
+<script module lang="ts">
+  import { Modal, type App } from "obsidian";
+
+  class LexiconModal extends Modal {
+    dismiss: () => void;
+    constructor(app: App, dismiss: () => void) {
+      super(app);
+      this.dismiss = dismiss;
+    }
+    override close() {
+      this.dismiss();
+    }
+    dispose() {
+      super.close();
+    }
+  }
+</script>
+
+<script lang="ts">
+  import { mount, onMount, tick, unmount, type Snippet } from "svelte";
+  import DialogContent from "./DialogContent.svelte";
+
+  let {
+    app,
+    title,
+    dismiss,
+    restoreFocus,
+    fallbackFocus,
+    children,
+  }: {
+    app: App;
+    title: string;
+    dismiss: () => void;
+    restoreFocus?: HTMLElement | null;
+    fallbackFocus?: () => HTMLElement | null | undefined;
+    children: Snippet;
+  } = $props();
+  const titleId = $props.id();
+  let opened = $state.raw<Modal>();
+
+  $effect(() => {
+    if (!opened || !title) return;
+    const modal = opened;
+    void tick().then(() => {
+      const preferred = modal.contentEl.querySelector<HTMLElement>("[data-dialog-focus]");
+      (preferred ?? modal.contentEl.querySelector<HTMLElement>("h2"))?.focus();
+    });
+  });
+
+  onMount(() => {
+    const active = restoreFocus ?? (document.activeElement as HTMLElement | null);
+    const trigger = active?.closest("details")?.querySelector("summary") ?? active;
+    const modal = new LexiconModal(app, () => dismiss());
+    modal.containerEl.classList.add("lexicon-dialog");
+    modal.modalEl.setAttribute("role", "dialog");
+    modal.modalEl.setAttribute("aria-modal", "true");
+    modal.modalEl.setAttribute("aria-labelledby", titleId);
+    modal.titleEl.hidden = true;
+    const close = modal.modalEl.querySelector<HTMLElement>(".modal-close-button");
+    close?.setAttribute("role", "button");
+    close?.setAttribute("tabindex", "0");
+    close?.setAttribute("aria-label", "Close dialog");
+    close?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        dismiss();
+      }
+    });
+    const content = mount(DialogContent, { target: modal.contentEl, props: { children: Body } });
+    modal.modalEl.addEventListener("keydown", (event) => {
+      if (event.key !== "Tab") return;
+      const stops = Array.from(
+        modal.modalEl.querySelectorAll<HTMLElement>(
+          'button, input, select, textarea, a[href], [tabindex="0"]',
+        ),
+      ).filter((el) => !el.matches(":disabled") && el.getClientRects().length);
+      const current = stops.indexOf(modal.modalEl.ownerDocument.activeElement as HTMLElement);
+      if ((event.shiftKey && current <= 0) || (!event.shiftKey && current === stops.length - 1)) {
+        event.preventDefault();
+        stops.at(event.shiftKey ? -1 : 0)?.focus();
+      }
+    });
+    modal.open();
+    opened = modal;
+    return () => {
+      void unmount(content);
+      modal.dispose();
+      queueMicrotask(() => {
+        if (trigger?.isConnected && trigger.getClientRects().length)
+          trigger.focus({ preventScroll: true });
+        else fallbackFocus?.()?.focus({ preventScroll: true });
+      });
+    };
+  });
+</script>
+
+{#snippet Body()}
+  <div class="pf dialog-body">
+    <h2 id={titleId} tabindex="-1">{title}</h2>
+    {@render children()}
+  </div>
+{/snippet}
