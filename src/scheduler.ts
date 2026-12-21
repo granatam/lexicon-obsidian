@@ -1,6 +1,8 @@
 import { DefaultScheduler, Rating } from "ts-fsrs";
 import { FSRS7_DEFAULT_WEIGHTS } from "ts-fsrs/models/fsrs-7";
 
+export { State as FsrsState } from "ts-fsrs";
+
 export const config = {
   version: "FSRS-7" as const,
   weights: [...FSRS7_DEFAULT_WEIGHTS],

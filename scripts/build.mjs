@@ -27,6 +27,7 @@ const options = {
           contents: compile(await readFile(path, "utf8"), {
             filename: path,
             generate: "client",
+            css: "injected",
             discloseVersion: false,
           }).js.code,
           watchFiles: ["src/styles.css", "manifest.json"],

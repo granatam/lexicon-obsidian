@@ -3,6 +3,7 @@ import { mount, unmount } from "svelte";
 import App from "./App.svelte";
 import { Service, type Store } from "./library";
 import { check, Problem } from "./codec";
+import { defaultSessionOptions, type SessionOptions } from "./study-session";
 
 const type = "personal-flashcards";
 function id() {
@@ -80,6 +81,10 @@ class FlashView extends ItemView {
   constructor(
     leaf: WorkspaceLeaf,
     private service: Service,
+    private studyPreferences: {
+      read: () => Promise<SessionOptions>;
+      write: (options: SessionOptions) => Promise<void>;
+    },
   ) {
     super(leaf);
   }
@@ -87,7 +92,7 @@ class FlashView extends ItemView {
     return type;
   }
   getDisplayText() {
-    return "Flashcards";
+    return "Lexicon";
   }
   getIcon() {
     return "layers";
@@ -114,7 +119,11 @@ class FlashView extends ItemView {
       this.registerDomEvent(window, "focus", refresh);
       this.ui = mount(App, {
         target,
-        props: { service: this.service, target },
+        props: {
+          service: this.service,
+          studyPreferences: this.studyPreferences,
+          target,
+        },
       });
     });
   }
@@ -129,7 +138,31 @@ class FlashView extends ItemView {
 export default class Flashcards extends Plugin {
   onload() {
     const service = new Service(vaultStore(this.app.vault), () => Date.now(), id);
-    this.registerView(type, (leaf) => new FlashView(leaf, service));
+    const settings = async () => {
+      const stored: unknown = await this.loadData();
+      return stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
+    };
+    const studyPreferences = {
+      read: async (): Promise<SessionOptions> => {
+        const data = await settings();
+        const mode = "studyPresentation" in data ? data.studyPresentation : undefined;
+        const direction = "studyDirection" in data ? data.studyDirection : undefined;
+        return {
+          mode: mode === "type" ? mode : defaultSessionOptions.mode,
+          direction:
+            direction === "reverse" || direction === "mixed"
+              ? direction
+              : defaultSessionOptions.direction,
+        };
+      },
+      write: async ({ mode, direction }: SessionOptions) =>
+        this.saveData({
+          ...(await settings()),
+          studyPresentation: mode,
+          studyDirection: direction,
+        }),
+    };
+    this.registerView(type, (leaf) => new FlashView(leaf, service, studyPreferences));
     this.register(() => this.app.workspace.detachLeavesOfType(type));
     const open = async () => {
       const ws = this.app.workspace;
@@ -140,10 +173,10 @@ export default class Flashcards extends Plugin {
       }
       await ws.revealLeaf(leaf);
     };
-    this.addRibbonIcon("layers", "Flashcards", open);
+    this.addRibbonIcon("layers", "Lexicon", open);
     this.addCommand({
       id: "open-flashcards",
-      name: "Open Flashcards",
+      name: "Open Lexicon",
       callback: open,
     });
   }

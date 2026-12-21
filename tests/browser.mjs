@@ -1,24 +1,53 @@
 import { webkit } from "playwright";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+
 const dir = "dist/personal-flashcards/";
 const bundle = await readFile(dir + "main.js", "utf8");
 const browser = await webkit.launch();
 try {
-  const page = await browser.newPage({ viewport: { width: 320, height: 680 } });
-  page.setDefaultTimeout(4000);
-  page.on("pageerror", (err) => console.error(err));
+  const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, timezoneId: "UTC" });
+  await page.clock.install({ time: new Date("2026-01-15T12:00:00Z") });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on("pageerror", (err) => errors.push(err));
+  // Host rules that previously leaked into the plugin.
+  await page.addStyleTag({
+    content: `.workspace-leaf-content .view-content { padding: 12px; overflow: auto; }
+      button:not(.clickable-icon) { background: white; color: black; box-shadow: 0 1px 3px black; }
+      input[type=checkbox] { appearance: none; width: 16px; height: 16px; padding: 0; }
+      input[type=checkbox]:checked { background-color: #6253bf; }
+      input[type=checkbox]:checked:hover { background-color: #5545ae; }
+      kbd { background: black; }`,
+  });
   await page.addStyleTag({ path: dir + "styles.css" });
   await page.addStyleTag({
-    content: `body { margin: 0; } #host { height: 100dvh; margin-inline: auto; }
-      .dark { --background-primary: #1e1e1e; --background-secondary: #252525;
+    content: `body { margin: 0; } .workspace-leaf-content { height: 100dvh; display: flex;
+        flex-direction: column; } .view-header { flex: 0 0 40px; }
+      #host { margin-inline: auto; width: 100%;
+        --background-primary: #fff; --background-secondary: #f7f7f8;
+        --text-normal: #23242a; --text-muted: #60636b; --background-modifier-border: #e1e2e5;
+        --background-modifier-hover: #edeef0; --text-accent: #5545ae;
+        --interactive-accent: #6253bf; --text-on-accent: #fff;
+        --background-modifier-form-field: #fafafa; --text-error: #a12133; }
+      #host.dark { --background-primary: #1e1e1e; --background-secondary: #252525;
         --text-normal: #e6e6e6; --text-muted: #b7b7b7; --background-modifier-border: #383838;
-        --background-modifier-hover: #303030; --text-accent: #bbadff; }`,
+        --background-modifier-hover: #303030; --text-accent: #bbadff;
+         --interactive-accent: #a48aff; --text-on-accent: #181324;
+         --background-modifier-form-field: #292929; --text-error: #ff8b97; }`,
   });
   await page.evaluate(() => {
-    const host = document.createElement("div");
-    host.id = "host";
-    document.body.append(host);
+    const leaf = document.createElement("div");
+    leaf.className = "workspace-leaf-content";
+    leaf.innerHTML = '<div class="view-header"></div><div id="host" class="view-content"></div>';
+    document.body.append(leaf);
+    const host = leaf.lastElementChild;
+    const otherView = document.createElement("div");
+    otherView.style.position = "fixed";
+    otherView.style.inset = "auto auto 0 -500px";
+    otherView.innerHTML = '<button class="primary" data-other-view>Unrelated view</button>';
+    document.body.append(otherView);
+
     class TFolder {
       children = [];
     }
@@ -30,12 +59,23 @@ try {
       getAbstractFileByPath: (p) => files.get(p),
       createFolder: (p) => files.set(p, new TFolder()),
       create(p, raw) {
+        if (window.failReviewWrite && p.startsWith("Flashcards/Reviews/")) {
+          window.failReviewWrite = false;
+          throw Error("Injected review write failure");
+        }
         if (files.has(p)) throw Error("exists");
         files.set(p, { path: p, raw, stat: { size: raw.length } });
       },
-      read: (f) => f.raw,
+      async read(f) {
+        if (f.path === "Flashcards/Profile.md" && window.pauseProfileRead)
+          await window.pauseProfileRead;
+        return f.raw;
+      },
       process(f, fn) {
         f.raw = fn(f.raw);
+      },
+      trash(f) {
+        files.delete(f.path);
       },
     };
     const workspace = {
@@ -51,6 +91,13 @@ try {
     };
     class Plugin {
       app = { workspace, vault };
+      loadData() {
+        return Promise.resolve(window.pluginData);
+      }
+      saveData(data) {
+        window.pluginData = data;
+        return Promise.resolve();
+      }
       register() {}
       registerView(_, fn) {
         window.factory = fn;
@@ -66,7 +113,12 @@ try {
       registerDomEvent() {}
     }
     window.module = { exports: {} };
-    window.require = () => ({ Plugin, ItemView, TFolder });
+    window.require = () => ({
+      Plugin,
+      ItemView,
+      TFolder,
+      setTooltip: (el, text) => (el.dataset.hostTooltip = text),
+    });
     window.vault = vault;
   });
   await page.addScriptTag({ content: `(function(){${bundle}\n})();` });
@@ -74,96 +126,539 @@ try {
     new window.module.exports.default().onload();
     await window.openView();
   });
-  const click = (name) => page.getByRole("button", { name }).first().click();
-  const fit = async () =>
-    assert(
+
+  const host = page.locator("#host");
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const heading = (name) => page.getByRole("heading", { name, exact: true }).waitFor();
+  const text = (value) => page.getByText(value, { exact: true }).waitFor();
+  const home = () => button("Lexicon — Home").filter({ visible: true }).click();
+  const openLanguage = async (name) => {
+    await home();
+    await page.locator(".daily-entry").getByRole("button", { name, exact: true }).click();
+    await heading(name);
+  };
+  const addLanguage = () => button("Add language").filter({ visible: true }).click();
+  const resizePane = (width) =>
+    host.evaluate((el, width) => (el.style.width = `${width}px`), width);
+  const dark = (enabled) =>
+    host.evaluate((el, enabled) => el.classList.toggle("dark", enabled), enabled);
+  const fit = async () => {
+    assert.deepEqual(
       await page.evaluate(() =>
         [
           document.documentElement,
-          ...document.querySelectorAll(".pf, .library, .inspector, .single-scroll"),
-        ].every((el) => el.scrollWidth <= el.clientWidth),
+          ...document.querySelectorAll(
+            ".pf, .sidebar, .library, .single-scroll, .study, .dictionary-list, .activity",
+          ),
+        ]
+          .filter((el) => el.scrollWidth > el.clientWidth + 1)
+          .map((el) => `${el.className || el.tagName}: ${el.scrollWidth} > ${el.clientWidth}`),
       ),
+      [],
     );
-  await click("Set up Flashcards");
-  await page.locator("input").fill("Español");
-  await click("Create deck");
-  await click("Add card");
-  await page.locator("textarea").first().fill("la ventana");
-  await page.locator("textarea").last().fill("окно");
-  await click("Save card");
-  await click("la ventana");
-  await page.getByRole("heading", { name: "la ventana" }).waitFor();
-  await page.locator(".card-markdown").getByText("окно").waitFor();
-  assert.equal(await page.getByRole("table").isVisible(), false);
-  await fit();
-  await click("Edit");
-  await page.locator("textarea").first().fill("ventana");
-  await click("Save card");
-  await page.getByRole("heading", { name: "ventana" }).waitFor();
-  await click("Back to cards");
+    assert.equal(await host.evaluate((el) => getComputedStyle(el).overflowY), "hidden");
+    assert.equal((await host.locator(".pf").boundingBox()).height, 760);
+  };
+  const touchSize = async (control) => assert((await control.boundingBox()).height >= 44);
+  const markdown = (prefix) =>
+    page.evaluate(
+      (prefix) => window.vault.getMarkdownFiles().filter(({ path }) => path.startsWith(prefix)),
+      prefix,
+    );
+  const ratings = async () =>
+    (await markdown("Flashcards/Reviews/")).filter(({ path }) => !path.includes("/Undo/"));
+  const activity = page.getByRole("region", { name: "Study activity" });
+  const activityGrid = activity.locator(".activity-grid");
+  const day = (date) => activity.locator(`[data-date="${date}"]`);
+  const today = day("2026-01-15");
+  const answerCount = async (count) =>
+    assert.equal(
+      await today.getAttribute("aria-label"),
+      `January 15, 2026 · ${count} ${count === 1 ? "answer" : "answers"}`,
+    );
+  const prompt = (word) => page.locator(".study-prompt").getByText(word, { exact: true }).waitFor();
+  const grade = (name) => page.locator(`[data-grade="${name}"]`);
+  const choose = (name) => page.getByRole("radio", { name, exact: true }).check();
+  const reload = () =>
+    page.evaluate(async () => {
+      await window.view.onClose();
+      await window.openView();
+    });
+  const refresh = () => host.evaluate((el) => el.dispatchEvent(new CustomEvent("pf-refresh")));
+  const openTopic = (name) => page.locator(".topic-link").filter({ hasText: name }).click();
+  async function addTopic(name) {
+    await button("Add topic").click();
+    await page.getByLabel("Topic name").fill(name);
+    await button("Create topic").click();
+    await heading(name);
+  }
+  async function addWord(word, meaning, details = {}) {
+    await button("Add word").click();
+    await page.getByLabel("Word or phrase").fill(word);
+    await page.getByLabel("Meaning or answer").fill(meaning);
+    for (const [label, value] of Object.entries(details))
+      await page.getByLabel(label, { exact: true }).fill(value);
+    await button("Add word").click();
+    await text(word);
+  }
+  async function start(name) {
+    await button(name).click();
+    await heading("Study session");
+    assert.equal(await page.getByRole("navigation").count(), 0);
+  }
+
+  await resizePane(375);
+  await button("Initialize library").click();
+  await heading("Home");
   assert.equal(
-    await page
-      .getByRole("button", { name: "ventana" })
-      .evaluate((el) => el === document.activeElement),
-    true,
+    await page.locator("[data-other-view]").evaluate((el) => getComputedStyle(el).backgroundColor),
+    "rgb(255, 255, 255)",
   );
-
-  await page.getByRole("combobox", { name: "Deck" }).selectOption({ label: "All cards" });
-  await page.getByRole("heading", { name: "Vocabulary" }).waitFor();
-  await page.setViewportSize({ width: 1100, height: 640 });
-  await page.locator("#host").evaluate((el) => el.classList.add("dark"));
-  await click("All cards");
-  await page.getByRole("columnheader", { name: "Deck" }).waitFor();
-  const search = page.getByRole("searchbox");
-  await search.fill("missing");
-  await page.getByText("No matching cards.").waitFor();
-  await search.fill("ОКНО");
-  const translation = await page.getByRole("cell", { name: "окно" }).boundingBox();
-  assert(translation);
-  await page.mouse.click(
-    translation.x + translation.width / 2,
-    translation.y + translation.height / 2,
+  await fit();
+  const weeks = () => activityGrid.evaluate((el) => Number(el.style.getPropertyValue("--weeks")));
+  const gridFits = () =>
+    activityGrid.evaluate((el) => {
+      const { left, right } = el.getBoundingClientRect();
+      const block = el.closest(".page-grid").getBoundingClientRect();
+      const padding = parseFloat(getComputedStyle(el.closest(".page-grid")).paddingInlineStart);
+      return (
+        Math.abs(left - block.left - padding) < 1 && Math.abs(right - block.right + padding) < 1
+      );
+    });
+  await page.waitForFunction(
+    () => Number(document.querySelector(".activity-grid").style.getPropertyValue("--weeks")) > 1,
   );
-  await page.getByRole("heading", { name: "ventana" }).waitFor();
-  assert.equal(await page.getByRole("table").isVisible(), true);
-  await fit();
-  // A narrow pane in a desktop window uses the same layout as mobile.
-  await page.locator("#host").evaluate((el) => (el.style.width = "320px"));
-  await page.getByRole("button", { name: "Back to cards" }).waitFor();
-  assert.equal(await page.getByRole("table").isVisible(), false);
-  await click("Back to cards");
-  assert.equal(await search.inputValue(), "ОКНО");
-  await fit();
-  await page.locator("#host").evaluate((el) => (el.style.width = ""));
+  const mobileWeeks = await weeks();
+  assert(await gridFits());
+  assert.equal(await day("2026-01-16").count(), 0);
+  await activity.getByText(`All languages · Last ${mobileWeeks} weeks`).waitFor();
 
-  assert.equal(await page.getByRole("button", { name: "Start review" }).count(), 0);
-  await click("Español");
-  await click("Start review");
-  await page.getByText("Show answer").waitFor();
-  assert.equal(await page.getByRole("navigation", { name: "Decks" }).count(), 0);
-  assert.equal(await page.getByText("окно").count(), 0);
-  assert.equal(await page.locator(".grades").count(), 0);
-  await page.keyboard.press("Space");
-  await page.getByText("окно").waitFor();
-  assert.equal(await page.locator(".grades button").count(), 4);
-  for (const width of [320, 390, 768, 1024]) {
-    await page.setViewportSize({ width, height: 640 });
+  // Catalog works from compact navigation and won't add a language twice.
+  await touchSize(button("Add language").filter({ visible: true }));
+  await addLanguage();
+  await heading("Add language");
+  const languageSearch = page.getByRole("searchbox", { name: "Search languages" });
+  assert.deepEqual(await page.locator(".catalog-row strong").allTextContents(), [
+    "Arabic",
+    "Chinese",
+    "English",
+    "French",
+    "German",
+    "Italian",
+    "Spanish",
+  ]);
+  await languageSearch.fill("not a real language");
+  await text("No matching languages.");
+  await languageSearch.fill("Franc\u0327ais");
+  const french = page.locator(".catalog-row").filter({ hasText: "French" });
+  assert.equal(await page.locator(".catalog-row").count(), 1);
+  await french.click();
+  await heading("French");
+  await answerCount(0);
+  await page.getByLabel("Language options").click();
+  await button("Delete language").click();
+  await heading("Delete French?");
+  await button("Delete language").click();
+  await heading("Home");
+  assert.equal((await markdown("Flashcards/Languages/")).length, 0);
+  await addLanguage();
+  await french.click();
+  await heading("French");
+  await addLanguage();
+  await languageSearch.fill("French");
+  assert(await french.isDisabled());
+  assert.match(await french.innerText(), /Added/);
+  assert.equal((await markdown("Flashcards/Languages/")).length, 1);
+
+  await openLanguage("English");
+  await addTopic("Greetings");
+  await addWord("window", "an opening in a wall");
+  await openLanguage("Spanish");
+  await addTopic("Food & drinks");
+  await addWord("el café", "Café con leche", {
+    "Hint (optional)": "Think morning beverage",
+    "Example (optional)": "Un café, por favor.",
+  });
+  await addWord("el queso", "cheese");
+  for (const name of ["Animals", "Colors", "Directions", "Numbers", "Travel"]) {
+    await button("Spanish").click();
+    await addTopic(name);
+  }
+  await button("Spanish").click();
+  await button("See all (6)").click();
+  assert.equal(await page.locator(".topic-link").count(), 6);
+  await button("Show less").click();
+  assert.equal(await page.locator(".topic-link").count(), 5);
+  await button("Search words").click();
+  const scopedSearch = page.getByRole("searchbox", { name: "Search words in Spanish" });
+  await scopedSearch.fill("opening");
+  await text("No matching words.");
+  await scopedSearch.press("Escape");
+  assert.equal(await scopedSearch.count(), 0);
+  await button("Search words").click();
+  await scopedSearch.fill("CAFE\u0301 CON LECHE");
+  await page.locator(".search-result").filter({ hasText: "Food & drinks" }).click();
+  await heading("Food & drinks");
+  await text("Un café, por favor.");
+  assert.equal(await page.getByText("Café con leche", { exact: true }).count(), 1);
+
+  await start("Study topic: Food & drinks");
+  assert(await page.getByRole("radio", { name: "Flashcards" }).isChecked());
+  assert(await page.getByRole("radio", { name: "Word to meaning" }).isChecked());
+  await page.getByRole("radio", { name: "Flashcards" }).press("Escape");
+  await heading("Food & drinks");
+  assert.equal((await ratings()).length, 0);
+  await start("Study topic: Food & drinks");
+  await choose("Type answer");
+  await button("Start session").click();
+  await prompt("el café");
+  const input = page.getByRole("textbox", { name: "Your answer" });
+  await input.press("1");
+  assert.equal((await ratings()).length, 0);
+  assert.equal(await page.getByText("Café con leche", { exact: true }).count(), 0);
+  await input.fill("  CAFE\u0301  CON leche ");
+  await button("Hint").click();
+  await text("Hint: Think morning beverage");
+  await button("Hide hint").click();
+  assert.match(await input.inputValue(), /CAFE/);
+  await input.press("Enter");
+  await text("Exact match");
+  await text("Un café, por favor.");
+  assert.match(await grade("again").innerText(), /1 min/);
+  await touchSize(grade("again"));
+  for (const width of [375, 390, 768, 1150]) {
+    await resizePane(width);
     await fit();
   }
-  await page.getByRole("button", { name: /Good/ }).evaluate((el) => {
+  await resizePane(375);
+  await page.evaluate(() => (window.failReviewWrite = true));
+  await grade("again").click();
+  const retry = page.getByRole("button", { name: /Retry · Again/ });
+  await retry.waitFor();
+  assert.equal((await ratings()).length, 0);
+  await retry.evaluate((el) => {
     el.click();
     el.click();
   });
-  await page.getByText("Session complete").waitFor();
-  assert.equal(await page.evaluate(() => window.vault.getMarkdownFiles().length), 4);
-  await page.evaluate(async () => {
-    await window.view.onClose();
-    await window.openView();
+  await prompt("el queso");
+  assert.equal((await ratings()).length, 1);
+  await button("Hint").click();
+  await text("Hint: c…");
+  await input.fill("some dairy");
+  await input.press("Enter");
+  await text("Compare your answer and rate yourself");
+  await page.clock.fastForward(61_000);
+  await grade("hard").click();
+  await prompt("el café");
+  await text("Repeat practice");
+  await button("Check answer").click();
+  await text("Your answer: —");
+  await grade("good").click();
+  await heading("Session completed");
+  assert.deepEqual(await page.locator(".session-metrics dd").allTextContents(), ["2", "2"]);
+  assert.deepEqual(await page.locator(".session-summary button").allTextContents(), ["Go Home"]);
+  await button("Go Home").click();
+  await openLanguage("Spanish");
+  await openTopic("Food & drinks");
+  await heading("Food & drinks");
+  const card = (await markdown("Flashcards/Cards/")).find(({ raw }) =>
+    raw.includes("Café con leche"),
+  );
+  const originalRatings = await ratings();
+  await button("Edit el café").click();
+  await page.getByLabel("Meaning or answer").fill("coffee with milk");
+  await button("Save changes").click();
+  await text("coffee with milk");
+  assert.match((await markdown(card.path))[0].raw, /coffee with milk/);
+  assert.deepEqual(await ratings(), originalRatings);
+  await button("Spanish").click();
+  assert.match(
+    await activity.locator(".activity-summary").innerText(),
+    /2\s+of 2 words introduced/,
+  );
+  await answerCount(3);
+
+  await openLanguage("English");
+  await answerCount(0);
+  await start("Study all: English");
+  assert(await page.getByRole("radio", { name: "Type answer" }).isChecked());
+  await choose("Flashcards");
+  await choose("Meaning to word");
+  await button("Start session").click();
+  await prompt("an opening in a wall");
+  await page.locator(".study-prompt").press("Space");
+  await text("window");
+  await page.locator(".study-answer").press("4");
+  await heading("Session completed");
+  await button("Go Home").click();
+  await openLanguage("English");
+  await answerCount(1);
+  await home();
+  await answerCount(4);
+  assert.equal(await activity.getByText("Find a date").count(), 0);
+  const legend = activity.getByRole("group", { name: "Answers per day" });
+  assert.deepEqual(await legend.locator("span").allTextContents(), ["Less", "More"]);
+  assert.equal(
+    new Set(
+      await legend
+        .locator("i")
+        .evaluateAll((swatches) => swatches.map((el) => getComputedStyle(el).backgroundColor)),
+    ).size,
+    5,
+  );
+  const yesterday = day("2026-01-14");
+  await yesterday.hover();
+  assert.equal(await yesterday.getAttribute("title"), "January 14, 2026 · 0 answers");
+  assert.equal(await yesterday.evaluate((el) => getComputedStyle(el).outlineStyle), "solid");
+  await yesterday.click();
+  assert.equal(await activity.getByRole("button").count(), 0);
+  assert.equal(await yesterday.evaluate((el) => el === document.activeElement), false);
+  await page.mouse.move(0, 0);
+  assert.equal(await yesterday.evaluate((el) => getComputedStyle(el).outlineStyle), "none");
+  await today.focus();
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await yesterday.evaluate((el) => el === document.activeElement), true);
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await today.evaluate((el) => el === document.activeElement), true);
+  const cellColor = () => today.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const firstActiveSwatch = legend.locator('[data-chart-level="1"]');
+  const swatchColor = () =>
+    firstActiveSwatch.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const lightColor = await cellColor();
+  assert.equal(lightColor, await swatchColor());
+  await dark(true);
+  assert.notEqual(await cellColor(), lightColor);
+  assert.equal(await cellColor(), await swatchColor());
+  await reload();
+  await heading("Home");
+  await answerCount(4);
+
+  await openLanguage("French");
+  await addTopic("Phrases");
+  await addWord("bonjour", "hello");
+  await addWord("merci", "thanks");
+  await home();
+  await start("Study: French");
+  assert(await page.getByRole("radio", { name: "Meaning to word" }).isChecked());
+  await button("Back").click();
+  await heading("Home");
+  await start("Study: French");
+  await choose("Mixed");
+  await button("Start session").click();
+  assert.equal(await page.getByRole("radio").count(), 0);
+  const direction = page.locator(".study-label");
+  await button("Show answer").waitFor();
+  const firstDirection = await direction.innerText();
+  assert.match(await page.locator(".study-prompt").innerText(), /^(bonjour|merci|hello|thanks)$/);
+  await button("Show answer").click();
+  await grade("easy").click();
+  await button("Show answer").waitFor();
+  assert.notEqual(await direction.innerText(), firstDirection);
+  await button("Undo last answer").click();
+  await grade("easy").waitFor();
+  assert.equal(await direction.innerText(), firstDirection);
+  await grade("easy").click();
+  await button("Show answer").waitFor();
+  await button("End session").click();
+  await heading("Session ended");
+  assert.deepEqual(await page.locator(".session-metrics dd").allTextContents(), ["1", "1"]);
+  await button("Go Home").click();
+  await answerCount(5);
+  await reload();
+  await openLanguage("French");
+  await openTopic("Phrases");
+  assert.equal(await page.locator(".dictionary-list li").count(), 2);
+
+  // Obsidian pane width can change independently of the desktop window.
+  for (const theme of [false, true]) {
+    await dark(theme);
+    for (const width of [320, 375, 390, 768, 1150]) {
+      await resizePane(width);
+      await home();
+      await heading("Home");
+      await fit();
+      assert(await gridFits());
+      await openLanguage("Spanish");
+      await fit();
+      assert(await gridFits());
+      const spanishWidth = (await activityGrid.boundingBox()).width;
+      await openLanguage("English");
+      assert.equal((await activityGrid.boundingBox()).width, spanishWidth);
+      await openLanguage("Spanish");
+      if (width === 1150) assert((await weeks()) > mobileWeeks);
+      await openTopic("Food & drinks");
+      await fit();
+    }
+  }
+  await resizePane(1150);
+  const sidebar = page.getByRole("navigation", { name: "Navigation" }).filter({ visible: true });
+  assert.equal(
+    await sidebar.getByRole("button", { name: "Spanish" }).getAttribute("aria-current"),
+    "page",
+  );
+  assert.equal(
+    await sidebar.getByRole("button", { name: /^(Today|Progress|Vocabulary)$/ }).count(),
+    0,
+  );
+  const expandedToggle = await button("Hide sidebar").boundingBox();
+  await button("Hide sidebar").filter({ visible: true }).press("Enter");
+  assert(await page.locator(".sidebar").evaluate((el) => el.inert));
+  await page.waitForFunction(
+    () => document.querySelector(".sidebar-clip").getBoundingClientRect().width === 0,
+  );
+  const collapsedToggle = await button("Show sidebar").boundingBox();
+  assert.equal(collapsedToggle.y, expandedToggle.y);
+  assert(collapsedToggle.x < expandedToggle.x);
+  await button("Show sidebar").filter({ visible: true }).press("Enter");
+  await page.waitForFunction(
+    () => document.querySelector(".sidebar-clip").getBoundingClientRect().width === 220,
+  );
+  assert(!(await page.locator(".sidebar").evaluate((el) => el.inert)));
+  await home();
+  await page.clock.fastForward(12 * 60 * 60 * 1000);
+  await day("2026-01-16").waitFor();
+  assert.equal(await day("2026-01-16").getAttribute("aria-label"), "January 16, 2026 · 0 answers");
+
+  // Keep the large-topic and legacy Markdown regressions on the inline word list.
+  await openLanguage("Spanish");
+  await openTopic("Food & drinks");
+  const legacy = await page.evaluate(async () => {
+    const vault = window.vault;
+    const topic = vault.getMarkdownFiles().find(({ raw }) => raw.includes("name: Food & drinks"));
+    const deckId = topic.path.split("/").at(-1).slice(0, -3);
+    async function insert(index, fields, body = "") {
+      const id = `10000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+      const path = `Flashcards/Cards/${deckId}/${id}.md`;
+      const values = {
+        pf_schema: 1,
+        pf_type: "flashcard",
+        id,
+        deck_id: deckId,
+        kind: "basic",
+        created_at: "2026-01-15T12:00:00.000Z",
+        ...fields,
+      };
+      const fm = Object.entries(values).map(([key, value]) => `${key}: ${JSON.stringify(value)}`);
+      await vault.create(path, `---\n${fm.join("\n")}\n---\n${body}`);
+      return path;
+    }
+    for (let index = 0; index < 2000; index++) {
+      await insert(index, {
+        front: `Bulk term ${String(index).padStart(4, "0")}`,
+        back: "Definition",
+      });
+    }
+    return insert(
+      2000,
+      {
+        front: "**Café helado** ☕",
+        back: "Iced coffee",
+        example: "Un **café helado**, por favor. ![Cup](https://example.invalid/cup.png)",
+        example_translation: "An iced coffee, please.",
+        tags: ["morning ☀️"],
+        custom: "Unknown field 🌱",
+      },
+      "Body stays unchanged 📝\n",
+    );
   });
-  await page.getByText("Practiced").waitFor();
-  assert.match(await page.locator(".counts").innerText(), /1\s*Practiced/);
+  await refresh();
+  await text("2,003 words");
+  const words = page.getByRole("list", { name: "Words" });
+  assert.equal(await words.getByRole("listitem").count(), 50);
+  const firstWord = await words.locator(".dictionary-word").first().innerText();
+  await button("Next").click();
+  assert.notEqual(await words.locator(".dictionary-word").first().innerText(), firstWord);
+  assert.equal(await words.getByRole("listitem").count(), 50);
+  await resizePane(390);
+  const topicSearch = page.getByRole("searchbox", { name: "Search vocabulary" });
+  await topicSearch.fill("CAFE\u0301 HELADO");
+  await text("Matches: 1 of 2003");
+  await words.locator(".word-row").click();
+  await words.locator(".word-details strong").getByText("café helado", { exact: true }).waitFor();
+  await text("An iced coffee, please.");
+  assert.equal(await words.locator("img").count(), 0);
+  await button("Edit Café helado ☕").click();
+  await page.getByLabel("Meaning or answer").fill("cold coffee");
+  await button("Save changes").click();
+  await text("cold coffee");
+  const [{ raw }] = await markdown(legacy);
+  assert.match(raw, /Unknown field 🌱/);
+  assert.match(raw, /morning ☀️/);
+  assert.match(raw, /Body stays unchanged 📝\n$/);
+  await fit();
+
+  const malformed = "Flashcards/Cards/invalid.md";
+  await page.evaluate((path) => window.vault.create(path, "Invalid synthetic note"), malformed);
+  await refresh();
+  await heading("Library unavailable");
+  assert.match(await page.getByRole("alert").innerText(), /Flashcards\/Cards\/invalid\.md/);
+  await page.evaluate((path) => window.vault.trash(window.vault.getFileByPath(path)), malformed);
+  await button("Reload").click();
+  await heading("Food & drinks");
+  await page.evaluate(() => {
+    window.pauseProfileRead = new Promise((resolve) => (window.resumeProfileRead = resolve));
+  });
+  await reload();
+  await page.getByRole("status").filter({ hasText: "Reading topics…" }).waitFor();
+  await page.evaluate(() => {
+    window.resumeProfileRead();
+    window.pauseProfileRead = undefined;
+  });
+  await heading("Home");
+  await button("Settings").filter({ visible: true }).click();
+  const newDefault = page.getByRole("spinbutton", { name: "New words per topic per day" });
+  const practiceDefault = page.getByRole("spinbutton", {
+    name: "Practice answers per topic per day",
+  });
+  await newDefault.fill("3");
+  await practiceDefault.fill("8");
+  await button("Save defaults").click();
+  await button("Save defaults").waitFor();
+  await reload();
+  await heading("Home");
+  await button("Settings").filter({ visible: true }).click();
+  assert.equal(await newDefault.inputValue(), "3");
+  assert.equal(await practiceDefault.inputValue(), "8");
+
+  await openLanguage("English");
+  await page.getByLabel("Language options").click();
+  await button("Delete language").click();
+  await heading("Delete English?");
+  assert.equal(await button("Cancel").count(), 1);
+  assert(await button("Delete language").isDisabled());
+  await button("Cancel").click();
+  await heading("English");
+  await openTopic("Greetings");
+  await text("window");
+  await openLanguage("English");
+  await page.getByLabel("Language options").click();
+  await button("Delete language").click();
+  const reviewsBeforeDeletion = await ratings();
+  const deleteTopics = page.getByRole("checkbox", { name: /move all 1 topic and 1 word/i });
+  await deleteTopics.check();
+  await button("Cancel").hover();
+  assert(await deleteTopics.isChecked());
+  assert.deepEqual(
+    await deleteTopics.evaluate((input) => {
+      const { width, height, backgroundColor } = getComputedStyle(input);
+      return { width, height, backgroundColor };
+    }),
+    { width: "16px", height: "16px", backgroundColor: "rgb(98, 83, 191)" },
+  );
+  await button("Delete language").click();
+  await heading("Home");
+  assert.equal(
+    await page.locator(".daily-entry").getByRole("button", { name: "English" }).count(),
+    0,
+  );
+  assert.deepEqual(await ratings(), reviewsBeforeDeletion);
+  await addLanguage();
+  await page.locator(".catalog-row").filter({ hasText: "English" }).click();
+  await heading("English");
+  assert.equal(await page.locator(".topic-link").count(), 0);
+  assert.deepEqual(errors, []);
   console.log(
-    "WebKit: setup, deck navigation, search, responsive inspector, editing, keyboard reveal, double rating and reopen OK",
+    "WebKit: catalog, scoped study, persisted activity, recovery, and light/dark pane layouts passed",
   );
 } finally {
   await browser.close();
