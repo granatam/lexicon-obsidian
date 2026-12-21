@@ -2,6 +2,7 @@ import { parseDocument, stringify } from "yaml";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { config, ratings, type Grade } from "./scheduler";
+import type { PromptDirection, StudyPresentation } from "./study-session";
 
 export class Problem extends Error {
   constructor(
@@ -279,6 +280,7 @@ export type Card = Extract<ReturnType<typeof note>, { type: "card" }>;
 export type Deck = Extract<ReturnType<typeof note>, { type: "deck" }>;
 export type Language = Extract<ReturnType<typeof note>, { type: "language" }>;
 export type Profile = ReturnType<typeof profile>;
+export type ReviewPresentation = { mode: StudyPresentation; direction: PromptDirection };
 export function review(
   p: Profile,
   id: string,
@@ -287,7 +289,10 @@ export function review(
   rating: Grade,
   previousEventId: string | null,
   sessionId: string,
+  presentation?: ReviewPresentation,
 ) {
+  const metadata: { studyMode?: StudyPresentation; promptDirection?: PromptDirection } =
+    presentation ? { studyMode: presentation.mode, promptDirection: presentation.direction } : {};
   return {
     schema: 1,
     type: "review",
@@ -300,6 +305,7 @@ export function review(
     rating,
     previousEventId: previousEventId === null ? null : uuid(previousEventId),
     sessionId: uuid(sessionId),
+    ...metadata,
   };
 }
 export type Review = ReturnType<typeof review>;
@@ -313,6 +319,13 @@ export function readEvent(raw: string, p: Profile) {
   record(e);
   const rating = ratings.find((r) => r === e.rating);
   check(rating && typeof e.directionId === "string" && e.directionId.endsWith(":f"));
+  const { studyMode, promptDirection } = e;
+  let presentation: ReviewPresentation | undefined;
+  if ("studyMode" in e || "promptDirection" in e) {
+    check(studyMode === "flashcards" || studyMode === "type");
+    check(promptDirection === "forward" || promptDirection === "reverse");
+    presentation = { mode: studyMode, direction: promptDirection };
+  }
   const normalized = review(
     p,
     uuid(e.id),
@@ -321,10 +334,29 @@ export function readEvent(raw: string, p: Profile) {
     rating,
     e.previousEventId === null ? null : uuid(e.previousEventId),
     uuid(e.sessionId),
+    presentation,
   );
   check(
     Object.keys(e).length === Object.keys(normalized).length &&
       Object.entries(normalized).every(([k, v]) => e[k] === v),
   );
   return normalized;
+}
+
+export function undoNote(p: Profile, eventId: string) {
+  const record = { schema: 1, profileFingerprint: p.fingerprint, eventId: uuid(eventId) };
+  return "# ReviewUndo\n```json\n" + JSON.stringify(record, null, 2) + "\n```\n";
+}
+
+export function readUndo(raw: string, p: Profile) {
+  const match = /^# ReviewUndo\r?\n```json\r?\n([\s\S]+?)\r?\n```\s*$/.exec(raw);
+  check(match);
+  const marker: unknown = JSON.parse(match[1]);
+  record(marker);
+  check(
+    Object.keys(marker).length === 3 &&
+      marker.schema === 1 &&
+      marker.profileFingerprint === p.fingerprint,
+  );
+  return uuid(marker.eventId);
 }

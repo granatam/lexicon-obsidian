@@ -14,8 +14,10 @@ import {
   profileNote,
   readDeletedWords,
   readEvent,
+  readUndo,
   review,
   text,
+  undoNote,
   uuid,
   type Card,
   type CardDetails,
@@ -24,6 +26,7 @@ import {
   type Language,
   type Profile,
   type Review,
+  type ReviewPresentation,
 } from "./codec";
 import { apply, engine, ratings, type Grade, type State } from "./scheduler";
 import { localDay, type LanguageActivityReview } from "./activity";
@@ -38,7 +41,9 @@ export interface Store {
   trash(path: string, expected: string): Promise<void>;
 }
 const settings = "Flashcards/Profile.md";
+const undoFolder = "Flashcards/Reviews/Undo/";
 const deletedWordsFolder = "Flashcards/DeletedWords/";
+const undoPath = (eventId: string) => `${undoFolder}${uuid(eventId)}.md`;
 export const builtInLanguageCodes = ["en", "es"] as const;
 function isBuiltInLanguage(code: string) {
   return builtInLanguageCodes.some((builtIn) => builtIn === code);
@@ -132,6 +137,7 @@ export async function load(store: Store, at: number): Promise<Library | null> {
     cards: Card[] = [],
     events = new Map<string, Review>(),
     deletedWords = new Map<string, string>(),
+    undone = new Set<string>(),
     ids = new Set<string>();
   let warnings = 0;
   for (const path of paths) {
@@ -142,6 +148,8 @@ export async function load(store: Store, at: number): Promise<Library | null> {
       if (path.startsWith(deletedWordsFolder)) {
         const { language, words } = readDeletedWords(raw);
         for (const id of words) deletedWords.set(id, language);
+      } else if (path.startsWith(undoFolder)) {
+        undone.add(readUndo(raw, p));
       } else if (path.startsWith("Flashcards/Reviews/")) {
         const event = readEvent(raw, p);
         const old = events.get(event.id);
@@ -178,6 +186,7 @@ export async function load(store: Store, at: number): Promise<Library | null> {
   const fsrs = await engine;
   const groups = new Map<string, Review[]>();
   for (const event of events.values()) {
+    if (undone.has(event.id)) continue;
     const key = event.directionId.slice(0, -2);
     const group = groups.get(key) ?? [];
     group.push(event);
@@ -497,7 +506,13 @@ export class Service {
       at = this.now();
     return ratings.map((r) => +apply(fsrs, item.card.id + ":f", item.state, r, at).dueAt - at);
   }
-  prepare(lib: Library, item: Item, rating: Grade, session: string) {
+  prepare(
+    lib: Library,
+    item: Item,
+    rating: Grade,
+    session: string,
+    presentation?: ReviewPresentation,
+  ) {
     return review(
       lib.profile,
       this.id(),
@@ -506,6 +521,7 @@ export class Service {
       rating,
       item.lastId ?? null,
       session,
+      presentation,
     );
   }
   async commit(
@@ -519,6 +535,7 @@ export class Service {
     try {
       const path = `Flashcards/Reviews/${event.ratedAt.slice(0, 4)}/${event.ratedAt.slice(5, 7)}/${uuid(event.id)}.md`;
       const raw = eventNote(event);
+      if (this.store.paths().includes(undoPath(event.id))) throw new Problem("changed");
       const verify = async () => {
         if ((await this.store.read(path)) !== raw) throw new Problem("duplicate", path);
       };
@@ -539,6 +556,44 @@ export class Service {
         // A host error can arrive after the write succeeded.
         await verify();
         return;
+      }
+      await verify();
+    } finally {
+      this.saving = false;
+    }
+  }
+  async undo(item: Item, event: Review, scope: StudyScope) {
+    if (this.saving || this.deleting) throw new Problem("busy");
+    this.saving = true;
+    try {
+      const lib = await this.scan();
+      if (!lib || event.profileFingerprint !== lib.profile.fingerprint)
+        throw new Problem("changed");
+      const path = undoPath(event.id);
+      const raw = undoNote(lib.profile, event.id);
+      const verify = async () => {
+        if ((await this.store.read(path)) !== raw) throw new Problem("duplicate", path);
+      };
+      if (this.store.paths().includes(path)) return await verify();
+      const deck = lib.study.get(item.card.deck)?.deck;
+      const live = lib.study
+        .get(item.card.deck)
+        ?.items.find(({ card }) => card.id === item.card.id);
+      const last = live?.reviews.at(-1);
+      if (
+        !deck ||
+        ("deckId" in scope ? deck.id !== scope.deckId : (deck.language ?? "") !== scope.language) ||
+        !live ||
+        !last ||
+        eventNote(last) !== eventNote(event) ||
+        !same(item, { ...live, reviews: live.reviews.slice(0, -1) })
+      )
+        throw new Problem("changed");
+      try {
+        await this.store.create(path, raw);
+      } catch {
+        // Sync or the host can report an error after the marker was created.
+        return await verify();
       }
       await verify();
     } finally {

@@ -9,7 +9,8 @@ import {
   type Store,
 } from "../../src/library";
 import { Problem, eventNote } from "../../src/codec";
-import { dailyReviews, localDay, studyStreaks } from "../../src/activity";
+import { dailyReviews, localDay, studyActivityCounts, studyStreaks } from "../../src/activity";
+import { snapshotEntries } from "../../src/study-session";
 
 async function setup() {
   let time = Date.parse("2026-03-08T06:59:30.000Z");
@@ -49,6 +50,49 @@ async function setup() {
   const event = service.prepare(lib, item, "again", service.id());
   return { data, store, service, deck, lib, item, event, advance: (ms: number) => (time += ms) };
 }
+it("replays overlapping activity by language across local midnight and excludes undone answers", async () => {
+  const { store, service, item, event, advance, data } = await setup();
+  const english = await service.deck("English", "en");
+  await service.card(english, "window", "an opening in a wall");
+  await service.commit(item, event);
+
+  const rateEnglish = async () => {
+    const lib = (await service.scan())!;
+    const [item] = lib.study.get(english)!.items;
+    const event = service.prepare(lib, item, "good", service.id());
+    await service.commit(item, event);
+    return { item, event };
+  };
+  await rateEnglish();
+  advance(23 * 60 * 60 * 1000 + 30000); // Midnight after the spring-forward day in New York.
+  const latest = await rateEnglish();
+  const counts = async (language?: string) =>
+    [
+      ...studyActivityCounts((await load(store, service.now()))!.activity, service.now(), language),
+    ].sort();
+  expect(await counts()).toEqual([
+    ["2026-03-08", 2],
+    ["2026-03-09", 1],
+  ]);
+  expect(await counts("es")).toEqual([["2026-03-08", 1]]);
+  expect(await counts("en")).toEqual([
+    ["2026-03-08", 1],
+    ["2026-03-09", 1],
+  ]);
+  expect(await counts("fr")).toEqual([]);
+  expect(studyStreaks(new Map(await counts()), "2026-03-09").current).toBe(2);
+  expect(studyStreaks(new Map(await counts("es")), "2026-03-09").current).toBe(1);
+
+  await service.undo(latest.item, latest.event, { language: "en" });
+  expect(await counts()).toEqual([["2026-03-08", 2]]);
+  expect(await counts("en")).toEqual([["2026-03-08", 1]]);
+  const deckPath = `Flashcards/Decks/${english}.md`;
+  data.set(deckPath, data.get(deckPath)!.replace("archived: false", "archived: true"));
+  expect(await counts("en")).toEqual([["2026-03-08", 1]]);
+  data.delete(deckPath);
+  expect(await counts("")).toEqual([["2026-03-08", 1]]);
+  expect(await counts()).toEqual([["2026-03-08", 2]]);
+});
 it("retries one event after failures before and after create; replay respects due across DST", async () => {
   const { store, service, item, event, advance, data, deck } = await setup();
   const create = store.create;
@@ -68,6 +112,60 @@ it("retries one event after failures before and after create; replay respects du
   expect(queue(lib, advance(59999), deck).all).toHaveLength(0);
   expect(queue(lib, advance(1), deck).due).toHaveLength(1);
   expect(lib.items[0].state?.reps).toBe(1);
+});
+it("snapshots mixed directions in scope and reloads presentation metadata on the same schedule", async () => {
+  const { service, item, deck } = await setup();
+  await service.card(deck, "manzana", "apple");
+  const other = await service.deck("English");
+  await service.card(other, "apple", "manzana");
+  const lib = (await service.scan())!;
+  const queue = scopedQueue(lib, service.now(), { language: "es" }).all;
+  const entries = snapshotEntries(queue, "mixed", () => 0);
+  expect(entries.map((entry) => entry.direction)).toEqual(["reverse", "forward"]);
+  expect(entries.every((entry) => entry.item.card.deck === deck)).toBe(true);
+  expect(snapshotEntries([item], "mixed", () => 0.9)[0].direction).toBe("reverse");
+  const event = service.prepare(lib, item, "good", service.id(), {
+    mode: "type",
+    direction: "reverse",
+  });
+  await service.commit(item, event, { language: "es" });
+  const reloaded = (await service.scan())!.items.find((entry) => entry.card.id === item.card.id)!;
+  expect(reloaded.reviews).toEqual([event]);
+  expect(reloaded.reviews[0]).toMatchObject({
+    studyMode: "type",
+    promptDirection: "reverse",
+    directionId: `${item.card.id}:f`,
+  });
+  expect(reloaded.state?.reps).toBe(1);
+});
+it("replays an undone rating out of the scheduler and history after reload, and allows re-rating", async () => {
+  const { service, item, event, deck, data, advance } = await setup();
+  const scope = { deckId: deck };
+  await service.commit(item, event);
+  advance(60000);
+  const reviewed = (await service.scan())!;
+  const due = reviewed.items[0];
+  const repeat = service.prepare(reviewed, due, "good", event.sessionId);
+  await service.commit(due, repeat);
+  await expect(service.undo(item, event, scope)).rejects.toThrow("changed");
+
+  await service.undo(due, repeat, scope);
+  await service.undo(due, repeat, scope);
+  const restored = (await service.scan())!;
+  expect(restored.items[0]).toEqual(due);
+  expect(restored.activity).toEqual(reviewed.activity);
+  expect(queue(restored, service.now(), deck).due).toEqual([due]);
+  expect(
+    [...data.keys()].filter((path) => path.startsWith("Flashcards/Reviews/Undo/")),
+  ).toHaveLength(1);
+  await expect(service.commit(due, repeat)).rejects.toThrow("changed");
+
+  const replacement = service.prepare(restored, due, "easy", event.sessionId);
+  await service.commit(due, replacement);
+  expect((await service.scan())!.items[0].reviews.map(({ id }) => id)).toEqual([
+    event.id,
+    replacement.id,
+  ]);
 });
 it("rejects concurrent and stale submissions; reopens after readback error", async () => {
   const { service, store, item, event, data } = await setup();
