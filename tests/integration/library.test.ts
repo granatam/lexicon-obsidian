@@ -37,7 +37,7 @@ async function setup() {
   return { data, store, service, deck, lib, item, event, advance: (ms: number) => (time += ms) };
 }
 it("retries one event after failures before and after create; replay respects due across DST", async () => {
-  const { store, service, item, event, advance, data } = await setup();
+  const { store, service, item, event, advance, data, deck } = await setup();
   const create = store.create;
   store.create = async () => {
     throw Error("offline disk");
@@ -52,9 +52,8 @@ it("retries one event after failures before and after create; replay respects du
   await service.commit(item, event);
   expect(data.size).toBe(4);
   const lib = (await load(store, service.now()))!;
-  expect(lib.allowance).toBe(19);
-  expect(queue(lib, advance(59999)).all).toHaveLength(0);
-  expect(queue(lib, advance(1)).due).toHaveLength(1);
+  expect(queue(lib, advance(59999), deck).all).toHaveLength(0);
+  expect(queue(lib, advance(1), deck).due).toHaveLength(1);
   expect(lib.items[0].state?.reps).toBe(1);
 });
 it("rejects concurrent and stale submissions; reopens after readback error", async () => {
@@ -126,4 +125,113 @@ it("blocks unsupported, partial or changed profiles", async () => {
   data.delete(path);
   await expect(service.scan()).rejects.toThrow("missing");
   await expect(service.init("UTC")).rejects.toThrow("changed");
+});
+
+it("isolates new queues, applies each deck's new limit, and handles empty decks", async () => {
+  const { service, deck, item, event } = await setup();
+  const english = await service.deck("English");
+  const empty = await service.deck("Empty");
+  await service.card(deck, "hola", "hello");
+  await service.card(english, "hello", "hola");
+  await service.card(english, "window", "ventana");
+  let lib = (await service.scan())!;
+  for (const id of [deck, english]) {
+    const currentDeck = lib.decks.find((d) => d.id === id)!;
+    await service.setDeckLimits(currentDeck, { newPerDay: 1 });
+  }
+  lib = (await service.scan())!;
+  for (const id of [deck, english]) {
+    expect(queue(lib, service.now(), id).all.map((i) => i.card.deck)).toEqual([id]);
+  }
+  expect(queue(lib, service.now(), empty)).toMatchObject({
+    all: [],
+    dueNow: 0,
+    reviewedToday: 0,
+  });
+  expect(queue(lib, service.now(), "").all).toEqual([]);
+  await service.commit(item, event);
+  lib = (await service.scan())!;
+  expect(queue(lib, service.now(), deck)).toMatchObject({ fresh: [], reviewedToday: 1 });
+  expect(queue(lib, service.now(), english).fresh).toHaveLength(1);
+  expect(queue(lib, service.now(), english).reviewedToday).toBe(0);
+});
+
+it("limits repeat answers independently and retains due and reviewed counts", async () => {
+  const { service, deck, item, event, advance } = await setup();
+  const english = await service.deck("English");
+  await service.card(deck, "hola", "hello");
+  await service.card(english, "hello", "hola");
+  await service.commit(item, event);
+  let lib = (await service.scan())!;
+  const session = service.id();
+  for (const id of [deck, english]) {
+    await service.setDeckLimits(
+      lib.decks.find((d) => d.id === id)!,
+      { reviewPerDay: 1 },
+    );
+    const fresh = queue(lib, service.now(), id).fresh[0];
+    await service.commit(fresh, service.prepare(lib, fresh, "again", session));
+    lib = (await service.scan())!;
+  }
+  advance(60000);
+  lib = (await service.scan())!;
+  const spanishDue = queue(lib, service.now(), deck).due;
+  expect(spanishDue).toHaveLength(1);
+  expect(spanishDue.every((i) => i.card.deck === deck)).toBe(true);
+  const englishDue = queue(lib, service.now(), english).due;
+  expect(englishDue.map((i) => i.card.deck)).toEqual([english]);
+  await service.commit(spanishDue[0], service.prepare(lib, spanishDue[0], "again", session));
+  advance(60000);
+  lib = (await service.scan())!;
+  expect(queue(lib, service.now(), deck)).toMatchObject({ due: [], dueNow: 2, reviewedToday: 3 });
+  expect(queue(lib, service.now(), english)).toMatchObject({ dueNow: 1, reviewedToday: 1 });
+  expect(queue(lib, service.now(), english).all).toEqual(englishDue);
+  const limitedItem = lib.items.find((i) => i.card.id === spanishDue[0].card.id)!;
+  await expect(
+    service.commit(limitedItem, service.prepare(lib, limitedItem, "again", session)),
+  ).rejects.toThrow("changed");
+  advance(24 * 60 * 60000);
+  lib = (await service.scan())!;
+  expect(queue(lib, service.now(), deck).due).toHaveLength(1);
+  expect(queue(lib, service.now(), deck).reviewedToday).toBe(0);
+});
+
+it("loads old settings and history unchanged when a deck overrides or clears its limits", async () => {
+  const { data, service, deck, item, event, advance } = await setup();
+  const profilePath = "Flashcards/Profile.md";
+  const oldProfile = data.get(profilePath);
+  const legacyEvent = {
+    ...event,
+    profileFingerprint: "0c3732a683a837b5b0044a2dfcc150c07e9d9bbd39e519a248fb4a788bd5b7b4",
+  };
+  const eventPath = "Flashcards/Reviews/legacy.md";
+  const rawEvent = eventNote(legacyEvent);
+  data.set(eventPath, rawEvent);
+  advance(60000);
+  for (let i = 0; i < 21; i++) await service.card(deck, `front ${i}`, `back ${i}`);
+  const lib = (await service.scan())!;
+  const previous = queue(lib, service.now(), deck);
+  expect(previous.fresh).toHaveLength(19);
+  expect(previous.due[0].state).toMatchObject({ reps: 1, dueAt: new Date(service.now()) });
+  expect(previous.reviewedToday).toBe(1);
+
+  const original = lib.decks[0];
+  data.set(original.path, original.raw + "Deck notes\n");
+  await expect(service.setDeckLimits(original, { newPerDay: 0 })).rejects.toThrow("changed");
+  const edited = (await service.scan())!.decks[0];
+  await expect(service.setDeckLimits(edited, { newPerDay: -1 })).rejects.toThrow("invalid");
+  await service.setDeckLimits(edited, { newPerDay: 0, reviewPerDay: 0 });
+  const limited = (await service.scan())!;
+  expect(queue(limited, service.now(), deck)).toMatchObject({
+    all: [],
+    dueNow: 1,
+    reviewedToday: 1,
+  });
+  expect(limited.items.find((i) => i.card.id === item.card.id)).toEqual(previous.due[0]);
+  await service.setDeckLimits(limited.decks[0], {});
+  const restored = (await service.scan())!;
+  expect(queue(restored, service.now(), deck)).toEqual(previous);
+  expect(data.get(original.path)).toBe(original.raw + "Deck notes\n");
+  expect(data.get(profilePath)).toBe(oldProfile);
+  expect(data.get(eventPath)).toBe(rawEvent);
 });

@@ -135,6 +135,8 @@ try {
   await fit();
   await page.locator("#host").evaluate((el) => (el.style.width = ""));
 
+  assert.equal(await page.getByRole("button", { name: "Start review" }).count(), 0);
+  await click("Español");
   await click("Start review");
   await page.getByText("Show answer").waitFor();
   assert.equal(await page.getByRole("navigation", { name: "Decks" }).count(), 0);

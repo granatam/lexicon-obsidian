@@ -2,6 +2,7 @@ import {
   Problem,
   check,
   edit,
+  editDeckLimits,
   eventNote,
   markdown,
   note,
@@ -13,6 +14,7 @@ import {
   uuid,
   type Card,
   type Deck,
+  type DeckLimits,
   type Profile,
   type Review,
 } from "./codec";
@@ -27,19 +29,35 @@ export interface Store {
 }
 const settings = "Flashcards/Profile.md";
 export type Item = { card: Card; state?: State; history: string; lastId?: string };
+type DeckStudy = {
+  deck: Deck;
+  items: Item[];
+  newToday: number;
+  reviewedToday: number;
+};
 export type Library = {
   profile: Profile;
   decks: Deck[];
   items: Item[];
   warnings: number;
-  allowance: number;
+  study: Map<string, DeckStudy>;
 };
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-export function queue(lib: Library, at: number, deck?: string) {
-  const pool = lib.items.filter((i) => !deck || i.card.deck === deck);
-  const due = pool.filter((i) => i.state && +i.state.dueAt <= at);
-  const fresh = pool.filter((i) => !i.state).slice(0, lib.allowance);
-  return { due, fresh, all: [...due, ...fresh] };
+export function queue(lib: Library, at: number, deckId: string) {
+  const study = lib.study.get(deckId);
+  const pool = study?.items ?? [];
+  const newToday = study?.newToday ?? 0;
+  const reviewedToday = study?.reviewedToday ?? 0;
+  const limits = study?.deck.limits;
+  const newRemaining = Math.max(0, (limits?.newPerDay ?? lib.profile.newPerDay) - newToday);
+  const reviewRemaining = Math.max(
+    0,
+    (limits?.reviewPerDay ?? Infinity) - (reviewedToday - newToday),
+  );
+  const dueNow = pool.filter((i) => i.state && +i.state.dueAt <= at);
+  const due = dueNow.slice(0, reviewRemaining);
+  const fresh = pool.filter((i) => !i.state).slice(0, newRemaining);
+  return { due, fresh, all: [...due, ...fresh], dueNow: dueNow.length, reviewedToday };
 }
 export async function load(store: Store, at: number): Promise<Library | null> {
   const paths = store.paths();
@@ -75,10 +93,8 @@ export async function load(store: Store, at: number): Promise<Library | null> {
         const n = note(path, raw);
         if (ids.has(n.id)) throw new Problem("duplicate", path);
         ids.add(n.id);
-        if (!n.archived) {
-          if (n.type === "deck") decks.push(n);
-          else cards.push(n);
-        }
+        if (n.type === "card") cards.push(n);
+        else if (!n.archived) decks.push(n);
       }
     } catch (e) {
       if (e instanceof Problem && e.path) throw e;
@@ -93,16 +109,27 @@ export async function load(store: Store, at: number): Promise<Library | null> {
     group.push(event);
     groups.set(key, group);
   }
-  let allowance = 20;
   const today = p.day.format(at);
-  const active = new Set(decks.map((d) => d.id));
+  const study = new Map<string, DeckStudy>(
+    decks.map((deck) => [deck.id, { deck, items: [], newToday: 0, reviewedToday: 0 }]),
+  );
   const byId = new Map(cards.map((c) => [c.id, c]));
   const items: Item[] = [];
   for (const [id, group] of groups) {
     group.sort((a, b) => Date.parse(a.ratedAt) - Date.parse(b.ratedAt) || cmp(a.id, b.id));
-    if (p.day.format(Date.parse(group[0].ratedAt)) === today) allowance--;
     const card = byId.get(id);
     if (!card || Date.parse(group[group.length - 1].ratedAt) > at + 300000) {
+      warnings++;
+      continue;
+    }
+    const bucket = study.get(card.deck);
+    if (bucket) {
+      if (p.day.format(Date.parse(group[0].ratedAt)) === today) bucket.newToday++;
+      for (const event of group) {
+        if (p.day.format(Date.parse(event.ratedAt)) === today) bucket.reviewedToday++;
+      }
+    }
+    if (card.archived) {
       warnings++;
       continue;
     }
@@ -111,11 +138,12 @@ export async function load(store: Store, at: number): Promise<Library | null> {
       if (e.previousEventId !== (group[index - 1]?.id ?? null)) warnings++;
       state = apply(fsrs, e.directionId, state, e.rating, Date.parse(e.ratedAt));
     }
-    if (active.has(card.deck))
+    if (bucket)
       items.push({ card, state, history: JSON.stringify(group), lastId: group.at(-1)?.id });
   }
   for (const card of cards) {
-    if (!active.has(card.deck)) {
+    if (card.archived) continue;
+    if (!study.has(card.deck)) {
       warnings++;
       continue;
     }
@@ -131,8 +159,9 @@ export async function load(store: Store, at: number): Promise<Library | null> {
             ? 1
             : cmp(a.card.created, b.card.created)) || cmp(a.card.id, b.card.id),
   );
+  for (const item of items) study.get(item.card.deck)?.items.push(item);
   decks.sort((a, b) => a.name.localeCompare(b.name));
-  return { profile: p, decks, items, warnings, allowance: Math.max(0, allowance) };
+  return { profile: p, decks, items, warnings, study };
 }
 export function same(a: Item, b: Item | undefined) {
   return b?.card.raw === a.card.raw && a.history === b.history;
@@ -163,6 +192,9 @@ export class Service {
       markdown({ pf_type: "deck", id, name, archived: false }),
     );
     return id;
+  }
+  async setDeckLimits(deck: Deck, limits: DeckLimits) {
+    await this.store.replace(deck.path, deck.raw, editDeckLimits(deck.raw, limits));
   }
   async card(deck: string, front: string, back: string, old?: Card) {
     const lib = await this.scan();
@@ -220,8 +252,8 @@ export class Service {
         if ((await this.store.read(path)) !== raw) throw new Problem("duplicate", path);
       };
       if (this.store.paths().includes(path)) return await verify();
-      const lib = await this.scan();
       const at = Date.parse(event.ratedAt);
+      const lib = await load(this.store, at);
       if (
         !lib ||
         event.profileFingerprint !== lib.profile.fingerprint ||

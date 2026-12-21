@@ -58,6 +58,24 @@ export function edit(raw: string, front: string, back: string) {
   check(parsed.fields.front === front && parsed.fields.back === back && parsed.body === body);
   return next;
 }
+export type DeckLimits = { newPerDay?: number; reviewPerDay?: number };
+function dailyLimit(value: unknown) {
+  if (value === undefined) return undefined;
+  check(typeof value === "number" && Number.isSafeInteger(value) && value >= 0);
+  return value;
+}
+export function editDeckLimits(raw: string, limits: DeckLimits) {
+  const { doc, fields, body } = parse(raw);
+  check(fields.pf_type === "deck");
+  for (const [key, value] of [
+    ["new_per_day", dailyLimit(limits.newPerDay)],
+    ["review_per_day", dailyLimit(limits.reviewPerDay)],
+  ] as const) {
+    if (value === undefined) doc.delete(key);
+    else doc.set(key, value);
+  }
+  return `---\n${doc.toString({ lineWidth: 0 })}---\n${body}`;
+}
 const schedulerProfile = "pf-fsrs-v1";
 export function profileNote(id: string, timezone: string) {
   new Intl.DateTimeFormat("en", { timeZone: timezone });
@@ -101,6 +119,7 @@ export function profile(raw: string) {
     id,
     timezone,
     day,
+    newPerDay: f.new_per_day,
     fingerprint: bytesToHex(sha256(new TextEncoder().encode(canonical))),
   };
 }
@@ -111,7 +130,18 @@ export function note(path: string, raw: string) {
   const archived = f.archived === true;
   if (path.startsWith("Flashcards/Decks/")) {
     check(f.pf_type === "deck");
-    return { type: "deck" as const, id, name: text(f.name, 160), archived };
+    return {
+      type: "deck" as const,
+      id,
+      name: text(f.name, 160),
+      archived,
+      path,
+      raw,
+      limits: {
+        newPerDay: dailyLimit(f.new_per_day),
+        reviewPerDay: dailyLimit(f.review_per_day),
+      },
+    };
   }
   check(path.startsWith("Flashcards/Cards/") && f.pf_type === "flashcard" && f.kind === "basic");
   return {

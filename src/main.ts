@@ -57,7 +57,7 @@ function vaultStore(vault: Vault): Store {
     },
     async replace(path, expected, next) {
       check(
-        safe(path).startsWith("Flashcards/Cards/") &&
+        /^Flashcards\/(Cards|Decks)\//.test(safe(path)) &&
           new TextEncoder().encode(next).length <= 262144,
       );
       const f = file(path);

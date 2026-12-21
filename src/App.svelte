@@ -64,7 +64,9 @@
     );
   });
   let detail = $derived(matches.find(({ card }) => card.id === inspected));
-  let ready = $derived(lib ? queue(lib, now, selected) : { due: [], fresh: [], all: [] });
+  let ready = $derived(
+    lib && selected ? queue(lib, now, selected) : { due: [], fresh: [], all: [] },
+  );
   let next = $derived(pool.find((i) => i.state && +i.state.dueAt > now)?.state?.dueAt);
   const status = (item: Item) =>
     !item.state ? "New" : +item.state.dueAt <= now ? "Due" : "Scheduled";
@@ -132,7 +134,7 @@
     focus("textarea");
   }
   function advance() {
-    current = lib ? queue(lib, now, selected).all[0] : undefined;
+    current = lib && selected ? queue(lib, now, selected).all[0] : undefined;
     intervals = [];
     screen = current ? "study" : "done";
     focus(current ? ".reveal" : "h1");
@@ -151,6 +153,7 @@
         !pending &&
         (!data ||
           data.profile.fingerprint !== lib?.profile.fingerprint ||
+          !selected ||
           !queue(data, now, selected).all.some((i) => same(current!, i)))
       ) {
         list(selected);
@@ -380,10 +383,12 @@
           </div>
           {#if pool.length}
             <div class="counts">
-              <span><b>{ready.due.length}</b> Due now</span>
-              <span><b>{ready.fresh.length}</b> New</span>
+              {#if deck}
+                <span><b>{ready.due.length}</b> Due now</span>
+                <span><b>{ready.fresh.length}</b> New</span>
+              {/if}
               <span><b>{pool.filter((i) => i.state).length}</b> Practiced</span>
-              {#if !ready.all.length && next}
+              {#if deck && !ready.all.length && next}
                 <span>Next review: {next.toLocaleString()}</span>
               {/if}
             </div>
@@ -557,7 +562,7 @@
             <dl class="facts">
               <dt>Time zone</dt>
               <dd>{zone}</dd>
-              <dt>New cards per day</dt>
+              <dt>New cards per deck per day</dt>
               <dd>20</dd>
             </dl>
             <button
