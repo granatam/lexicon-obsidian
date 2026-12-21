@@ -3,6 +3,7 @@ export type ActivityReview = {
   readonly date: string;
   readonly deckId?: string;
 };
+export type LanguageActivityReview = ActivityReview & { readonly language: string };
 
 export function localDay(format: Intl.DateTimeFormat, at: number) {
   const parts = format.formatToParts(at);
@@ -17,15 +18,9 @@ function dateKey(date: Date) {
   return date.toISOString().slice(0, 10);
 }
 
-export function activityStart(today: string) {
-  const start = new Date(today);
-  const day = start.getUTCDate();
-  start.setUTCDate(1);
-  start.setUTCMonth(start.getUTCMonth() - 6);
-  const monthEnd = new Date(start);
-  monthEnd.setUTCMonth(monthEnd.getUTCMonth() + 1, 0);
-  start.setUTCDate(Math.min(day, monthEnd.getUTCDate()));
-  return dateKey(start);
+export function activityStart(today: string, weeks: number) {
+  const weekday = (new Date(today).getUTCDay() + 6) % 7;
+  return offsetDay(today, -weekday - (weeks - 1) * 7);
 }
 
 export function dailyReviews(
@@ -45,6 +40,16 @@ export function dailyReviews(
     counts.set(review.date, (counts.get(review.date) ?? 0) + 1);
   }
   return counts;
+}
+
+export function studyActivityCounts(
+  reviews: readonly LanguageActivityReview[],
+  at: number,
+  language?: string,
+) {
+  const scoped =
+    language === undefined ? reviews : reviews.filter((entry) => entry.language === language);
+  return dailyReviews(scoped, at);
 }
 
 export function offsetDay(date: string, days: number) {
@@ -69,13 +74,7 @@ export function studyStreaks(counts: ReadonlyMap<string, number>, today: string)
   return { current, longest };
 }
 
-export const activityLevels = [
-  { maximum: 0, label: "0" },
-  { maximum: 4, label: "1–4" },
-  { maximum: 9, label: "5–9" },
-  { maximum: 19, label: "10–19" },
-  { maximum: Infinity, label: "20+" },
-] as const;
+export const activityLevelMaximums = [0, 4, 9, 19, Infinity] as const;
 
 export function activityCalendar(
   start: string,
@@ -93,7 +92,7 @@ export function activityCalendar(
     days.push({
       date,
       count,
-      level: activityLevels.findIndex(({ maximum }) => count <= maximum),
+      level: activityLevelMaximums.findIndex((maximum) => count <= maximum),
       week: Math.floor(slot / 7) + 1,
       weekday: (slot % 7) + 1,
     });

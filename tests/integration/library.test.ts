@@ -1,5 +1,13 @@
 import { it, expect } from "vitest";
-import { Service, queue, load, type Store } from "../../src/library";
+import {
+  Service,
+  queue,
+  scopedQueue,
+  studyItems,
+  load,
+  languageDeletion,
+  type Store,
+} from "../../src/library";
 import { Problem, eventNote } from "../../src/codec";
 import { dailyReviews, localDay, studyStreaks } from "../../src/activity";
 
@@ -22,6 +30,10 @@ async function setup() {
     async replace(p, expected, next) {
       if (data.get(p) !== expected) throw new Problem("changed");
       data.set(p, next);
+    },
+    async trash(p, expected) {
+      if (data.get(p) !== expected) throw new Problem("changed");
+      data.delete(p);
     },
   };
   const service = new Service(
@@ -88,7 +100,11 @@ it("preserves unknown fields, body and schedule after rename; protects external 
   data.delete(card.path);
   data.set(path, raw);
   const latest = (await service.scan())!.items[0];
-  await service.card(deck, "a\n---\nb", "yes", latest.card);
+  await service.card(deck, "a\n---\nb", "yes", latest.card, undefined, {
+    hint: "A cue",
+    example: "A short example",
+    exampleTranslation: "An English note",
+  });
   const result = (await service.scan())!.items[0];
   expect(result.card.raw).toContain("custom: [ one, two ]");
   expect(result.card.raw).toContain("tags: legacy scalar");
@@ -97,7 +113,141 @@ it("preserves unknown fields, body and schedule after rename; protects external 
   expect(result.card.category).toBeUndefined();
   expect(result.card.raw.endsWith("# Private\n[[Link]]\n")).toBe(true);
   expect(result.card.id).toBe(card.id);
+  expect(result.card).toMatchObject({
+    hint: "A cue",
+    example: "A short example",
+    exampleTranslation: "An English note",
+  });
   expect(result.state).toEqual(latest.state);
+  expect(result.reviews).toEqual(latest.reviews);
+});
+it("groups recognizable legacy decks without rewriting them; an explicit move keeps their history", async () => {
+  const { service, item, event, deck, lib, data } = await setup();
+  await service.commit(item, event);
+  const original = lib.decks[0];
+  expect(original.language).toBe("es");
+  expect(data.get(original.path)).not.toContain("front_language");
+  const english = await service.deck("English — Vocabulary");
+  await service.card(english, "hello", "hola");
+  const other = await service.deck("Engineering");
+  const russianTitle = await service.deck("Испанский A2");
+  const before = (await service.scan())!;
+  expect(before.decks.find((d) => d.id === english)?.language).toBe("en");
+  expect(before.decks.find((d) => d.id === other)?.language).toBeUndefined();
+  expect(before.decks.find((d) => d.id === russianTitle)?.language).toBe("es");
+  await service.moveDeck(original, "en");
+  await expect(service.moveDeck(original, "es")).rejects.toThrow("changed");
+  const moved = (await service.scan())!;
+  expect(moved.decks.find((d) => d.id === deck)?.language).toBe("en");
+  expect(moved.items.find(({ card }) => card.id === item.card.id)).toEqual(
+    before.items.find(({ card }) => card.id === item.card.id),
+  );
+});
+it("merges eligible topics by study order and rejects a word moved outside the session language", async () => {
+  const { service, event, item, advance } = await setup();
+  await service.commit(item, event);
+  const travel = await service.deck("Travel", "es");
+  const english = await service.deck("Phrases", "en");
+  await service.card(travel, "tren", "train");
+  await service.card(travel, "vuelo", "flight");
+  await service.card(english, "station", "estación");
+  const before = (await service.scan())!;
+  const topic = before.decks.find((deck) => deck.id === travel)!;
+  await service.setDeckLimits(topic, { newPerDay: 1 });
+  const lib = (await service.scan())!;
+  const scope = { language: "es" };
+  const at = advance(60000);
+  const study = scopedQueue(lib, at, scope);
+  expect(study.all.map(({ card }) => card.front)).toEqual(["¿Qué?\nñ", "tren"]);
+  expect(studyItems(study, "scheduled").map(({ card }) => card.front)).toEqual(["¿Qué?\nñ"]);
+  expect(studyItems(study, "new").map(({ card }) => card.front)).toEqual(["tren"]);
+  expect(scopedQueue(lib, at, { deckId: travel }).all).toEqual(study.fresh);
+  const next = study.fresh[0];
+  const answer = service.prepare(lib, next, "easy", service.id());
+  await expect(service.commit(next, answer, scope, "scheduled")).rejects.toThrow("changed");
+  await service.moveDeck(lib.study.get(travel)!.deck, "en");
+  await expect(service.commit(next, answer, scope)).rejects.toThrow("changed");
+});
+it("keeps decks available when two synced language notes claim the same code", async () => {
+  const { service, data } = await setup();
+  await service.addLanguage("fr");
+  const plan = languageDeletion((await service.scan())!, "fr")!;
+  const original = plan.note!;
+  const id = service.id();
+  data.set(`Flashcards/Languages/${id}.md`, original.raw.replace(original.id, id));
+  const loaded = (await service.scan())!;
+  expect(loaded.languageConflicts.has("fr")).toBe(true);
+  expect(loaded.languages.has("fr")).toBe(false);
+  expect(loaded.items).toHaveLength(1);
+  await expect(service.addLanguage("fr")).rejects.toThrow("duplicate");
+  await expect(service.deleteLanguage(plan)).rejects.toThrow("duplicate");
+});
+it("adds a catalog language once without seeding topics or accepting custom codes", async () => {
+  const { service, lib } = await setup();
+  await expect(service.addLanguage("xyz")).rejects.toThrow("invalid");
+  await expect(service.addLanguage("ja")).rejects.toThrow("invalid");
+  await expect(service.addLanguage("es")).rejects.toThrow("duplicate");
+  const added = service.addLanguage("fr");
+  await expect(service.addLanguage("fr")).rejects.toThrow("busy");
+  await added;
+  await expect(service.addLanguage("fr")).rejects.toThrow("duplicate");
+  const reloaded = (await service.scan())!;
+  expect([...reloaded.languages.keys()]).toEqual(["fr"]);
+  expect(reloaded.languages.get("fr")?.name).toBe("French");
+  expect(reloaded.decks).toEqual(lib.decks);
+  expect(reloaded.items).toEqual(lib.items);
+});
+it("deletes only the confirmed language and its words, including archived topics", async () => {
+  const { service, item, event, data } = await setup();
+  await service.commit(item, event);
+  await service.addLanguage("fr");
+  const original = languageDeletion((await service.scan())!, "fr")!;
+  const frenchDeck = await service.deck("French verbs", "fr");
+  await service.card(frenchDeck, "bonjour", "hello");
+  await expect(service.deleteLanguage(original)).rejects.toThrow("changed");
+  const path = `Flashcards/Decks/${frenchDeck}.md`;
+  data.set(path, data.get(path)!.replace("archived: false", "archived: true"));
+  const expected = new Map(data);
+  const current = languageDeletion((await service.scan())!, "fr")!;
+  expect(current.topics).toHaveLength(1);
+  expect(current.words).toHaveLength(1);
+  for (const { path } of [...current.topics, ...current.words, current.note!])
+    expected.delete(path);
+  await service.deleteLanguage(current);
+  expect(
+    new Map([...data].filter(([path]) => !path.startsWith("Flashcards/DeletedWords/"))),
+  ).toEqual(expected);
+});
+it("removes a built-in workspace until it is re-added, preserving study history", async () => {
+  const { service, item, event } = await setup();
+  await service.commit(item, event);
+  await service.deleteLanguage(languageDeletion((await service.scan())!, "es")!);
+  const removed = (await service.scan())!;
+  expect(removed.profile.hiddenLanguages.has("es")).toBe(true);
+  expect(removed.decks).toHaveLength(0);
+  expect(removed.items).toHaveLength(0);
+  expect(removed.warnings).toBe(0);
+  expect(removed.activity).toEqual([expect.objectContaining({ language: "es" })]);
+  await service.addLanguage("es");
+  const readded = (await service.scan())!;
+  expect(readded.profile.hiddenLanguages.has("es")).toBe(false);
+  expect(readded.decks).toHaveLength(0);
+});
+it("persists study defaults without invalidating reviews and keeps topic overrides", async () => {
+  const { service, item, event, lib, deck, advance } = await setup();
+  await service.commit(item, event);
+  await service.card(deck, "hola", "hello");
+  const at = advance(60_000);
+  await service.setStudyDefaults(lib.profile, { newPerDay: 0, reviewPerDay: 0 });
+  const updated = (await service.scan())!;
+  expect(updated.profile.fingerprint).toBe(lib.profile.fingerprint);
+  expect(updated.activity).toHaveLength(1);
+  expect(queue(updated, at, deck).all).toHaveLength(0);
+  await expect(service.setStudyDefaults(lib.profile, { newPerDay: 5 })).rejects.toThrow("changed");
+  await service.setDeckLimits(updated.decks[0], { newPerDay: 2, reviewPerDay: 1 });
+  const overridden = (await service.scan())!;
+  expect(queue(overridden, at, deck).fresh).toHaveLength(1);
+  expect(queue(overridden, at, deck).due).toHaveLength(1);
 });
 it("replays concurrent events by instant then UUID, deduplicates, blocks conflicts", async () => {
   const { service, item, event, data, store } = await setup();

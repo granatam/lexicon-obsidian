@@ -57,7 +57,7 @@ function vaultStore(vault: Vault): Store {
     },
     async replace(path, expected, next) {
       check(
-        /^Flashcards\/(Cards|Decks)\//.test(safe(path)) &&
+        (safe(path) === "Flashcards/Profile.md" || /^Flashcards\/(Cards|Decks)\//.test(path)) &&
           new TextEncoder().encode(next).length <= 262144,
       );
       const f = file(path);
@@ -65,6 +65,13 @@ function vaultStore(vault: Vault): Store {
         if (f.path !== path || current !== expected) throw new Problem("changed");
         return next;
       });
+    },
+    async trash(path, expected) {
+      check(/^Flashcards\/(Languages|Cards|Decks)\//.test(safe(path)));
+      const f = file(path);
+      if ((await vault.read(f)) !== expected || f.path !== path || vault.getFileByPath(path) !== f)
+        throw new Problem("changed");
+      await vault.trash(f, false);
     },
   };
 }

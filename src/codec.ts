@@ -49,10 +49,27 @@ function parse(raw: string) {
   check(fields.pf_schema === 1);
   return { doc, fields, body: raw.slice(m[0].length) };
 }
-export function edit(raw: string, front: string, back: string) {
-  const { doc, body } = parse(raw);
+export type CardDetails = { hint: string; example: string; exampleTranslation: string };
+
+export function cardDetailFields(details: CardDetails) {
+  return {
+    hint: details.hint.trim() ? details.hint : undefined,
+    example: details.example.trim() ? details.example : undefined,
+    example_translation: details.exampleTranslation.trim() ? details.exampleTranslation : undefined,
+  };
+}
+
+export function edit(raw: string, front: string, back: string, details?: CardDetails) {
+  const { doc, fields, body } = parse(raw);
   doc.set("front", text(front));
   doc.set("back", text(back));
+  if (details) {
+    for (const [key, value] of Object.entries(cardDetailFields(details))) {
+      if (value === fields[key]) continue;
+      if (value !== undefined) doc.set(key, text(value));
+      else if (typeof fields[key] === "string" && fields[key].trim()) doc.delete(key);
+    }
+  }
   const next = `---\n${doc.toString({ lineWidth: 0 })}---\n${body}`;
   const parsed = parse(next);
   check(parsed.fields.front === front && parsed.fields.back === back && parsed.body === body);
@@ -76,7 +93,75 @@ export function editDeckLimits(raw: string, limits: DeckLimits) {
   }
   return `---\n${doc.toString({ lineWidth: 0 })}---\n${body}`;
 }
+export function languageCode(value: unknown) {
+  if (typeof value !== "string" || value.length > 128) return undefined;
+  try {
+    return new Intl.Locale(value.trim()).language;
+  } catch {
+    return undefined;
+  }
+}
+const legacyLanguageNames = new Map([
+  ["english", "en"],
+  ["inglés", "en"],
+  ["ingles", "en"],
+  ["английский", "en"],
+  ["spanish", "es"],
+  ["español", "es"],
+  ["espanol", "es"],
+  ["castellano", "es"],
+  ["испанский", "es"],
+]);
+function deckLanguage(name: string, frontLanguage: unknown) {
+  if (typeof frontLanguage === "string" && frontLanguage.trim()) return languageCode(frontLanguage);
+  // Old deck notes had no language field. Only infer from a recognizable title prefix.
+  const firstWord = name
+    .trim()
+    .normalize("NFC")
+    .toLowerCase()
+    .split(/[^\p{L}]+/u, 1)[0];
+  return legacyLanguageNames.get(firstWord);
+}
+export function editDeckLanguage(raw: string, code: string) {
+  const { doc, fields, body } = parse(raw);
+  check(fields.pf_type === "deck" && languageCode(code) === code);
+  doc.set("front_language", code);
+  return `---\n${doc.toString({ lineWidth: 0 })}---\n${body}`;
+}
 const schedulerProfile = "pf-fsrs-v1";
+const profilePreferenceFields = ["study_new_per_day", "study_review_per_day", "hidden_languages"];
+
+export function editProfilePreferences(
+  raw: string,
+  preferences: { limits?: DeckLimits; hiddenLanguages?: readonly string[] },
+) {
+  const { doc, body } = parse(raw);
+  if (preferences.limits) {
+    const { newPerDay, reviewPerDay } = preferences.limits;
+    for (const [key, value] of [
+      ["study_new_per_day", dailyLimit(newPerDay)],
+      ["study_review_per_day", dailyLimit(reviewPerDay)],
+    ] as const) {
+      if (value === undefined) doc.delete(key);
+      else doc.set(key, value);
+    }
+  }
+  if (preferences.hiddenLanguages) doc.set("hidden_languages", preferences.hiddenLanguages);
+  return `---\n${doc.toString({ lineWidth: 0 })}---\n${body}`;
+}
+
+export function readDeletedWords(raw: string) {
+  const { fields } = parse(raw);
+  const { language, words } = fields;
+  check(
+    fields.pf_type === "deleted_words" &&
+      typeof language === "string" &&
+      languageCode(language) === language,
+  );
+  check(Array.isArray(words));
+  return { language, words: words.map(uuid) };
+}
+
 export function profileNote(id: string, timezone: string) {
   new Intl.DateTimeFormat("en", { timeZone: timezone });
   return markdown({
@@ -94,10 +179,17 @@ export function profile(raw: string) {
     timezone = text(f.timezone, 128);
   check(
     f.pf_type === "profile" &&
-      Object.keys(f).length === 7 &&
+      Object.keys(f).filter((key) => !profilePreferenceFields.includes(key)).length === 7 &&
       f.scheduler_profile === schedulerProfile &&
       f.new_per_day === 20 &&
       f.desired_retention === 0.9,
+  );
+  const hiddenLanguages: unknown = f.hidden_languages ?? [];
+  check(
+    Array.isArray(hiddenLanguages) &&
+      hiddenLanguages.every(
+        (code): code is string => typeof code === "string" && languageCode(code) === code,
+      ),
   );
   const day = new Intl.DateTimeFormat("en-CA", {
     timeZone: timezone,
@@ -119,7 +211,10 @@ export function profile(raw: string) {
     id,
     timezone,
     day,
-    newPerDay: f.new_per_day,
+    raw,
+    newPerDay: dailyLimit(f.study_new_per_day) ?? f.new_per_day,
+    reviewPerDay: dailyLimit(f.study_review_per_day),
+    hiddenLanguages: new Set<string>(hiddenLanguages),
     fingerprint: bytesToHex(sha256(new TextEncoder().encode(canonical))),
   };
 }
@@ -128,12 +223,20 @@ export function note(path: string, raw: string) {
   const id = uuid(f.id);
   check(f.archived === undefined || typeof f.archived === "boolean");
   const archived = f.archived === true;
+  if (path.startsWith("Flashcards/Languages/")) {
+    const code = languageCode(f.code);
+    check(f.pf_type === "language" && code && code === f.code);
+    return { type: "language" as const, id, code, name: text(f.name, 160), path, raw };
+  }
   if (path.startsWith("Flashcards/Decks/")) {
     check(f.pf_type === "deck");
+    const name = text(f.name, 160);
     return {
       type: "deck" as const,
       id,
-      name: text(f.name, 160),
+      name,
+      language: deckLanguage(name, f.front_language),
+      answerLanguage: languageCode(f.back_language),
       archived,
       path,
       raw,
@@ -159,6 +262,11 @@ export function note(path: string, raw: string) {
     back: text(f.back),
     category: optional(f.category),
     tags,
+    pronunciation: optional(f.pronunciation),
+    // Display explicitly structured user fields without splitting or rewriting back.
+    translation: optional(f.translation),
+    definition: optional(f.definition),
+    hint: optional(f.hint),
     example: optional(f.example),
     exampleTranslation: optional(f.example_translation),
     created: instant(f.created_at),
@@ -169,6 +277,7 @@ export function note(path: string, raw: string) {
 }
 export type Card = Extract<ReturnType<typeof note>, { type: "card" }>;
 export type Deck = Extract<ReturnType<typeof note>, { type: "deck" }>;
+export type Language = Extract<ReturnType<typeof note>, { type: "language" }>;
 export type Profile = ReturnType<typeof profile>;
 export function review(
   p: Profile,

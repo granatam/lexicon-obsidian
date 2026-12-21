@@ -1,25 +1,33 @@
 import {
   Problem,
+  cardDetailFields,
   check,
   edit,
+  editDeckLanguage,
   editDeckLimits,
+  editProfilePreferences,
   eventNote,
+  languageCode,
   markdown,
   note,
   profile,
   profileNote,
+  readDeletedWords,
   readEvent,
   review,
   text,
   uuid,
   type Card,
+  type CardDetails,
   type Deck,
   type DeckLimits,
+  type Language,
   type Profile,
   type Review,
 } from "./codec";
 import { apply, engine, ratings, type Grade, type State } from "./scheduler";
-import { localDay, type ActivityReview } from "./activity";
+import { localDay, type LanguageActivityReview } from "./activity";
+import { catalogByCode } from "./languages";
 
 export interface Store {
   paths(): string[];
@@ -27,8 +35,14 @@ export interface Store {
   read(path: string): Promise<string>;
   create(path: string, raw: string): Promise<void>;
   replace(path: string, expected: string, next: string): Promise<void>;
+  trash(path: string, expected: string): Promise<void>;
 }
 const settings = "Flashcards/Profile.md";
+const deletedWordsFolder = "Flashcards/DeletedWords/";
+export const builtInLanguageCodes = ["en", "es"] as const;
+function isBuiltInLanguage(code: string) {
+  return builtInLanguageCodes.some((builtIn) => builtIn === code);
+}
 export type Item = { card: Card; state?: State; reviews: readonly Review[]; lastId?: string };
 type DeckStudy = {
   deck: Deck;
@@ -37,10 +51,15 @@ type DeckStudy = {
   newToday: number;
   reviewedToday: number;
 };
-type RatedActivity = ActivityReview & { readonly rating: Grade; readonly first: boolean };
+type RatedActivity = LanguageActivityReview & { readonly rating: Grade; readonly first: boolean };
 export type Library = {
   profile: Profile;
   decks: Deck[];
+  allDecks: readonly Deck[];
+  cards: readonly Card[];
+  languages: Map<string, Language>;
+  languageConflicts: ReadonlySet<string>;
+  deckLanguageCodes: ReadonlySet<string>;
   items: Item[];
   warnings: number;
   reviewedToday: number;
@@ -57,12 +76,41 @@ export function queue(lib: Library, at: number, deckId: string) {
   const newRemaining = Math.max(0, (limits?.newPerDay ?? lib.profile.newPerDay) - newToday);
   const reviewRemaining = Math.max(
     0,
-    (limits?.reviewPerDay ?? Infinity) - (reviewedToday - newToday),
+    (limits?.reviewPerDay ?? lib.profile.reviewPerDay ?? Infinity) - (reviewedToday - newToday),
   );
   const dueNow = pool.filter((i) => i.state && +i.state.dueAt <= at);
   const due = dueNow.slice(0, reviewRemaining);
   const fresh = pool.filter((i) => !i.state).slice(0, newRemaining);
   return { due, fresh, all: [...due, ...fresh], dueNow: dueNow.length, reviewedToday };
+}
+export type StudyScope = { deckId: string } | { language: string };
+export const studyModes = ["all", "scheduled", "new"] as const;
+export type StudyMode = (typeof studyModes)[number];
+
+export function scopedQueue(lib: Library, at: number, scope: StudyScope) {
+  if ("deckId" in scope) return queue(lib, at, scope.deckId);
+  const eligible = new Set<string>();
+  let dueNow = 0;
+  let reviewedToday = 0;
+  for (const deck of lib.decks) {
+    if ((deck.language ?? "") !== scope.language) continue;
+    const topic = queue(lib, at, deck.id);
+    for (const { card } of topic.all) eligible.add(card.id);
+    dueNow += topic.dueNow;
+    reviewedToday += topic.reviewedToday;
+  }
+  // The library has one item per word UUID. Its ordering breaks ties across topics.
+  const all = lib.items.filter(({ card }) => eligible.has(card.id));
+  return {
+    all,
+    due: all.filter((item) => item.state),
+    fresh: all.filter((item) => !item.state),
+    dueNow,
+    reviewedToday,
+  };
+}
+export function studyItems(summary: ReturnType<typeof queue>, mode: StudyMode) {
+  return mode === "scheduled" ? summary.due : mode === "new" ? summary.fresh : summary.all;
 }
 export async function load(store: Store, at: number): Promise<Library | null> {
   const paths = store.paths();
@@ -76,9 +124,14 @@ export async function load(store: Store, at: number): Promise<Library | null> {
   } catch {
     throw new Problem("invalid", settings);
   }
-  const decks: Deck[] = [],
+  const allDecks: Deck[] = [],
+    languages = new Map<string, Language>(),
+    languageConflicts = new Set<string>(),
+    deckLanguageCodes = new Set<string>(),
+    deckLanguages = new Map<string, string>(),
     cards: Card[] = [],
     events = new Map<string, Review>(),
+    deletedWords = new Map<string, string>(),
     ids = new Set<string>();
   let warnings = 0;
   for (const path of paths) {
@@ -86,7 +139,10 @@ export async function load(store: Store, at: number): Promise<Library | null> {
     try {
       const raw = await store.read(path);
       check(raw.length <= 262144);
-      if (path.startsWith("Flashcards/Reviews/")) {
+      if (path.startsWith(deletedWordsFolder)) {
+        const { language, words } = readDeletedWords(raw);
+        for (const id of words) deletedWords.set(id, language);
+      } else if (path.startsWith("Flashcards/Reviews/")) {
         const event = readEvent(raw, p);
         const old = events.get(event.id);
         if (old) {
@@ -96,16 +152,29 @@ export async function load(store: Store, at: number): Promise<Library | null> {
         events.set(event.id, event);
       } else {
         const n = note(path, raw);
-        if (ids.has(n.id)) throw new Problem("duplicate", path);
-        ids.add(n.id);
-        if (n.type === "card") cards.push(n);
-        else if (!n.archived) decks.push(n);
+        if (n.type === "language") {
+          if (languages.has(n.code) || languageConflicts.has(n.code)) {
+            languages.delete(n.code);
+            languageConflicts.add(n.code);
+            warnings++;
+          } else languages.set(n.code, n);
+        } else {
+          if (ids.has(n.id)) throw new Problem("duplicate", path);
+          ids.add(n.id);
+          if (n.type === "card") cards.push(n);
+          else {
+            if (n.language) deckLanguageCodes.add(n.language);
+            deckLanguages.set(n.id, n.language ?? "");
+            allDecks.push(n);
+          }
+        }
       }
     } catch (e) {
       if (e instanceof Problem && e.path) throw e;
       throw new Problem("invalid", path);
     }
   }
+  const decks = allDecks.filter((deck) => !deck.archived);
   const fsrs = await engine;
   const groups = new Map<string, Review[]>();
   for (const event of events.values()) {
@@ -137,6 +206,7 @@ export async function load(store: Store, at: number): Promise<Library | null> {
         ratedAt,
         date,
         deckId: card?.deck,
+        language: card ? (deckLanguages.get(card.deck) ?? "") : (deletedWords.get(id) ?? ""),
         rating: event.rating,
         first: index === 0,
       });
@@ -152,7 +222,7 @@ export async function load(store: Store, at: number): Promise<Library | null> {
       continue;
     }
     if (!card || card.archived) {
-      warnings++;
+      if (card || !deletedWords.has(id)) warnings++;
       continue;
     }
     let state: State | undefined;
@@ -184,8 +254,38 @@ export async function load(store: Store, at: number): Promise<Library | null> {
   );
   for (const item of items) study.get(item.card.deck)?.items.push(item);
   decks.sort((a, b) => a.name.localeCompare(b.name));
-  return { profile: p, decks, items, warnings, reviewedToday, study, activity };
+  return {
+    profile: p,
+    decks,
+    allDecks,
+    cards,
+    languages,
+    languageConflicts,
+    deckLanguageCodes,
+    items,
+    warnings,
+    reviewedToday,
+    study,
+    activity,
+  };
 }
+export function languageDeletion(lib: Library, code: string) {
+  if (!code || lib.languageConflicts.has(code)) return;
+  const topics = lib.allDecks.filter((deck) => deck.language === code);
+  const note = lib.languages.get(code);
+  if (
+    !topics.length &&
+    !note &&
+    !(isBuiltInLanguage(code) && !lib.profile.hiddenLanguages.has(code))
+  )
+    return;
+
+  const ids = new Set(topics.map((deck) => deck.id));
+  const words = lib.cards.filter((card) => ids.has(card.deck));
+  return { code, topics, words, note };
+}
+export type LanguageDeletion = NonNullable<ReturnType<typeof languageDeletion>>;
+
 export function same(a: Item, b: Item | undefined) {
   return (
     b?.card.raw === a.card.raw &&
@@ -195,6 +295,9 @@ export function same(a: Item, b: Item | undefined) {
 }
 export class Service {
   private saving = false;
+  private deleting = false;
+  private libraryWrites = 0;
+  private addingLanguages = new Set<string>();
   constructor(
     private store: Store,
     readonly now: () => number,
@@ -207,37 +310,172 @@ export class Service {
     if (!this.store.empty()) throw new Problem("changed");
     await this.store.create(settings, profileNote(this.id(), zone));
   }
-  async deck(name: string) {
+  private async writeLibrary<T>(write: () => Promise<T>) {
+    if (this.deleting) throw new Problem("busy");
+    this.libraryWrites++;
+    try {
+      return await write();
+    } finally {
+      this.libraryWrites--;
+    }
+  }
+  async setStudyDefaults(old: Profile, limits: DeckLimits) {
+    return this.writeLibrary(() =>
+      this.store.replace(settings, old.raw, editProfilePreferences(old.raw, { limits })),
+    );
+  }
+  async deck(name: string, language?: string) {
+    return this.writeLibrary(() => this.createDeck(name, language));
+  }
+  private async createDeck(name: string, language?: string) {
     const lib = await this.scan();
     check(lib);
     name = text(name.trim(), 160);
+    check(language === undefined || languageCode(language) === language);
     if (lib.decks.some((d) => d.name.normalize().toLowerCase() === name.normalize().toLowerCase()))
       throw new Problem("duplicate");
     const id = uuid(this.id());
     await this.store.create(
       `Flashcards/Decks/${id}.md`,
-      markdown({ pf_type: "deck", id, name, archived: false }),
+      markdown({ pf_type: "deck", id, name, front_language: language, archived: false }),
     );
     return id;
   }
-  async setDeckLimits(deck: Deck, limits: DeckLimits) {
-    await this.store.replace(deck.path, deck.raw, editDeckLimits(deck.raw, limits));
+  async addLanguage(code: string) {
+    return this.writeLibrary(() => this.enableLanguage(code));
   }
-  async card(deck: string, front: string, back: string, old?: Card) {
+  private async enableLanguage(code: string) {
+    const entry = catalogByCode.get(code);
+    check(entry);
+    if (this.addingLanguages.has(code)) throw new Problem("busy");
+    this.addingLanguages.add(code);
+    try {
+      const lib = await this.scan();
+      check(lib);
+      const hidden = lib.profile.hiddenLanguages.has(code);
+      if (
+        (isBuiltInLanguage(code) && !hidden) ||
+        lib.deckLanguageCodes.has(code) ||
+        lib.languages.has(code) ||
+        lib.languageConflicts.has(code)
+      )
+        throw new Problem("duplicate");
+      if (isBuiltInLanguage(code)) {
+        const hiddenLanguages = [...lib.profile.hiddenLanguages].filter((value) => value !== code);
+        await this.store.replace(
+          settings,
+          lib.profile.raw,
+          editProfilePreferences(lib.profile.raw, { hiddenLanguages }),
+        );
+        return;
+      }
+      await this.createLanguageNote(code, entry.name);
+    } finally {
+      this.addingLanguages.delete(code);
+    }
+  }
+  private createLanguageNote(code: string, name: string) {
+    const id = uuid(this.id());
+    return this.store.create(
+      `Flashcards/Languages/${id}.md`,
+      markdown({ pf_type: "language", id, code, name }),
+    );
+  }
+  async deleteLanguage(plan: LanguageDeletion) {
+    if (this.deleting || this.saving || this.libraryWrites) throw new Problem("busy");
+    this.deleting = true;
+    try {
+      const lib = await this.scan();
+      check(lib);
+      if (lib.languageConflicts.has(plan.code)) throw new Problem("duplicate");
+      const current = languageDeletion(lib, plan.code);
+      if (!current) throw new Problem("changed");
+      const files = (plan: LanguageDeletion) => [
+        ...plan.words,
+        ...plan.topics,
+        ...(plan.note ? [plan.note] : []),
+      ];
+      const expected = new Map(files(plan).map(({ path, raw }) => [path, raw]));
+      const pending = files(current);
+      if (
+        pending.length !== expected.size ||
+        pending.some(({ path, raw }) => expected.get(path) !== raw)
+      )
+        throw new Problem("changed");
+
+      // Keep history attributable after the card notes move to the trash.
+      for (let offset = 0; offset < current.words.length; offset += 1000) {
+        const words = current.words.slice(offset, offset + 1000).map(({ id }) => id);
+        await this.store.create(
+          `${deletedWordsFolder}${uuid(this.id())}.md`,
+          markdown({ pf_type: "deleted_words", language: plan.code, words }),
+        );
+      }
+      // Remove words before their topics so a failed trash operation leaves the rest reachable.
+      for (const { path, raw } of pending) await this.store.trash(path, raw);
+      if (isBuiltInLanguage(plan.code) && !lib.profile.hiddenLanguages.has(plan.code)) {
+        const raw = await this.store.read(settings);
+        const latest = profile(raw);
+        if (latest.id !== lib.profile.id) throw new Problem("changed");
+        const hiddenLanguages = [...new Set([...latest.hiddenLanguages, plan.code])];
+        await this.store.replace(settings, raw, editProfilePreferences(raw, { hiddenLanguages }));
+      }
+    } finally {
+      this.deleting = false;
+    }
+  }
+  async moveDeck(deck: Deck, language: string) {
+    return this.writeLibrary(() =>
+      this.store.replace(deck.path, deck.raw, editDeckLanguage(deck.raw, language)),
+    );
+  }
+  async setDeckLimits(deck: Deck, limits: DeckLimits) {
+    return this.writeLibrary(() =>
+      this.store.replace(deck.path, deck.raw, editDeckLimits(deck.raw, limits)),
+    );
+  }
+  async card(
+    deck: string,
+    front: string,
+    back: string,
+    old?: Card,
+    workspaceCode?: string,
+    details?: CardDetails,
+  ) {
+    return this.writeLibrary(() => this.saveCard(deck, front, back, old, workspaceCode, details));
+  }
+  private async saveCard(
+    deck: string,
+    front: string,
+    back: string,
+    old?: Card,
+    workspaceCode?: string,
+    details?: CardDetails,
+  ) {
     const lib = await this.scan();
-    check(lib?.decks.some((d) => d.id === deck));
+    check(lib);
+    const destination = lib.decks.find((d) => d.id === deck);
+    if (
+      !destination ||
+      (workspaceCode !== undefined && (destination.language ?? "") !== workspaceCode)
+    )
+      throw new Problem("changed");
     text(front);
     text(back);
     if (old) {
       if (
-        !lib?.items.some(
+        !lib.items.some(
           (i) => i.card.id === old.id && i.card.path === old.path && i.card.deck === deck,
         )
       )
         throw new Problem("changed");
-      await this.store.replace(old.path, old.raw, edit(old.raw, front, back));
+      await this.store.replace(old.path, old.raw, edit(old.raw, front, back, details));
     } else {
       const id = uuid(this.id());
+      const fields = details && cardDetailFields(details);
+      for (const value of Object.values(fields ?? {})) {
+        if (value !== undefined) text(value);
+      }
       await this.store.create(
         `Flashcards/Cards/${uuid(deck)}/${id}.md`,
         markdown({
@@ -247,6 +485,7 @@ export class Service {
           kind: "basic",
           front,
           back,
+          ...fields,
           archived: false,
           created_at: new Date(this.now()).toISOString(),
         }),
@@ -269,8 +508,13 @@ export class Service {
       session,
     );
   }
-  async commit(item: Item, event: Review) {
-    if (this.saving) throw new Problem("busy");
+  async commit(
+    item: Item,
+    event: Review,
+    scope: StudyScope = { deckId: item.card.deck },
+    mode: StudyMode = "all",
+  ) {
+    if (this.saving || this.deleting) throw new Problem("busy");
     this.saving = true;
     try {
       const path = `Flashcards/Reviews/${event.ratedAt.slice(0, 4)}/${event.ratedAt.slice(5, 7)}/${uuid(event.id)}.md`;
@@ -285,7 +529,7 @@ export class Service {
         !lib ||
         event.profileFingerprint !== lib.profile.fingerprint ||
         event.directionId !== item.card.id + ":f" ||
-        !queue(lib, at, item.card.deck).all.some((i) => same(item, i))
+        !studyItems(scopedQueue(lib, at, scope), mode).some((i) => same(item, i))
       )
         throw new Problem("changed");
       apply(await engine, event.directionId, item.state, event.rating, at);
