@@ -1,0 +1,595 @@
+.pf-host {
+  padding: 0;
+  overflow: hidden;
+}
+
+.pf {
+  --surface: var(--background-primary, #fff);
+  --sidebar: var(--background-secondary, #f7f7f8);
+  --line: var(--background-modifier-border, #e1e2e5);
+  --hover: var(--background-modifier-hover, #edeef0);
+  --muted: var(--text-muted, #60636b);
+  --accent: var(--interactive-accent, #6253bf);
+  --accent-text: var(--text-accent, #5545ae);
+  --control: 30px;
+  --gutter: 20px;
+  container-type: inline-size;
+  height: 100%;
+  min-width: 0;
+  background: var(--surface);
+  color: var(--text-normal, #23242a);
+  font-family: var(--font-interface, system-ui, sans-serif);
+  font-size: var(--font-ui-small, 13px);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.pf * {
+  box-sizing: border-box;
+}
+.pf :is(h1, h2, p, dl, dd) {
+  margin: 0;
+}
+.pf :is(h1, h2) {
+  line-height: 1.2;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.pf h1 {
+  font-size: 1.65em;
+}
+.pf h2 {
+  font-size: 1.45em;
+}
+.pf small {
+  font-size: 0.9em;
+  color: var(--muted);
+}
+.pf svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.pf :is(button, input, textarea, select) {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  box-shadow: none;
+  background: var(--surface);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pf button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  height: auto;
+  min-height: var(--control);
+  padding: 4px 10px;
+  cursor: pointer;
+  white-space: normal;
+  font-weight: 550;
+}
+.pf button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.pf button.quiet {
+  background: transparent;
+  border-color: transparent;
+}
+.pf button.icon {
+  width: var(--control);
+  padding: 0;
+  flex: none;
+}
+.pf button.primary {
+  background: var(--accent);
+  color: var(--text-on-accent, #fff);
+  border-color: transparent;
+}
+@media (hover: hover) {
+  .pf button:not(:disabled):hover {
+    background: var(--hover);
+  }
+  .pf button.primary:not(:disabled):hover {
+    background: var(--interactive-accent-hover, var(--accent));
+  }
+}
+.pf :is(button, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.pf :is(.workspace, .single) {
+  height: 100%;
+}
+.pf .workspace {
+  display: grid;
+  grid-template-columns: clamp(150px, 17cqi, 208px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.pf .workspace.inspecting {
+  grid-template-columns: clamp(150px, 17cqi, 208px) minmax(0, 1fr) clamp(220px, 25cqi, 300px);
+}
+.pf :is(.sidebar, .library, .inspector, .single-scroll, .table-scroll) {
+  min-width: 0;
+  min-height: 0;
+}
+.pf .sidebar {
+  padding: 12px 8px;
+  background: var(--sidebar);
+  border-inline-end: 1px solid var(--line);
+  overflow-y: auto;
+}
+.pf .wordmark {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 650;
+  min-width: 0;
+}
+.pf .wordmark svg {
+  color: var(--muted);
+}
+.pf .sidebar .wordmark {
+  padding: 6px 8px 14px;
+}
+.pf button.nav-item {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  background: transparent;
+  text-align: start;
+  border: 0;
+  padding-inline: 8px;
+}
+.pf .nav-item svg {
+  color: var(--muted);
+}
+.pf .nav-item[aria-current] {
+  color: var(--accent-text);
+  background: var(--hover);
+}
+.pf .nav-item[aria-current] svg {
+  color: inherit;
+}
+.pf .nav-item span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pf .nav-item small {
+  font-variant-numeric: tabular-nums;
+}
+.pf .nav-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-inline-start: 8px;
+  margin-top: 12px;
+  font-size: 0.88em;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.pf .library,
+.pf .inspector,
+.pf .single {
+  display: flex;
+  flex-direction: column;
+}
+.pf .library,
+.pf .inspector,
+.pf .single-scroll {
+  overflow: auto;
+}
+.pf .library-header {
+  padding: 16px var(--gutter) 0;
+}
+.pf .toolbar,
+.pf .actions,
+.pf .searchbar,
+.pf .counts,
+.pf .inspector-toolbar,
+.pf .screen-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pf .toolbar,
+.pf .searchbar,
+.pf .inspector-toolbar,
+.pf .screen-bar {
+  justify-content: space-between;
+}
+.pf .toolbar,
+.pf .actions,
+.pf .counts {
+  flex-wrap: wrap;
+}
+.pf .toolbar h1 {
+  min-width: 0;
+}
+.pf .toolbar .actions {
+  margin-inline-start: auto;
+}
+.pf .counts {
+  gap: 3px 14px;
+  padding-top: 8px;
+  color: var(--muted);
+  font-size: 0.92em;
+  font-variant-numeric: tabular-nums;
+}
+.pf .counts b {
+  color: var(--text-normal, #23242a);
+  font-weight: 650;
+}
+.pf .searchbar {
+  padding: 12px var(--gutter) 10px;
+}
+.pf .searchbar label {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  max-width: 320px;
+}
+.pf .searchbar svg {
+  position: absolute;
+  inset-inline-start: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.pf .searchbar input {
+  width: 100%;
+  height: auto;
+  min-height: var(--control);
+  padding: 4px 8px;
+  padding-inline-start: 30px;
+}
+.pf .searchbar [role="status"] {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9em;
+  flex-shrink: 0;
+}
+.pf .mobile-nav {
+  display: none;
+}
+.pf .table-scroll {
+  /* Let the library scroll as a whole in short panes and with large interface text. */
+  flex: 1 0 auto;
+  border-top: 1px solid var(--line);
+}
+.pf table {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 0;
+  margin: 0;
+  border: 0;
+}
+.pf :is(th, td) {
+  padding: 5px 8px;
+  text-align: start;
+  vertical-align: middle;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+}
+.pf :is(th, td):first-child {
+  padding-inline-start: var(--gutter);
+}
+.pf :is(th, td):last-child {
+  padding-inline-end: var(--gutter);
+}
+.pf th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.88em;
+  font-weight: 600;
+}
+.pf .deck-cell {
+  width: 21%;
+}
+.pf .status-cell {
+  width: 9.5em;
+}
+.pf tbody tr {
+  position: relative;
+}
+.pf tbody tr.active {
+  background: var(--hover);
+}
+@media (hover: hover) {
+  .pf tbody tr:hover {
+    background: var(--hover);
+  }
+}
+.pf tbody tr:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.pf tr.active .card-title {
+  color: var(--accent-text);
+}
+.pf :is(.translation, .deck-cell, td.status-cell) {
+  color: var(--muted);
+}
+.pf td.due {
+  color: var(--accent-text);
+}
+.pf :is(td span, button.card-title) {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.pf button.card-title {
+  width: 100%;
+  padding: 0;
+  min-height: calc(var(--control) - 6px);
+  text-align: start;
+  border: 0;
+  background: transparent;
+  outline: 0;
+}
+.pf button.card-title::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.pf button.card-title:hover {
+  background: transparent;
+}
+.pf .empty {
+  color: var(--muted);
+  padding: 16px var(--gutter);
+}
+.pf .library-header + .empty {
+  margin-top: 10px;
+}
+.pf .problem {
+  color: var(--text-error, #a63530);
+}
+.pf .notice {
+  padding: 8px var(--gutter);
+}
+
+.pf .inspector {
+  border-inline-start: 1px solid var(--line);
+}
+.pf .inspector-toolbar {
+  padding: 8px 10px 8px 14px;
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+}
+.pf .inspector-toolbar .actions {
+  margin-inline-start: auto;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+.pf .inspector-back {
+  display: none;
+}
+.pf .inspector-body {
+  padding: 18px 14px;
+}
+.pf .inspector h2,
+.pf .definition,
+.pf .study {
+  white-space: pre-wrap;
+}
+.pf .definition {
+  margin-top: 8px;
+  font-size: 1.08em;
+}
+.pf .facts {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 8px 12px;
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding-top: 12px;
+}
+.pf .facts dt {
+  color: var(--muted);
+}
+.pf .facts dd {
+  font-variant-numeric: tabular-nums;
+}
+
+.pf .screen-bar {
+  min-height: 46px;
+  padding: 6px var(--gutter);
+  border-bottom: 1px solid var(--line);
+}
+.pf .screen-bar button {
+  flex: none;
+}
+.pf .single-scroll {
+  flex: 1;
+}
+.pf .sheet {
+  width: min(100%, 560px);
+  margin-inline: auto;
+  padding: 24px var(--gutter) calc(24px + env(safe-area-inset-bottom));
+}
+.pf .sheet > :is(p, .facts, .actions, button, label) {
+  margin-top: 14px;
+}
+.pf .sheet > p {
+  color: var(--muted);
+}
+.pf .editor label {
+  display: block;
+  font-weight: 600;
+}
+.pf .editor :is(input, textarea) {
+  display: block;
+  width: 100%;
+  min-height: var(--control);
+  margin-top: 5px;
+  padding: 7px 9px;
+}
+.pf .editor textarea {
+  resize: vertical;
+}
+.pf .practice > .progress {
+  margin: 0 0 18px;
+  font-variant-numeric: tabular-nums;
+}
+.pf .study {
+  padding-block: 16px;
+}
+.pf .study h1 {
+  font-size: 2.15em;
+}
+.pf .answer {
+  font-size: 1.4em;
+  border-top: 1px solid var(--line);
+  margin-top: 20px;
+  padding-top: 16px;
+}
+.pf .grades {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 14px;
+}
+.pf .grades button {
+  position: relative;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 6px;
+}
+.pf kbd {
+  font: inherit;
+  font-size: 0.8em;
+  color: var(--muted);
+}
+.pf .grades kbd {
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-end: 6px;
+}
+.pf .reveal kbd {
+  margin-inline-start: 6px;
+  color: inherit;
+  opacity: 0.9;
+}
+
+@container (max-width: 779px) {
+  .pf :is(.workspace, .workspace.inspecting) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pf
+    :is(
+      .sidebar,
+      .inspecting .library,
+      .inspector-toolbar > span,
+      .inspector-toolbar .inspector-close
+    ) {
+    display: none;
+  }
+  .pf :is(.library, .inspector) {
+    --gutter: 12px;
+    --control: 44px;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .pf .mobile-nav {
+    display: flex;
+    gap: 8px;
+    padding: 8px var(--gutter);
+    border-bottom: 1px solid var(--line);
+    background: var(--sidebar);
+  }
+  .pf .mobile-nav select {
+    min-height: var(--control);
+    flex: 1;
+    width: 0;
+    padding-inline: 8px;
+    font-size: max(16px, 1em);
+  }
+  .pf .library-header {
+    padding-top: 10px;
+  }
+  .pf .searchbar input {
+    font-size: max(16px, 1em);
+  }
+  .pf thead {
+    display: none;
+  }
+  .pf :is(table, tbody) {
+    display: block;
+  }
+  .pf tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0 8px;
+    min-height: 48px;
+    border-bottom: 1px solid var(--line);
+    padding: 5px var(--gutter);
+  }
+  .pf tbody td {
+    display: block;
+    width: auto;
+    padding: 0;
+    border: 0;
+  }
+  .pf tbody td.translation {
+    grid-area: 2 / 1;
+  }
+  .pf tbody td.status-cell {
+    grid-area: 1 / 2 / span 2;
+    text-align: end;
+    max-width: 8em;
+  }
+  .pf tbody td.deck-cell {
+    grid-area: 3 / 1;
+    font-size: 0.86em;
+  }
+  .pf button.card-title {
+    min-height: 0;
+  }
+  .pf .inspector {
+    border: 0;
+  }
+  .pf .inspector-back {
+    display: inline-flex;
+  }
+  .pf .single {
+    --gutter: 12px;
+    --control: 44px;
+  }
+  .pf .editor :is(input, textarea) {
+    font-size: max(16px, 1em);
+  }
+}
+@container (max-width: 480px) {
+  .pf .grades {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (pointer: coarse) {
+  .pf {
+    --control: 44px;
+  }
+  .pf kbd {
+    display: none;
+  }
+  .pf :is(input, textarea) {
+    font-size: max(16px, 1em);
+  }
+}

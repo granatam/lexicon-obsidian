@@ -1,0 +1,9 @@
+{
+  "id": "personal-flashcards",
+  "name": "Personal Flashcards",
+  "version": "0.1.0",
+  "minAppVersion": "1.8.7",
+  "description": "Development preview: study Markdown decks offline with FSRS.",
+  "author": "Artemiy",
+  "isDesktopOnly": false
+}

@@ -1,0 +1,180 @@
+import { parseDocument, stringify } from "yaml";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+import { config, ratings, type Grade } from "./scheduler";
+
+export class Problem extends Error {
+  constructor(
+    public code: "invalid" | "changed" | "busy" | "missing" | "duplicate",
+    public path = "",
+  ) {
+    super(code);
+  }
+}
+export function check(value: unknown): asserts value {
+  if (!value) throw new Problem("invalid");
+}
+export function uuid(value: unknown) {
+  check(
+    typeof value === "string" &&
+      /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value),
+  );
+  return value;
+}
+export function text(value: unknown, max = 8000) {
+  check(typeof value === "string" && value.trim() && value.length <= max && !value.includes("\0"));
+  return value;
+}
+function instant(value: unknown) {
+  check(
+    typeof value === "string" && value.length === 24 && new Date(value).toISOString() === value,
+  );
+  return value;
+}
+function record(obj: unknown): asserts obj is Record<string, unknown> {
+  check(obj && typeof obj === "object" && !Array.isArray(obj));
+  for (const key of Object.keys(obj))
+    check(!["__proto__", "constructor", "prototype"].includes(key));
+}
+export function markdown(fields: object) {
+  return `---\n${stringify({ pf_schema: 1, ...fields }, { lineWidth: 0 })}---\n`;
+}
+function parse(raw: string) {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
+  check(m);
+  const doc = parseDocument(m[1], { stringKeys: true });
+  check(!doc.errors.length && !doc.warnings.length);
+  const fields: unknown = doc.toJS({ maxAliasCount: 0 });
+  record(fields);
+  check(fields.pf_schema === 1);
+  return { doc, fields, body: raw.slice(m[0].length) };
+}
+export function edit(raw: string, front: string, back: string) {
+  const { doc, body } = parse(raw);
+  doc.set("front", text(front));
+  doc.set("back", text(back));
+  const next = `---\n${doc.toString({ lineWidth: 0 })}---\n${body}`;
+  const parsed = parse(next);
+  check(parsed.fields.front === front && parsed.fields.back === back && parsed.body === body);
+  return next;
+}
+const schedulerProfile = "pf-fsrs-v1";
+export function profileNote(id: string, timezone: string) {
+  new Intl.DateTimeFormat("en", { timeZone: timezone });
+  return markdown({
+    pf_type: "profile",
+    profile_id: uuid(id),
+    scheduler_profile: schedulerProfile,
+    timezone,
+    new_per_day: 20,
+    desired_retention: 0.9,
+  });
+}
+export function profile(raw: string) {
+  const { fields: f } = parse(raw);
+  const id = uuid(f.profile_id),
+    timezone = text(f.timezone, 128);
+  check(
+    f.pf_type === "profile" &&
+      Object.keys(f).length === 7 &&
+      f.scheduler_profile === schedulerProfile &&
+      f.new_per_day === 20 &&
+      f.desired_retention === 0.9,
+  );
+  const day = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const canonical = JSON.stringify([
+    1,
+    id,
+    schedulerProfile,
+    timezone,
+    20,
+    0.9,
+    "ts-fsrs@6.0.1",
+    config,
+  ]);
+  return {
+    id,
+    timezone,
+    day,
+    fingerprint: bytesToHex(sha256(new TextEncoder().encode(canonical))),
+  };
+}
+export function note(path: string, raw: string) {
+  const { fields: f } = parse(raw);
+  const id = uuid(f.id);
+  check(f.archived === undefined || typeof f.archived === "boolean");
+  const archived = f.archived === true;
+  if (path.startsWith("Flashcards/Decks/")) {
+    check(f.pf_type === "deck");
+    return { type: "deck" as const, id, name: text(f.name, 160), archived };
+  }
+  check(path.startsWith("Flashcards/Cards/") && f.pf_type === "flashcard" && f.kind === "basic");
+  return {
+    type: "card" as const,
+    id,
+    deck: uuid(f.deck_id),
+    front: text(f.front),
+    back: text(f.back),
+    created: instant(f.created_at),
+    archived,
+    path,
+    raw,
+  };
+}
+export type Card = Extract<ReturnType<typeof note>, { type: "card" }>;
+export type Deck = Extract<ReturnType<typeof note>, { type: "deck" }>;
+export type Profile = ReturnType<typeof profile>;
+export function review(
+  p: Profile,
+  id: string,
+  card: string,
+  ratedAt: string,
+  rating: Grade,
+  previousEventId: string | null,
+  sessionId: string,
+) {
+  return {
+    schema: 1,
+    type: "review",
+    id: uuid(id),
+    profileId: p.id,
+    schedulerProfile,
+    profileFingerprint: p.fingerprint,
+    directionId: uuid(card) + ":f",
+    ratedAt: instant(ratedAt),
+    rating,
+    previousEventId: previousEventId === null ? null : uuid(previousEventId),
+    sessionId: uuid(sessionId),
+  };
+}
+export type Review = ReturnType<typeof review>;
+export function eventNote(event: Review) {
+  return "# ReviewEvent\n```json\n" + JSON.stringify(event, null, 2) + "\n```\n";
+}
+export function readEvent(raw: string, p: Profile) {
+  const match = /^# ReviewEvent\r?\n```json\r?\n([\s\S]+?)\r?\n```\s*$/.exec(raw);
+  check(match);
+  const e: unknown = JSON.parse(match[1]);
+  record(e);
+  const rating = ratings.find((r) => r === e.rating);
+  check(rating && typeof e.directionId === "string" && e.directionId.endsWith(":f"));
+  const normalized = review(
+    p,
+    uuid(e.id),
+    e.directionId.slice(0, -2),
+    instant(e.ratedAt),
+    rating,
+    e.previousEventId === null ? null : uuid(e.previousEventId),
+    uuid(e.sessionId),
+  );
+  check(
+    Object.keys(e).length === Object.keys(normalized).length &&
+      Object.entries(normalized).every(([k, v]) => e[k] === v),
+  );
+  return normalized;
+}

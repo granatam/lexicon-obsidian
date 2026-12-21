@@ -1,0 +1,143 @@
+import { Plugin, ItemView, TFolder, type Vault, type WorkspaceLeaf } from "obsidian";
+import { mount, unmount } from "svelte";
+import App from "./App.svelte";
+import { Service, type Store } from "./library";
+import { check, Problem } from "./codec";
+
+const type = "personal-flashcards";
+function id() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  return Array.from(
+    bytes,
+    (v, i) => ([4, 6, 8, 10].includes(i) ? "-" : "") + v.toString(16).padStart(2, "0"),
+  ).join("");
+}
+function safe(path: string) {
+  check(
+    path.startsWith("Flashcards/") &&
+      !/[\\\0]/.test(path) &&
+      path.split("/").every((s) => s && s !== "." && s !== ".."),
+  );
+  return path;
+}
+function vaultStore(vault: Vault): Store {
+  function file(path: string) {
+    const f = vault.getFileByPath(safe(path));
+    check(f && f.path === path && f.stat.size <= 262144);
+    return f;
+  }
+  return {
+    paths: () =>
+      vault
+        .getMarkdownFiles()
+        .map((f) => f.path)
+        .filter((p) => p.startsWith("Flashcards/") && !/^Flashcards\/(Exports|Media)\//.test(p)),
+    empty() {
+      const root = vault.getAbstractFileByPath("Flashcards");
+      return !root || (root instanceof TFolder && root.children.length === 0);
+    },
+    read: (path) => vault.read(file(path)),
+    async create(path, raw) {
+      const parts = safe(path).split("/");
+      for (let i = 1; i < parts.length; i++) {
+        const dir = parts.slice(0, i).join("/");
+        if (!vault.getAbstractFileByPath(dir)) {
+          try {
+            await vault.createFolder(dir);
+          } catch {
+            check(vault.getAbstractFileByPath(dir) instanceof TFolder);
+          }
+        }
+        check(vault.getAbstractFileByPath(dir) instanceof TFolder);
+      }
+      await vault.create(path, raw);
+    },
+    async replace(path, expected, next) {
+      check(
+        safe(path).startsWith("Flashcards/Cards/") &&
+          new TextEncoder().encode(next).length <= 262144,
+      );
+      const f = file(path);
+      await vault.process(f, (current) => {
+        if (f.path !== path || current !== expected) throw new Problem("changed");
+        return next;
+      });
+    },
+  };
+}
+class FlashView extends ItemView {
+  private ui?: ReturnType<typeof mount>;
+  constructor(
+    leaf: WorkspaceLeaf,
+    private service: Service,
+  ) {
+    super(leaf);
+  }
+  getViewType() {
+    return type;
+  }
+  getDisplayText() {
+    return "Flashcards";
+  }
+  getIcon() {
+    return "layers";
+  }
+  async onOpen() {
+    const target = this.contentEl;
+    target.classList.add("pf-host");
+    this.app.workspace.onLayoutReady(() => {
+      if (!this.live) return;
+      const refresh = () => target.dispatchEvent(new CustomEvent("pf-refresh"));
+      const changed = (path: string) => {
+        if (path === "Flashcards" || path.startsWith("Flashcards/")) refresh();
+      };
+      const v = this.app.vault;
+      this.registerEvent(v.on("create", (f) => changed(f.path)));
+      this.registerEvent(v.on("modify", (f) => changed(f.path)));
+      this.registerEvent(v.on("delete", (f) => changed(f.path)));
+      this.registerEvent(
+        v.on("rename", (f, old) => {
+          changed(old);
+          changed(f.path);
+        }),
+      );
+      this.registerDomEvent(window, "focus", refresh);
+      this.ui = mount(App, {
+        target,
+        props: { service: this.service, target },
+      });
+    });
+  }
+  private live = true;
+  async onClose() {
+    this.live = false;
+    if (this.ui) await unmount(this.ui);
+    this.ui = undefined;
+    this.contentEl.classList.remove("pf-host");
+  }
+}
+export default class Flashcards extends Plugin {
+  onload() {
+    const service = new Service(vaultStore(this.app.vault), () => Date.now(), id);
+    this.registerView(type, (leaf) => new FlashView(leaf, service));
+    this.register(() => this.app.workspace.detachLeavesOfType(type));
+    const open = async () => {
+      const ws = this.app.workspace;
+      let leaf = ws.getLeavesOfType(type)[0];
+      if (!leaf) {
+        leaf = ws.getLeaf("tab");
+        await leaf.setViewState({ type, active: true });
+      }
+      await ws.revealLeaf(leaf);
+    };
+    this.addRibbonIcon("layers", "Flashcards", open);
+    this.addCommand({
+      id: "open-flashcards",
+      name: "Open Flashcards",
+      callback: open,
+    });
+  }
+}
