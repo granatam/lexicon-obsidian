@@ -6,7 +6,7 @@ const dir = "dist/personal-flashcards/";
 const bundle = await readFile(dir + "main.js", "utf8");
 const browser = await webkit.launch();
 try {
-  const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, timezoneId: "UTC" });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 800 }, timezoneId: "UTC" });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.route("https://lexicon.test/**", (route) =>
     route.fulfill({
@@ -292,6 +292,42 @@ try {
     assert.equal((await host.locator(".pf").boundingBox()).height, 760);
   };
   const touchSize = async (control) => assert((await control.boundingBox()).height >= 44);
+  const capture = async (name) => {
+    if (process.env.SHOTS)
+      await page.screenshot({ path: `dist/screenshots/${process.env.SHOTS}-${name}.png` });
+  };
+  async function measure(name) {
+    const bounds = () =>
+      host.evaluate(async (host) => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const rect = (selector) => host.querySelector(selector).getBoundingClientRect();
+        const root = rect(".pf");
+        return [
+          root.height,
+          ...[".library", ".library-header", ".page-title", ".page-grid"].map(
+            (s) => rect(s).top - root.top,
+          ),
+          host.querySelector(".library").scrollTop,
+        ];
+      });
+    for (const width of [768, 1024, 1440]) {
+      await resizePane(width);
+      const before = await bounds();
+      if (width === 1024) await capture(name);
+      for (let i = 0; i < 2; i++) {
+        await button("Hide sidebar").evaluate((el) => el.click());
+        const after = await bounds();
+        if (!i) console.log(name, width, before, after);
+        if (!i && width === 1024 && name === "home") await capture("collapsed");
+        await fit();
+        await button("Show sidebar").evaluate((el) => el.click());
+        const restored = await bounds();
+        for (const values of [after, restored])
+          values.forEach((v, j) => assert(Math.abs(v - before[j]) <= 1));
+      }
+    }
+    await resizePane(375);
+  }
   const markdown = (prefix) =>
     page.evaluate(
       (prefix) => window.vault.getMarkdownFiles().filter(({ path }) => path.startsWith(prefix)),
@@ -427,8 +463,18 @@ try {
   }
   await button("Spanish").click();
   await button("See all (6)").click();
+  await measure("topics");
   assert.equal(await page.locator(".topic-link").count(), 6);
   await button("Show less").click();
+  await measure("language");
+  await home();
+  await measure("home");
+  await button("Settings").filter({ visible: true }).click();
+  await measure("settings");
+  await openLanguage("Spanish");
+  await openTopic("Food & drinks");
+  await measure("topic");
+  await openLanguage("Spanish");
   assert.equal(await page.locator(".topic-link").count(), 5);
   await button("Search words").click();
   const scopedSearch = page.getByRole("searchbox", { name: "Search words in Spanish" });
@@ -441,9 +487,12 @@ try {
   await page.locator(".search-result").filter({ hasText: "Food & drinks" }).click();
   await heading("Food & drinks");
   await text("Un café, por favor.");
+  await measure("expanded");
+  await capture("narrow");
   assert.equal(await page.getByText("Café con leche", { exact: true }).count(), 1);
 
   await start("Study topic: Food & drinks");
+  await capture("setup");
   assert(await page.getByRole("radio", { name: "Flashcards" }).isChecked());
   assert(await page.getByRole("radio", { name: "Word to meaning" }).isChecked());
   await page.getByRole("radio", { name: "Flashcards" }).press("Escape");
@@ -458,6 +507,7 @@ try {
   assert.equal((await ratings()).length, 0);
   assert.equal(await page.getByText("Café con leche", { exact: true }).count(), 0);
   await input.fill("  CAFE\u0301  CON leche ");
+  await capture("typing");
   await button("Hint").click();
   await text("Hint: Think morning beverage");
   await button("Hide hint").click();
@@ -467,6 +517,7 @@ try {
   await text("Un café, por favor.");
   assert.match(await grade("again").innerText(), /1 min/);
   await touchSize(grade("again"));
+  await capture("ratings");
   for (const width of [375, 390, 768, 1150]) {
     await resizePane(width);
     await fit();
@@ -508,6 +559,7 @@ try {
   );
   const originalRatings = await ratings();
   await button("Edit el café").click();
+  await capture("editor");
   await page.getByRole("dialog", { name: "Edit word" }).waitFor();
   assert.equal(await host.locator("h1").textContent(), " Food & drinks");
   await page.getByLabel("Meaning or answer").fill("draft translation");
@@ -640,7 +692,13 @@ try {
       await openLanguage("English");
       assert.equal((await activityGrid.boundingBox()).width, spanishWidth);
       await openLanguage("Spanish");
-      if (width === 1150) assert((await weeks()) > mobileWeeks);
+      if (width === 1150)
+        await page.waitForFunction(
+          (min) =>
+            Number(document.querySelector(".activity-grid").style.getPropertyValue("--weeks")) >
+            min,
+          mobileWeeks,
+        );
       await openTopic("Food & drinks");
       await fit();
     }
@@ -721,6 +779,9 @@ try {
   await expandWords();
   const words = page.getByRole("list", { name: "Words" });
   assert.equal(await words.getByRole("listitem").count(), 50);
+  await page.locator(".library").evaluate((el) => (el.scrollTop = 175));
+  await measure("scrolled");
+  await resizePane(1150);
   const firstWord = await words.locator(".dictionary-word").first().innerText();
   await button("Next").click();
   assert.notEqual(await words.locator(".dictionary-word").first().innerText(), firstWord);

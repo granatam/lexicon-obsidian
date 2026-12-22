@@ -89,7 +89,7 @@
       style:--weeks={weekCount}
       style:--weekday-width={`${weekdayWidth}px`}
       style:--cell-gap={`${cellGap}px`}
-      bind:clientWidth={width}
+      bind:clientWidth={null, (value) => requestAnimationFrame(() => (width = value ?? 0))}
       bind:this={grid}
     >
       {#each ["Mon", "Wed", "Fri"] as label, i (label)}
