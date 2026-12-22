@@ -357,7 +357,7 @@ try {
     });
   const refresh = () => host.evaluate((el) => el.dispatchEvent(new CustomEvent("pf-refresh")));
   const openTopic = (name) => page.locator(".topic-link").filter({ hasText: name }).click();
-  const wordsToggle = () => page.getByRole("button", { name: /^Words [\d,]+ words?$/ });
+  const wordsToggle = () => page.getByRole("button", { name: /^Words [\d,]+$/ });
   async function expandWords() {
     if ((await wordsToggle().getAttribute("aria-expanded")) === "false")
       await wordsToggle().click();
@@ -480,6 +480,7 @@ try {
   await openLanguage("Spanish");
   await openTopic("Food & drinks");
   await measure("topic");
+  assert.equal(await page.locator(".topic-vocabulary").boundingBox(), null);
   await openLanguage("Spanish");
   assert.equal(await page.locator(".topic-link").count(), 5);
   await button("Search words").click();
@@ -495,6 +496,49 @@ try {
   await text("Un café, por favor.");
   await measure("expanded");
   await capture("narrow");
+  for (const width of [320, 390, 480, 768, 1024, 1440]) {
+    await resizePane(width);
+    const gaps = await host.evaluate((el) => {
+      const rects = [
+        ".topic-back",
+        ".library-header .toolbar",
+        ".practice-hero",
+        ".topic-study .toolbar",
+        ".dictionary-tools input",
+        ".dictionary-list",
+      ].map((s) => el.querySelector(s).getBoundingClientRect());
+      return rects.slice(1).map((r, i) => r.top - rects[i].bottom);
+    });
+    console.log("Topic spacing", width, gaps);
+    assert.deepEqual(gaps, [16, 24, 24, 12, 8]);
+    await fit();
+  }
+  await resizePane(390);
+  const listTop = async () => (await page.locator(".dictionary-list").boundingBox()).y;
+  const y = await listTop();
+  await button("Sort").click();
+  await capture("sort");
+  assert.equal(await listTop(), y);
+  await button("Z–A").click();
+  await button("Sort").click();
+  assert.equal(await button("Z–A").getAttribute("aria-pressed"), "true");
+  await page.keyboard.press("Escape");
+  assert(await button("Sort").evaluate((el) => el === document.activeElement));
+  await button("Filter").click();
+  assert.equal(await listTop(), y);
+  await page.getByRole("checkbox", { name: /Learning/ }).check();
+  await text("No matching words.");
+  await page.getByRole("checkbox", { name: /New/ }).check();
+  await text("2 of 2 words");
+  await capture("filter");
+  await button("Done").click();
+  await page.getByLabel("Search vocabulary").fill("queso");
+  await text("1 of 2 words");
+  await button("Clear filters").click();
+  await text("1 of 2 words");
+  await page.getByLabel("Search vocabulary").fill("");
+  await text("el café");
+  await resizePane(375);
   assert.equal(await page.getByText("Café con leche", { exact: true }).count(), 1);
 
   await start("Study topic: Food & drinks");
@@ -772,7 +816,7 @@ try {
     );
   });
   await refresh();
-  await text("2,003 words");
+  await text("2,003");
   await expandWords();
   const words = page.getByRole("list", { name: "Words" });
   assert.equal(await words.getByRole("listitem").count(), 50);
@@ -786,7 +830,7 @@ try {
   await resizePane(390);
   const topicSearch = page.getByRole("searchbox", { name: "Search vocabulary" });
   await topicSearch.fill("CAFE\u0301 HELADO");
-  await text("Matches: 1 of 2003");
+  await text("1 of 2,003 words");
   await wordsToggle().click();
   assert.equal(await topicSearch.count(), 0);
   await expandWords();
@@ -928,7 +972,7 @@ try {
     await wordsToggle()
       .innerText()
       .then((value) => value.replace(/\s+/g, " ").trim()),
-    "Words 1 word",
+    "Words 1",
   );
   assert.equal(
     (await markdown("Flashcards/Cards/")).filter(({ raw }) => raw.includes("travel term")).length,

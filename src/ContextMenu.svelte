@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { anchored } from "./popover";
+  let open = $state(false);
 
   let { label, trigger, children }: { label: string; trigger: Snippet; children: Snippet } =
     $props();
@@ -11,7 +13,7 @@
   }
 </script>
 
-<details class="context-actions" bind:this={disclosure} onfocusout={dismiss}>
+<details class="context-actions" bind:this={disclosure} bind:open onfocusout={dismiss}>
   <summary aria-label={label} title={label}>{@render trigger()}</summary>
-  <div class="context-panel">{@render children()}</div>
+  {#if open}<div class="context-panel" {@attach anchored}>{@render children()}</div>{/if}
 </details>

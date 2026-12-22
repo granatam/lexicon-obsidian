@@ -10,23 +10,16 @@ export const learningStates = [
   FsrsState.Relearning,
 ] as const;
 export const dueStatuses = ["unscheduled", "due", "scheduled"] as const;
-export const vocabularySorts = [
-  "default",
-  "front",
-  "front-desc",
-  "back",
-  "back-desc",
-  "due",
-] as const;
+export const vocabularySorts = ["default", "front", "back", "created", "last", "due"] as const;
 
 export type VocabularyFilters = {
-  learning: string;
+  learning: number[];
   due: string;
   category: string;
   tag: string;
 };
 
-export const emptyFilters: VocabularyFilters = { learning: "", due: "", category: "", tag: "" };
+export const emptyFilters: VocabularyFilters = { learning: [], due: "", category: "", tag: "" };
 
 export const learningState = (item: Item) => item.state?.state ?? FsrsState.New;
 export const dueStatus = (item: Item, now: number) =>
@@ -69,7 +62,7 @@ export function matchVocabulary(
   return rows.filter(
     ({ item, search }) =>
       (!term || search.some((text) => text.includes(term))) &&
-      (!filters.learning || String(learningState(item)) === filters.learning) &&
+      (!filters.learning.length || filters.learning.includes(learningState(item))) &&
       (!filters.due || dueStatus(item, now) === filters.due) &&
       (!filters.category || item.card.category === filters.category) &&
       (!filters.tag || item.card.tags.includes(filters.tag)),
@@ -78,12 +71,21 @@ export function matchVocabulary(
 
 export function sortVocabulary(rows: VocabularyRow[], sort: string, collator: Intl.Collator) {
   if (sort === "default") return rows;
-  if (sort === "due") {
-    const due = ({ item }: VocabularyRow) =>
-      item.state ? +item.state.dueAt : Number.MAX_SAFE_INTEGER;
-    return [...rows].sort((a, b) => due(a) - due(b));
-  }
-  const field = sort.startsWith("back") ? "back" : "front";
+  const field = sort.split("-")[0];
   const direction = sort.endsWith("-desc") ? -1 : 1;
-  return [...rows].sort((a, b) => direction * collator.compare(a[field], b[field]));
+  const timestamp = ({ item }: VocabularyRow) =>
+    field === "created"
+      ? item.card.created
+      : field === "last"
+        ? item.reviews.at(-1)?.ratedAt
+        : item.state?.dueAt.toISOString();
+  return [...rows].sort((a, b) => {
+    const tie = a.item.card.id.localeCompare(b.item.card.id);
+    if (field === "front" || field === "back")
+      return direction * collator.compare(a[field], b[field]) || tie;
+    const left = timestamp(a),
+      right = timestamp(b);
+    if (!left || !right) return Number(!left) - Number(!right) || tie;
+    return direction * left.localeCompare(right) || tie;
+  });
 }

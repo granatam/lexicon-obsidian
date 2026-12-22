@@ -27,6 +27,7 @@
   import ActivityHeatmap from "./ActivityHeatmap.svelte";
   import CardMarkdown from "./CardMarkdown.svelte";
   import ContextMenu from "./ContextMenu.svelte";
+  import { anchored } from "./popover";
   import Dialog from "./Dialog.svelte";
   import ProgressMeter from "./ProgressMeter.svelte";
   import {
@@ -46,6 +47,7 @@
     emptyFilters,
     indexVocabulary,
     learningStates,
+    learningState,
     matchVocabulary,
     sortVocabulary,
     vocabularyPageSize,
@@ -144,7 +146,7 @@
   const collator = new Intl.Collator(locale, { sensitivity: "base", numeric: true });
   const number = new Intl.NumberFormat(locale);
   const wordCount = (count: number) => `${number.format(count)} ${count === 1 ? "word" : "words"}`;
-  const phases = ["New", "Learning", "Practicing", "Relearning"];
+  const phases = ["New", "Learning", "Review", "Relearning"];
   const dueLabels = {
     unscheduled: "Not scheduled",
     due: "Ready to practice",
@@ -152,11 +154,11 @@
   };
   const sorts = {
     default: "Study order",
-    front: "Word · A to Z",
-    "front-desc": "Word · Z to A",
-    back: "Meaning · A to Z",
-    "back-desc": "Meaning · Z to A",
-    due: "Next practice",
+    front: "Alphabetical",
+    back: "Meaning",
+    created: "Date added",
+    last: "Last practiced",
+    due: "Next review",
   };
   const messages = {
     changed: "Data changed. Reopen to use the latest version.",
@@ -350,14 +352,25 @@
   let pageCount = $derived(Math.max(1, Math.ceil(matches.length / vocabularyPageSize)));
   let page = $derived(Math.min(workspace.page, pageCount - 1));
   let rows = $derived(matches.slice(page * vocabularyPageSize, (page + 1) * vocabularyPageSize));
-  let filterChips = $derived.by(() => {
-    const chips: { key: keyof VocabularyFilters; label: string }[] = [];
+  let sortField = $derived(workspace.sort.split("-")[0]);
+  let directions = $derived(
+    sortField === "created"
+      ? ["Oldest first", "Newest first"]
+      : sortField === "last"
+        ? ["Least recent first", "Most recent first"]
+        : sortField === "due"
+          ? ["Earliest first", "Latest first"]
+          : ["A–Z", "Z–A"],
+  );
+  function applySort(value: string) {
+    workspace.sort = value;
+    resetResults();
+    browsePanel = undefined;
+    focus('[data-browse="sort"]');
+  }
+  let filterCount = $derived.by(() => {
     const { learning, due, category, tag } = workspace.filters;
-    if (learning) chips.push({ key: "learning", label: phases[Number(learning)] });
-    if (due) chips.push({ key: "due", label: dueLabels[due as keyof typeof dueLabels] });
-    if (category) chips.push({ key: "category", label: category });
-    if (tag) chips.push({ key: "tag", label: tag });
-    return chips;
+    return learning.length + [due, category, tag].filter(Boolean).length;
   });
   let deckQueueEntries = $derived.by(() => {
     const data = lib;
@@ -520,15 +533,10 @@
     workspace.page = 0;
     workspace.scroll = 0;
   }
-  function removeFilter(key: keyof VocabularyFilters) {
-    workspace.filters[key] = "";
-    resetResults();
-    focus('[data-browse="filter"]');
-  }
   function clearFilters() {
     workspace.filters = { ...emptyFilters };
     resetResults();
-    focus('[data-browse="filter"]');
+    if (!browsePanel) focus('[data-browse="filter"]');
   }
   function validateFilters() {
     if (!categories.includes(workspace.filters.category)) workspace.filters.category = "";
@@ -559,11 +567,11 @@
   }
   function toggleBrowse(panel: "filter" | "sort") {
     browsePanel = browsePanel === panel ? undefined : panel;
-    if (browsePanel)
-      focus(`#${browseOptionsId} ${panel === "sort" ? '[aria-pressed="true"]' : "select"}`);
   }
   function showDialog(next: NonNullable<typeof dialog>, trigger?: HTMLElement) {
-    if (!dialog) dialogTrigger = trigger;
+    if (!dialog) dialogTrigger = trigger?.closest("details")?.querySelector("summary") ?? trigger;
+    const menu = trigger?.closest("details");
+    if (menu) menu.open = false;
     error = "";
     dialog = next;
   }
@@ -1107,13 +1115,19 @@
     };
     target.addEventListener("pf-refresh", changed);
     target.addEventListener("keydown", keyboard);
-    const dismissOutside = (event: PointerEvent) => {
+    const dismissOutside = (event: Event) => {
       if (!(event.target instanceof Element)) return;
-      if (browsePanel && !event.target.closest(".dictionary-tools")) browsePanel = undefined;
+      if (
+        browsePanel &&
+        !main?.querySelector(".dictionary-tools .context-panel")?.contains(event.target) &&
+        !event.target.closest("[data-browse]")
+      )
+        browsePanel = undefined;
       for (const menu of main?.querySelectorAll<HTMLDetailsElement>(".context-actions[open]") ?? [])
         if (!menu.contains(event.target)) menu.open = false;
     };
-    target.addEventListener("pointerdown", dismissOutside);
+    target.ownerDocument.addEventListener("pointerdown", dismissOutside);
+    target.ownerDocument.addEventListener("focusin", dismissOutside);
     const clock = window.setInterval(() => {
       if (!busy) {
         now = service.now();
@@ -1151,7 +1165,8 @@
       clearTimeout(searchTimer);
       target.removeEventListener("pf-refresh", changed);
       target.removeEventListener("keydown", keyboard);
-      target.removeEventListener("pointerdown", dismissOutside);
+      target.ownerDocument.removeEventListener("pointerdown", dismissOutside);
+      target.ownerDocument.removeEventListener("focusin", dismissOutside);
     };
   });
 </script>
@@ -1172,6 +1187,7 @@
     | "chevron"
     | "undo"
     | "sparkles"
+    | "sort"
     | "flame",
 )}
   <svg
@@ -1183,7 +1199,8 @@
     stroke-linejoin="round"
     aria-hidden="true"
   >
-    {#if name === "sparkles"}
+    {#if name === "sort"}<path d="M7 20V4m-4 4 4-4 4 4m6-4v16m-4-4 4 4 4-4" />
+    {:else if name === "sparkles"}
       <path d="M12 3 14.4 9.6 21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z" />
       <path d="M19 3v4m-2-2h4" />
     {:else if name === "language" || name === "home"}
@@ -1737,14 +1754,22 @@
                   }}
                 >
                   {@render icon("chevron")} Words
-                  <span class="caption">{wordCount(lib.study.get(topic.id)?.cardCount ?? 0)}</span>
+                  <span class="caption">
+                    {number.format(lib.study.get(topic.id)?.cardCount ?? 0)}
+                  </span>
                 </button>
               </h2>
               <div class="actions">
-                <button class="quiet" onclick={(e) => openBulk(e.currentTarget)}>
-                  {@render icon("sparkles")} Generate words
+                <button
+                  class="quiet generate"
+                  aria-label="Generate words"
+                  onclick={(e) => openBulk(e.currentTarget)}
+                >
+                  {@render icon("sparkles")} Generate
                 </button>
-                <button onclick={(e) => editor(undefined, e.currentTarget)}>Add word</button>
+                <button onclick={(e) => editor(undefined, e.currentTarget)}>
+                  {@render icon("add")} Add word
+                </button>
               </div>
             </div>
             {#if bulkSummary?.topic === topic.id}
@@ -1771,96 +1796,139 @@
                     <button
                       class="quiet"
                       data-browse="filter"
+                      class:active={filterCount > 0}
+                      aria-label={filterCount ? `Filter (${filterCount})` : "Filter"}
                       aria-expanded={browsePanel === "filter"}
                       aria-controls={browsePanel === "filter" ? browseOptionsId : undefined}
                       onclick={() => toggleBrowse("filter")}
                     >
                       {@render icon("settings")}
-                      Filter{filterChips.length ? ` (${filterChips.length})` : ""}
+                      <span>Filter</span>{filterCount ? ` (${filterCount})` : ""}
                     </button>
                     <button
                       class="quiet"
                       data-browse="sort"
+                      aria-label="Sort"
                       aria-expanded={browsePanel === "sort"}
                       aria-controls={browsePanel === "sort" ? browseOptionsId : undefined}
                       onclick={() => toggleBrowse("sort")}
                     >
-                      Sort
+                      {@render icon("sort")}<span>Sort</span>
                     </button>
                   </div>
                   {#if browsePanel === "sort"}
                     <div
                       id={browseOptionsId}
                       class="context-panel sort-panel"
+                      {@attach anchored}
                       role="group"
                       aria-label="Sort by"
                     >
+                      <small>Sort by</small>
                       {#each vocabularySorts as key (key)}
                         <button
                           class="quiet"
-                          aria-pressed={workspace.sort === key}
-                          onclick={() => {
-                            workspace.sort = key;
-                            resetResults();
-                            browsePanel = undefined;
-                            focus('[data-browse="sort"]');
-                          }}
+                          aria-pressed={sortField === key}
+                          onclick={() =>
+                            applySort(key === "last" || key === "created" ? key + "-desc" : key)}
                         >
-                          {sorts[key]}{#if workspace.sort === key}<span aria-hidden="true">
-                              ✓
-                            </span>{/if}
+                          <span>
+                            {#if sortField === key}{@render icon("check")}{/if}
+                          </span>{sorts[key]}
                         </button>
                       {/each}
+                      {#if sortField !== "default"}
+                        <hr />
+                        {#each directions as label, i}
+                          {const value = $derived(sortField + (i ? "-desc" : ""))}
+                          <button
+                            class="quiet"
+                            aria-pressed={workspace.sort === value}
+                            onclick={() => applySort(value)}
+                          >
+                            <span>
+                              {#if workspace.sort === value}{@render icon("check")}{/if}
+                            </span>{label}
+                          </button>
+                        {/each}
+                      {/if}
                     </div>
                   {:else if browsePanel === "filter"}
                     <div
                       id={browseOptionsId}
                       class="context-panel vocabulary-controls"
+                      {@attach anchored}
                       role="group"
                       aria-label="Filter words"
                     >
-                      <label class="field caption">
-                        Learning state
-                        <select bind:value={workspace.filters.learning} onchange={resetResults}>
-                          <option value="">Any state</option>
-                          {#each learningStates as phase (phase)}
-                            <option value={String(phase)}>{phases[phase]}</option>
-                          {/each}
-                        </select>
+                      <div class="toolbar">
+                        <h3>Filter</h3>
+                        <button class="quiet reset" onclick={clearFilters}>Reset</button>
+                      </div>
+                      <small>Learning status</small>
+                      {#each learningStates as phase (phase)}
+                        <label class="status-option">
+                          <input
+                            type="checkbox"
+                            value={phase}
+                            bind:group={workspace.filters.learning}
+                            onchange={resetResults}
+                          />
+                          <i data-phase={phase}></i>{phases[phase]}
+                          <small>
+                            {number.format(
+                              pool.filter((item) => learningState(item) === phase).length,
+                            )}
+                          </small>
+                        </label>
+                      {/each}
+                      <hr />
+                      <label class="status-option">
+                        <input
+                          type="checkbox"
+                          checked={workspace.filters.due === "due"}
+                          onchange={(e) => {
+                            workspace.filters.due = e.currentTarget.checked ? "due" : "";
+                            resetResults();
+                          }}
+                        />Due for review only
                       </label>
-                      <label class="field caption">
-                        Due status
-                        <select bind:value={workspace.filters.due} onchange={resetResults}>
-                          <option value="">Any due status</option>
-                          {#each dueStatuses as key (key)}
-                            <option value={key}>{dueLabels[key]}</option>
-                          {/each}
-                        </select>
-                      </label>
-                      {#if categories.length}
+                      <details open={!!workspace.filters.due && workspace.filters.due !== "due"}>
+                        <summary>More filters</summary>
                         <label class="field caption">
-                          Category
-                          <select bind:value={workspace.filters.category} onchange={resetResults}>
-                            <option value="">All categories</option>
-                            {#each categories as category (category)}
-                              <option value={category}>{category}</option>
+                          Due status
+                          <select bind:value={workspace.filters.due} onchange={resetResults}>
+                            <option value="">Any due status</option>
+                            {#each dueStatuses as key (key)}
+                              <option value={key}>{dueLabels[key]}</option>
                             {/each}
                           </select>
                         </label>
-                      {/if}
-                      {#if tags.length}
-                        <label class="field caption">
-                          Tag
-                          <select bind:value={workspace.filters.tag} onchange={resetResults}>
-                            <option value="">All tags</option>
-                            {#each tags as tag (tag)}
-                              <option value={tag}>{tag}</option>
-                            {/each}
-                          </select>
-                        </label>
-                      {/if}
+                        {#if categories.length}
+                          <label class="field caption">
+                            Category
+                            <select bind:value={workspace.filters.category} onchange={resetResults}>
+                              <option value="">All categories</option>
+                              {#each categories as category (category)}
+                                <option value={category}>{category}</option>
+                              {/each}
+                            </select>
+                          </label>
+                        {/if}
+                        {#if tags.length}
+                          <label class="field caption">
+                            Tag
+                            <select bind:value={workspace.filters.tag} onchange={resetResults}>
+                              <option value="">All tags</option>
+                              {#each tags as tag (tag)}
+                                <option value={tag}>{tag}</option>
+                              {/each}
+                            </select>
+                          </label>
+                        {/if}
+                      </details>
                       <button
-                        class="quiet"
+                        class="primary"
                         onclick={() => {
                           browsePanel = undefined;
                           focus('[data-browse="filter"]');
@@ -1871,26 +1939,16 @@
                     </div>
                   {/if}
                 </div>
-                {#if filterChips.length}
-                  <div class="filter-chips actions" role="group" aria-label="Active filters">
-                    {#each filterChips as { key, label } (key)}
-                      <button
-                        aria-label={`Remove filter: ${label}`}
-                        onclick={() => removeFilter(key)}
-                      >
-                        {label}{@render icon("close")}
-                      </button>
-                    {/each}
-                    <button class="quiet" onclick={clearFilters}> Clear all </button>
+                {#if workspace.search.trim() || filterCount}
+                  <div class="dictionary-results toolbar caption">
+                    <span role="status">
+                      {number.format(matches.length)} of {wordCount(pool.length)}
+                    </span>
+                    {#if filterCount}<button class="quiet" onclick={clearFilters}>
+                        Clear filters
+                      </button>{/if}
                   </div>
                 {/if}
-                <p class="dictionary-results caption" role="status">
-                  {#if workspace.search || filterChips.length}
-                    {`Matches: ${matches.length} of ${pool.length}`}
-                  {:else}
-                    {wordCount(matches.length)}
-                  {/if}
-                </p>
               </div>
             {/if}
             {#if wordsExpanded && matches.length}
