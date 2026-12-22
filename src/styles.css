@@ -1213,15 +1213,62 @@
 .pf.dialog-body form > .field {
   width: 100%;
 }
-.pf .word-entry-field {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: var(--space-4);
-  width: 100%;
+.lexicon-dialog .modal:has(.word-editor, .ai-review-title) {
+  width: min(510px, calc(100% - 24px));
 }
-.pf .word-entry-field:not(:has(> button)) {
+.pf .word-editor {
+  justify-items: stretch;
+  gap: 12px;
   grid-template-columns: minmax(0, 1fr);
+}
+.lexicon-dialog .pf .word-editor textarea {
+  field-sizing: content;
+  min-height: max(36px, var(--control));
+  padding: 6px 10px;
+  resize: vertical;
+}
+.pf .editor-footer {
+  width: 100%;
+  position: sticky;
+  bottom: 0;
+  background: var(--surface);
+  padding-block: 8px;
+  z-index: 1;
+}
+.pf .editor-footer .delete-link {
+  margin-inline-end: auto;
+}
+.pf .editor button.delete-link {
+  color: var(--error);
+}
+.pf .word-editor button.ai-fill:not(:disabled) {
+  background: var(--accent-tint);
+  color: var(--accent-text);
+  border-color: transparent;
+}
+.pf .word-editor .quiet {
+  padding-inline: 4px;
+}
+.pf .word-editor .meaning-fields.single-meaning {
+  border: 0;
+  padding: 0;
+}
+.pf .word-editor fieldset:not(.single-meaning) {
+  background: var(--sidebar);
+}
+.pf .examples {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.pf .word-editor summary {
+  cursor: pointer;
+  padding-block: 6px;
+}
+.pf .examples summary small {
+  float: inline-end;
+}
+.pf .word-editor .meaning-fields .actions {
+  justify-content: flex-start;
 }
 .pf .meaning-fields,
 .pf .suggestion-list,

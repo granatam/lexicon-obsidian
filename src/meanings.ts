@@ -12,7 +12,11 @@ export type MeaningContent = {
   level?: Level;
 };
 export type Meaning = MeaningContent & { id: string };
-export type Suggestion = MeaningContent & { word: string };
+export type Suggestion = MeaningContent & {
+  word: string;
+  hint?: string;
+  exampleTranslation?: string;
+};
 
 export const normalizeVocabulary = (value: string) =>
   markdownPreview(value).normalize("NFC").toLowerCase();

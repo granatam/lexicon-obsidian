@@ -18,6 +18,7 @@ export type VocabularyContext = {
 export type Autocomplete = VocabularyContext & {
   direction: "word" | "translation";
   term: string;
+  meaning?: string;
 };
 export const topicWordPresets = [10, 25, 50, 100] as const;
 export const maxTopicCount = 100;
@@ -75,7 +76,12 @@ const validList = (value: unknown, min: number, max: number, length: number): va
   value.length <= max &&
   value.every((item) => validText(item, length));
 
-export function parseSuggestions(raw: string, max: number, requireExamples: boolean): Suggestion[] {
+export function parseSuggestions(
+  raw: string,
+  max: number,
+  requireExamples: boolean,
+  single = false,
+): Suggestion[] {
   const malformed = new ChatGPTError(
     "ChatGPT returned incomplete or invalid vocabulary. Try generating again.",
   );
@@ -95,7 +101,13 @@ export function parseSuggestions(raw: string, max: number, requireExamples: bool
   return data.entries.map((entry: unknown) => {
     if (
       !object(entry) ||
-      Object.keys(entry).length !== 5 ||
+      Object.keys(entry).some(
+        (k) =>
+          !(k in schema.properties.entries.items.properties) &&
+          !(single && ["hint", "exampleTranslation"].includes(k)),
+      ) ||
+      (entry.hint !== undefined && !validText(entry.hint, 800, true)) ||
+      (entry.exampleTranslation !== undefined && !validText(entry.exampleTranslation, 800, true)) ||
       !validText(entry.word, 300) ||
       !validList(entry.translations, 1, 8, 400) ||
       !validList(entry.examples, requireExamples ? 1 : 0, 6, 800) ||
@@ -110,6 +122,8 @@ export function parseSuggestions(raw: string, max: number, requireExamples: bool
     ];
     return {
       word: entry.word.trim(),
+      ...(entry.hint ? { hint: entry.hint.trim() } : {}),
+      ...(entry.exampleTranslation ? { exampleTranslation: entry.exampleTranslation.trim() } : {}),
       translations,
       examples: entry.examples.map((value) => value.trim()),
       context: entry.context.trim() || undefined,
@@ -130,13 +144,32 @@ export async function autocomplete(
     input.direction === "word"
       ? "For this exact study-language word, suggest up to 8 distinct meanings with translations and examples."
       : "For this translation, suggest up to 8 study-language words or expressions with examples and explain usage differences.";
+  const items = schema.properties.entries.items;
+  const singleSchema = {
+    ...schema,
+    properties: {
+      entries: {
+        type: "array",
+        items: {
+          ...items,
+          required: [...items.required, "hint", "exampleTranslation"],
+          properties: {
+            ...items.properties,
+            hint: { type: "string" },
+            exampleTranslation: { type: "string" },
+          },
+        },
+      },
+    },
+  };
   const raw = await provider.generate(
-    instructions,
+    instructions +
+      " Include hint (a short clue without the answer) and exampleTranslation (translation of the first example). Prioritize the supplied meaning if present.",
     JSON.stringify({ ...input, term, task }),
     signal,
-    schema,
+    singleSchema,
   );
-  const entries = parseSuggestions(raw, 8, true);
+  const entries = parseSuggestions(raw, 8, true, true);
   if (!entries.length)
     throw new ChatGPTError("No vocabulary suggestions were returned. Try a different expression.");
   if (

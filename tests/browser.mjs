@@ -36,7 +36,8 @@ try {
   await page.addStyleTag({
     content: `body { margin: 0; } .workspace-leaf-content { height: 100dvh; display: flex;
         flex-direction: column; } .view-header { flex: 0 0 40px; }
-      #host { margin-inline: auto; width: 100%;
+      #host { margin-inline: auto; width: 100%; }
+      #host,.lexicon-dialog {
         --background-primary: #fff; --background-secondary: #f7f7f8;
         --text-normal: #23242a; --text-muted: #60636b; --background-modifier-border: #e1e2e5;
         --background-modifier-hover: #edeef0; --text-accent: #5545ae;
@@ -195,6 +196,20 @@ try {
                   })
                 : (() => {
                     const input = JSON.parse(JSON.parse(body).input[0].content);
+                    if (input.direction) {
+                      const entries = (
+                        input.direction === "word" ? [input.term] : ["train", "railway"]
+                      ).map((word) => ({
+                        word,
+                        translations: [input.meaning || "tren", "ferrocarril"],
+                        examples: ["A long train."],
+                        exampleTranslation: "Un tren largo.",
+                        hint: "On rails",
+                        level: "A1",
+                        context: "Travel",
+                      }));
+                      return `data: ${JSON.stringify({ type: "response.output_text.delta", delta: window.invalidAI ? "{}" : JSON.stringify({ entries }) })}\n\ndata: {"type":"response.completed"}\n\n`;
+                    }
                     (window.generatedRequests ??= []).push(input);
                     const make = (word, translation) => ({
                       word,
@@ -217,7 +232,7 @@ try {
                       `data: {"type":"response.completed"}\n\n`
                     );
                   })();
-              queueMicrotask(() =>
+              Promise.resolve(window.pauseAI).then(() =>
                 callback({
                   statusCode: 200,
                   headers: {},
@@ -371,7 +386,8 @@ try {
   async function addWord(word, meaning, details = {}) {
     await button("Add word").click();
     await page.getByLabel("Word or phrase").fill(word);
-    await page.getByLabel("Meaning or answer").fill(meaning);
+    await page.getByLabel("Meaning", { exact: true }).fill(meaning);
+    if (Object.keys(details).length) await page.locator(".examples > summary").click();
     for (const [label, value] of Object.entries(details))
       await page.getByLabel(label, { exact: true }).fill(value);
     await button("Add word").click();
@@ -459,8 +475,8 @@ try {
   await openLanguage("Spanish");
   await addTopic("Food & drinks");
   await addWord("el café", "Café con leche", {
-    "Hint (optional)": "Think morning beverage",
-    "Example (optional)": "Un café, por favor.",
+    Hint: "Think morning beverage",
+    Example: "Un café, por favor.",
   });
   await addWord("el queso", "cheese");
   for (const name of ["Animals", "Colors", "Directions", "Numbers", "Travel"]) {
@@ -612,17 +628,17 @@ try {
   await capture("editor");
   await page.getByRole("dialog", { name: "Edit word" }).waitFor();
   assert.equal(await host.locator("h1").textContent(), " Food & drinks");
-  await page.getByLabel("Meaning or answer").fill("draft translation");
+  await page.getByLabel("Meaning", { exact: true }).fill("draft translation");
   await page.keyboard.press("Escape");
   await heading("Discard changes?");
   await button("Stay").click();
-  assert.equal(await page.getByLabel("Meaning or answer").inputValue(), "draft translation");
+  assert.equal(await page.getByLabel("Meaning", { exact: true }).inputValue(), "draft translation");
   await button("Close dialog").click();
   await button("Leave").click();
   assert(await button("Edit el café").evaluate((el) => el === document.activeElement));
   assert.deepEqual(await markdown(card.path), [card]);
   await button("Edit el café").click();
-  await page.getByLabel("Meaning or answer").fill("coffee with milk");
+  await page.getByLabel("Meaning", { exact: true }).fill("coffee with milk");
   await button("Save changes").click();
   await text("coffee with milk");
   assert.match((await markdown(card.path))[0].raw, /coffee with milk/);
@@ -840,7 +856,7 @@ try {
   await text("An iced coffee, please.");
   assert.equal(await words.locator("img").count(), 0);
   await button("Edit Café helado ☕").click();
-  await page.getByLabel("Meaning or answer").fill("cold coffee");
+  await page.getByLabel("Meaning", { exact: true }).fill("cold coffee");
   await button("Save changes").click();
   await text("cold coffee");
   const [{ raw }] = await markdown(legacy);
@@ -922,14 +938,15 @@ try {
   await addTopic("Travel phrases");
   await button("Add word").click();
   await page.getByLabel("Word or phrase").fill("cab");
-  await page.getByLabel("Meaning or answer").fill("taxi");
-  await button("Use multiple meanings or synonyms").click();
+  await page.getByLabel("Meaning", { exact: true }).fill("taxi");
+  await button("Fill with AI").click();
+  await button("Back to draft").click();
   await button("Add synonym").click();
   await page.getByLabel("Synonym 1").fill("taxicab");
-  await button("Add another meaning").click();
+  await button("Add meaning").click();
   await page
     .getByRole("group", { name: "Meaning 2" })
-    .getByLabel("Translation")
+    .getByLabel("Meaning", { exact: true })
     .fill("truck cabin");
   await button("Add word").click();
   await expandWords();
@@ -999,6 +1016,35 @@ try {
   assert.equal(firstRequest.count, 10);
   assert.equal(firstRequest.level, "B1");
   assert.equal(firstRequest.additionalInstructions, "Focus on buses and trains.");
+  await button("Add word").click();
+  assert(await button("Fill with AI").isDisabled());
+  await page.getByLabel("Meaning", { exact: true }).fill("tren");
+  await page.evaluate(() => {
+    window.invalidAI = true;
+    window.pauseAI = new Promise((resolve) => (window.releaseAI = resolve));
+  });
+  await button("Fill with AI").click();
+  await text("Generating suggestions…");
+  assert(await button("Fill with AI").isDisabled());
+  await page.evaluate(() => window.releaseAI());
+  await page.getByRole("alert").waitFor();
+  await page.evaluate(() => (window.invalidAI = false));
+  await button("Fill with AI").click();
+  await heading("Review suggestions");
+  await capture("suggestions");
+  await page.getByRole("radio", { name: /train/ }).check();
+  await button("Apply selected").click();
+  assert.equal(await page.getByLabel("Word or phrase").inputValue(), "train");
+  assert.equal(await page.getByLabel("Hint", { exact: true }).inputValue(), "On rails");
+  assert(!(await markdown("Flashcards/Cards/")).some((f) => f.raw.includes("On rails")));
+  await button("Add word").click();
+  await button("Edit train").click();
+  await page.getByLabel("Hint", { exact: true }).fill("My own clue");
+  await button("Fill with AI").click();
+  await button("Apply selected").click();
+  assert.equal(await page.getByLabel("Hint", { exact: true }).inputValue(), "My own clue");
+  await button("Save changes").click();
+  await button("Edit train").waitFor();
   assert.deepEqual(errors, []);
   console.log(
     "WebKit: catalog, study, activity, recovery, responsive dialogs, and mocked topic generation passed",

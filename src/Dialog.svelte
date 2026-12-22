@@ -83,7 +83,7 @@
       if (event.key !== "Tab") return;
       const stops = Array.from(
         modal.modalEl.querySelectorAll<HTMLElement>(
-          'button, input, select, textarea, a[href], [tabindex="0"]',
+          'button, input, select, textarea, summary, a[href], [tabindex="0"]',
         ),
       ).filter((el) => !el.matches(":disabled") && el.getClientRects().length);
       const current = stops.indexOf(modal.modalEl.ownerDocument.activeElement as HTMLElement);
