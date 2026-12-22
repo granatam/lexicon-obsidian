@@ -1289,13 +1289,13 @@
 
 {#snippet workload(summary: ReturnType<typeof queue>)}
   {#if summary.due.length}
-    {`${summary.due.length} to practice`}
+    <span class="due-count">{`${number.format(summary.due.length)} to practice`}</span>
   {/if}
   {#if summary.due.length && summary.fresh.length}
     ·
   {/if}
   {#if summary.fresh.length}
-    {`${summary.fresh.length} new`}
+    {`${number.format(summary.fresh.length)} new`}
   {/if}
 {/snippet}
 
@@ -1307,7 +1307,7 @@
 )}
   <div class="practice-hero">
     <div>
-      <h2>{summary.all.length} available</h2>
+      <h2>{number.format(summary.all.length)} available</h2>
       <p class="caption">
         {#if summary.all.length}{@render workload(summary)}{:else}Nothing scheduled today{/if}
       </p>
@@ -1338,7 +1338,13 @@
         {@render icon("sidebar")}
       </button>
       <div class="sidebar-clip">
-        <nav class="sidebar" id={sidebarId} aria-label="Navigation" inert={sidebarCollapsed}>
+        <nav
+          class="sidebar"
+          id={sidebarId}
+          aria-labelledby={`${sidebarId}-label`}
+          inert={sidebarCollapsed}
+        >
+          <span id={`${sidebarId}-label`} hidden>Navigation</span>
           <div class="sidebar-top">
             <button
               class="nav-item brand"
@@ -1375,8 +1381,11 @@
                 >
                   {@render flag(code)}
                   <span>{languageName(code)}</span>
-                  {#if count}<small class="nav-count" aria-label={`${count} available`}>
-                      {count}
+                  {#if count}<small
+                      class="nav-count"
+                      aria-label={`${number.format(count)} available`}
+                    >
+                      {number.format(count)}
                     </small>{/if}
                 </button>
               {/each}
@@ -1440,7 +1449,10 @@
                 </button>
               </div>
             {:else if section === "home"}
-              <span class="home-streak caption">{@render icon("flame")} {streak} day streak</span>
+              <span class="home-streak caption">
+                {@render icon("flame")}
+                {number.format(streak)}-day streak
+              </span>
             {/if}
           </div>
         </header>
@@ -1582,7 +1594,9 @@
                         aria-expanded={topicsExpanded}
                         onclick={() => (topicsExpanded = !topicsExpanded)}
                       >
-                        {topicsExpanded ? "Show less" : `See all (${languageDecks.length})`}
+                        {topicsExpanded
+                          ? "Show less"
+                          : `See all (${number.format(languageDecks.length)})`}
                       </button>
                     {/if}
                     {#if language}{@render addDeck(true)}{/if}
@@ -1602,9 +1616,11 @@
                           </span>
                           <small
                             class="topic-available"
-                            aria-label={available ? `${available} available` : undefined}
+                            title={available
+                              ? `${number.format(available)} available to study`
+                              : undefined}
                           >
-                            {available || ""}
+                            {available ? number.format(available) : ""}
                           </small>
                           {@render icon("chevron")}
                         </button>
@@ -1954,7 +1970,8 @@
           </div>
         {/if}
       </section>
-      <nav class="mobile-nav" aria-label="Navigation">
+      <nav class="mobile-nav" aria-labelledby={`${sidebarId}-mobile`}>
+        <span id={`${sidebarId}-mobile`} hidden>Navigation</span>
         {#each mobileSections as destination (destination)}
           <button
             class={[

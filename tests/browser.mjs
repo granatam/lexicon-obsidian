@@ -42,7 +42,7 @@ try {
         --background-modifier-hover: #edeef0; --text-accent: #5545ae;
         --interactive-accent: #6253bf; --text-on-accent: #fff;
         --background-modifier-form-field: #fafafa; --text-error: #a12133; }
-      #host.dark { --background-primary: #1e1e1e; --background-secondary: #252525;
+      .theme-dark #host, .theme-dark .lexicon-dialog { --background-primary: #1e1e1e; --background-secondary: #252525;
         --text-normal: #e6e6e6; --text-muted: #b7b7b7; --background-modifier-border: #383838;
         --background-modifier-hover: #303030; --text-accent: #bbadff;
          --interactive-accent: #a48aff; --text-on-accent: #181324;
@@ -273,7 +273,10 @@ try {
   const resizePane = (width) =>
     host.evaluate((el, width) => (el.style.width = `${width}px`), width);
   const dark = (enabled) =>
-    host.evaluate((el, enabled) => el.classList.toggle("dark", enabled), enabled);
+    host.evaluate(
+      (el, enabled) => el.ownerDocument.body.classList.toggle("theme-dark", enabled),
+      enabled,
+    );
   const fit = async () => {
     assert.deepEqual(
       await page.evaluate(() =>
@@ -393,10 +396,11 @@ try {
   const gridFits = () =>
     activityGrid.evaluate((el) => {
       const { left, right } = el.getBoundingClientRect();
-      const block = el.closest(".page-grid").getBoundingClientRect();
-      const padding = parseFloat(getComputedStyle(el.closest(".page-grid")).paddingInlineStart);
+      const cell = el.querySelector(".activity-cell").getBoundingClientRect();
       return (
-        Math.abs(left - block.left - padding) < 1 && Math.abs(right - block.right + padding) < 1
+        right - left <= el.parentElement.scrollWidth + 1 &&
+        cell.width <= 12 &&
+        Math.abs(cell.width - cell.height) < 1
       );
     });
   await page.waitForFunction(
@@ -405,7 +409,9 @@ try {
   const mobileWeeks = await weeks();
   assert(await gridFits());
   assert.equal(await day("2026-01-16").count(), 0);
-  await activity.getByText(`All languages · Last ${mobileWeeks} weeks`).waitFor();
+  await activity.getByText("Last 6 months").waitFor();
+  assert.equal(await day("2025-07-15").count(), 0);
+  assert.equal(await day("2025-07-16").count(), 1);
 
   // Catalog works from compact navigation and won't add a language twice.
   await touchSize(button("Add language").filter({ visible: true }));
@@ -578,10 +584,7 @@ try {
   assert.match((await markdown(card.path))[0].raw, /coffee with milk/);
   assert.deepEqual(await ratings(), originalRatings);
   await button("Spanish").click();
-  assert.match(
-    await activity.locator(".activity-summary").innerText(),
-    /2\s+of 2 words introduced/,
-  );
+  assert.match(await activity.locator(".introduced").innerText(), /2 \/ 2/);
   await answerCount(3);
 
   await openLanguage("English");
@@ -692,13 +695,7 @@ try {
       await openLanguage("English");
       assert.equal((await activityGrid.boundingBox()).width, spanishWidth);
       await openLanguage("Spanish");
-      if (width === 1150)
-        await page.waitForFunction(
-          (min) =>
-            Number(document.querySelector(".activity-grid").style.getPropertyValue("--weeks")) >
-            min,
-          mobileWeeks,
-        );
+      assert.equal(await weeks(), mobileWeeks);
       await openTopic("Food & drinks");
       await fit();
     }

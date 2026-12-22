@@ -101,15 +101,15 @@ it("handles the repeated fall-back hour and a profile date ahead of UTC", () => 
   expect(localDay(format("UTC"), at)).toBe("2025-12-31");
 });
 
-it("fills the requested number of week columns through the current day", () => {
+it("clamps the rolling six months across leap years and partial weeks", () => {
   const today = "2024-08-31";
-  const start = activityStart(today, 27);
-  expect(start).toBe("2024-02-26");
-  expect(activityStart("2026-03-01", 1)).toBe("2026-02-23");
+  const start = activityStart(today);
+  expect(start).toBe("2024-03-01");
+  expect(activityStart("2026-03-01")).toBe("2025-09-02");
   const days = activityCalendar(start, today, dailyReviews([], 0, start));
-  expect(days).toHaveLength(188);
-  expect(days[0]).toEqual({ date: start, count: 0, level: 0, week: 1, weekday: 1 });
-  expect(days[7]).toMatchObject({ date: "2024-03-04", week: 2, weekday: 1 });
+  expect(days).toHaveLength(184);
+  expect(days[0]).toEqual({ date: start, count: 0, level: 0, week: 1, weekday: 5 });
+  expect(days[3]).toMatchObject({ date: "2024-03-04", week: 2, weekday: 1 });
   expect(days.at(-1)).toMatchObject({ date: today, week: 27, weekday: 6 });
   expect(days.every(({ count, level }) => count === 0 && level === 0)).toBe(true);
 });
