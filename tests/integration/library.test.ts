@@ -77,6 +77,44 @@ it("adds generated senses without changing an existing card ID, topic, or schedu
     duplicates: 3,
   });
 });
+it("deduplicates across a language and resumes a partial topic save without duplicate writes", async () => {
+  const { service, store, deck } = await setup();
+  const target = await service.deck("City", "es");
+  await service.card(deck, "banco", "bank");
+  const create = store.create;
+  let writes = 0;
+  let fail = true;
+  store.create = async (path, raw) => {
+    writes++;
+    if (fail && writes === 2) throw Error("offline disk");
+    await create(path, raw);
+  };
+  const entries = [
+    { word: "banco", translations: ["bank"], examples: [] },
+    { word: "banco", translations: ["bench"], examples: ["Me senté en un banco."] },
+    { word: "acera", translations: ["sidewalk", "pavement"], examples: [] },
+  ];
+  expect(await service.saveGenerated(target, "es", entries)).toEqual({
+    added: 1,
+    updated: 0,
+    duplicates: 1,
+    incomplete: true,
+  });
+  fail = false;
+  expect(await service.saveGenerated(target, "es", entries)).toEqual({
+    added: 1,
+    updated: 0,
+    duplicates: 2,
+    incomplete: false,
+  });
+  expect(writes).toBe(3);
+  const lib = (await service.scan())!;
+  expect(lib.study.get(target)?.cardCount).toBe(2);
+  expect(lib.study.get(target)?.items.every((item) => item.state === undefined)).toBe(true);
+  expect(lib.study.get(deck)?.items.find(({ card }) => card.front === "banco")?.card.back).toBe(
+    "bank",
+  );
+});
 it("replays overlapping activity by language across local midnight and excludes undone answers", async () => {
   const { store, service, item, event, advance, data } = await setup();
   const english = await service.deck("English", "en");

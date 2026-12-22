@@ -574,31 +574,33 @@ export class Service {
       const languageDecks = new Set(
         lib.decks.filter((d) => (d.language ?? "") === language).map((d) => d.id),
       );
-      const cards = lib.cards.filter((card) => !card.archived && languageDecks.has(card.deck));
+      const cards = new Map<string, Card[]>();
+      for (const card of lib.cards) {
+        if (card.archived || !languageDecks.has(card.deck)) continue;
+        const key = normalizeVocabulary(card.front);
+        const list = cards.get(key) ?? [];
+        list.push(card);
+        cards.set(key, list);
+      }
       const grouped = new Map<string, { word: string; meanings: Meaning[]; card?: Card }>();
       let duplicates = 0;
       for (const { word, ...content } of suggestions) {
         text(word, 300);
         const [meaning] = readMeanings([{ ...content, id: this.id() }]);
         const key = normalizeVocabulary(word);
+        const existing = cards.get(key) ?? [];
         let group = grouped.get(key);
         if (!group) {
           group = {
             word,
             meanings: [],
-            card: cards.find(
-              (card) => card.deck === deck && normalizeVocabulary(card.front) === key,
-            ),
+            card: existing.find((card) => card.deck === deck),
           };
           grouped.set(key, group);
         }
         if (
           group.meanings.some((entry) => sameMeaning(entry, meaning)) ||
-          cards.some(
-            (card) =>
-              normalizeVocabulary(card.front) === key &&
-              card.meanings.some((entry) => sameMeaning(entry, meaning)),
-          )
+          existing.some((card) => card.meanings.some((entry) => sameMeaning(entry, meaning)))
         ) {
           duplicates++;
           continue;

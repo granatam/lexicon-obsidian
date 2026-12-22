@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { autocomplete, parseSuggestions } from "../../src/ai/generation";
+import {
+  autocomplete,
+  generateTopic,
+  parseSuggestions,
+  validTopicOptions,
+} from "../../src/ai/generation";
 import { edit, markdown, note, type Card } from "../../src/codec";
 import { sameSuggestion } from "../../src/meanings";
 import { acceptedAnswers, matchesAnswer, translationPrompt } from "../../src/study-session";
@@ -20,6 +25,15 @@ const bench = {
   examples: ["Me senté en el banco."],
   context: "Seat",
   level: "A2" as const,
+};
+const topicOptions = {
+  topic: "Travel",
+  language: "es-ES",
+  translationLanguage: "en",
+  level: "A2" as const,
+  count: 25,
+  examples: true,
+  additionalInstructions: "Prefer European Spanish.",
 };
 
 function card(fields: object = {}): Card {
@@ -139,5 +153,86 @@ describe("bidirectional vocabulary generation", () => {
     JSON.stringify({ entries: [{ ...banco, level: "C3" }] }),
   ])("rejects malformed or incomplete output: %.45s", (raw) => {
     expect(() => parseSuggestions(raw, 8, true)).toThrow();
+  });
+});
+
+describe("topic vocabulary generation", () => {
+  const signal = new AbortController().signal;
+  it("uses bounded batches and reports the requested number of distinct words", async () => {
+    let word = 0;
+    const generate = vi.fn(async (_: string, input: string) => {
+      const { count } = JSON.parse(input) as { count: number };
+      return JSON.stringify({
+        entries: Array.from({ length: count }, () => ({ ...banco, word: `Term ${++word}` })),
+      });
+    });
+    const progress = vi.fn();
+    const result = await generateTopic(
+      { generate },
+      { ...topicOptions, count: 100 },
+      [],
+      signal,
+      progress,
+    );
+    expect(result).toMatchObject({ available: 100, requested: 100 });
+    expect(result.issue).toBeUndefined();
+    expect(result.entries).toHaveLength(100);
+    expect(generate).toHaveBeenCalledTimes(10);
+    expect(progress).toHaveBeenLastCalledWith(100);
+    const request = JSON.parse(generate.mock.calls[1][1]);
+    expect(request).toMatchObject({
+      count: 10,
+      level: "A2",
+      language: "es-ES",
+      topic: "Travel",
+      additionalInstructions: topicOptions.additionalInstructions,
+    });
+    expect(request.omitWords).toContain("Term 1");
+  });
+  it("keeps a different meaning of an existing word and preserves earlier results on failure", async () => {
+    const generate = vi
+      .fn()
+      .mockResolvedValueOnce(JSON.stringify({ entries: [banco, bench] }))
+      .mockRejectedValueOnce(new Error("network failure"));
+    const secret = { ...banco, word: "locally stored never sent" };
+    const result = await generateTopic(
+      { generate },
+      { ...topicOptions, count: 2, examples: false },
+      [banco, secret],
+      signal,
+      vi.fn(),
+    );
+    expect(result).toMatchObject({ available: 1, requested: 2, issue: expect.any(String) });
+    expect(result.entries.map(({ translations }) => translations)).toEqual([
+      banco.translations,
+      bench.translations,
+    ]);
+    expect(result.entries.every(({ examples }) => !examples.length)).toBe(true);
+    expect(generate.mock.calls.every(([, input]) => !input.includes(secret.word))).toBe(true);
+  });
+  it("reports repeated short batches and validates counts and cancellation", async () => {
+    const generate = vi.fn().mockResolvedValue(JSON.stringify({ entries: [banco] }));
+    const result = await generateTopic(
+      { generate },
+      { ...topicOptions, count: 2 },
+      [banco],
+      signal,
+      vi.fn(),
+    );
+    expect(result).toMatchObject({
+      available: 0,
+      requested: 2,
+      issue: expect.stringMatching(/fewer/),
+    });
+    expect(result.entries).toHaveLength(1);
+    expect(generate).toHaveBeenCalledTimes(3);
+    for (const count of [0, 100.5, 101])
+      expect(validTopicOptions({ ...topicOptions, count })).toBe(false);
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      generateTopic({ generate }, topicOptions, [], controller.signal, vi.fn()),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(generate).toHaveBeenCalledTimes(3);
   });
 });

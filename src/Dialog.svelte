@@ -56,16 +56,28 @@
     modal.modalEl.setAttribute("aria-modal", "true");
     modal.modalEl.setAttribute("aria-labelledby", titleId);
     modal.titleEl.hidden = true;
-    const close = modal.modalEl.querySelector<HTMLElement>(".modal-close-button");
-    close?.setAttribute("role", "button");
-    close?.setAttribute("tabindex", "0");
-    close?.setAttribute("aria-label", "Close dialog");
-    close?.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        dismiss();
-      }
-    });
+    const nativeClose = modal.modalEl.querySelector<HTMLElement>(
+      ".modal-header-button, .modal-close-button",
+    );
+    const close = nativeClose ?? modal.modalEl.ownerDocument.createElement("button");
+    close.classList.add("lexicon-dialog-close");
+    close.setAttribute("aria-label", "Close dialog");
+    if (!nativeClose) {
+      close.setAttribute("type", "button");
+      close.classList.add("lexicon-dialog-close-fallback");
+      close.textContent = "×";
+      close.addEventListener("click", () => dismiss());
+      modal.modalEl.prepend(close);
+    } else if (close.tagName !== "BUTTON") {
+      close.setAttribute("role", "button");
+      close.setAttribute("tabindex", "0");
+      close.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          dismiss();
+        }
+      });
+    }
     const content = mount(DialogContent, { target: modal.contentEl, props: { children: Body } });
     modal.modalEl.addEventListener("keydown", (event) => {
       if (event.key !== "Tab") return;
@@ -80,16 +92,18 @@
         stops.at(event.shiftKey ? -1 : 0)?.focus();
       }
     });
-    modal.open();
-    opened = modal;
-    return () => {
-      void unmount(content);
-      modal.dispose();
+    modal.onClose = () => {
       queueMicrotask(() => {
         if (trigger?.isConnected && trigger.getClientRects().length)
           trigger.focus({ preventScroll: true });
         else fallbackFocus?.()?.focus({ preventScroll: true });
       });
+    };
+    modal.open();
+    opened = modal;
+    return () => {
+      void unmount(content);
+      modal.dispose();
     };
   });
 </script>

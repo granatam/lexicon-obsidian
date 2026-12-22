@@ -1019,6 +1019,15 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
+.lexicon-dialog .lexicon-dialog-close {
+  display: inline-flex;
+}
+.lexicon-dialog .lexicon-dialog-close-fallback {
+  position: absolute;
+  inset-block-start: var(--size-4-2, 8px);
+  inset-inline-end: var(--size-4-2, 8px);
+  z-index: 1;
+}
 .is-mobile .lexicon-dialog .modal {
   width: 100%;
   max-height: min(100%, 100dvh);
@@ -1059,6 +1068,10 @@
 }
 .pf .meaning-fields .actions {
   justify-content: flex-start;
+}
+.pf .word-count-presets button[aria-pressed="true"] {
+  background: var(--nav-active);
+  border-color: var(--accent);
 }
 .pf :is(fieldset.meaning-fields, .suggestion-list > li) {
   padding: var(--space-12);

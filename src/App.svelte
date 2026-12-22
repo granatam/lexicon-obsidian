@@ -59,6 +59,7 @@
   import AiSettings from "./ai/AiSettings.svelte";
   import MeaningFields from "./ai/MeaningFields.svelte";
   import SuggestionReview from "./ai/SuggestionReview.svelte";
+  import TopicGeneration from "./ai/TopicGeneration.svelte";
   interface Props {
     app: ObsidianApp;
     chatGPT: ReturnType<typeof desktopChatGPT>;
@@ -190,6 +191,7 @@
     | "limits"
     | "study-discard"
     | "ai-welcome"
+    | "generate"
     | undefined = $state();
   let renameTarget = $state.raw<Deck>();
   let dialogTrigger = $state.raw<HTMLElement>();
@@ -213,6 +215,9 @@
   let aiReview = $state.raw<Suggestion[]>();
   let aiError = $state("");
   let aiNotice = $state("");
+  let bulkTarget = $state.raw<Deck>();
+  let bulkDirty = $state(false);
+  let bulkSummary = $state.raw<{ topic: string; message: string }>();
   let editingDeckId = $state("");
   let editingLimits: Deck | undefined = $state();
   let deletingLanguage = $state.raw<LanguageDeletion>();
@@ -305,7 +310,7 @@
   let deckNames = $derived(new Map(lib?.decks.map((d) => [d.id, d.name])));
   let pool = $derived(topic ? (lib?.study.get(topic.id)?.items ?? []) : []);
   let aiVocabulary = $derived(
-    aiReview
+    aiReview || dialog === "generate"
       ? (lib?.cards ?? [])
           .filter((card) => !card.archived && languageDeckIds.has(card.deck))
           .flatMap((card) => card.meanings.map((meaning) => ({ ...meaning, word: card.front })))
@@ -614,6 +619,7 @@
       (dialog === "deck" && name.trim()) ||
       (dialog === "rename" && name !== renameTarget?.name) ||
       (dialog === "move" && moveTo) ||
+      (dialog === "generate" && bulkDirty) ||
       (dialog === "limits" &&
         (newPerDay !== (editingLimits?.limits.newPerDay ?? null) ||
           reviewPerDay !== (editingLimits?.limits.reviewPerDay ?? null)))
@@ -647,9 +653,19 @@
     back = card?.back ?? "";
     cardDetails = detailsFor(card);
     editorMeanings = card?.structured ? structuredClone($state.snapshot(card.meanings)) : undefined;
-    translationLanguage = topic.answerLanguage ?? (languageTag(navigator.language) || "en");
+    translationLanguage = defaultTranslation(topic);
     aiError = aiNotice = "";
     showDialog("edit", trigger);
+  }
+  function defaultTranslation(deck: Deck) {
+    return deck.answerLanguage ?? languageTag(navigator.language) ?? "en";
+  }
+  function openBulk(trigger: HTMLElement) {
+    if (!topic) return;
+    bulkTarget = topic;
+    bulkDirty = false;
+    bulkSummary = undefined;
+    showDialog("generate", trigger);
   }
   function addMeaning() {
     if (!editorMeanings) {
@@ -710,22 +726,80 @@
       if (aiRequest === controller) aiRequest = undefined;
     }
   }
-  function saveSuggestions(selected: Suggestion[]) {
+  function persistGenerated(
+    deck: string,
+    code: string,
+    selected: Suggestion[],
+    done: (summary: string) => void,
+    partial: (summary: string) => void,
+  ) {
     let result: Awaited<ReturnType<Service["saveGenerated"]>>;
     void save(
       async () => {
-        result = await service.saveGenerated(editingDeckId, language, selected);
+        result = await service.saveGenerated(deck, code, selected);
       },
       () => {
         const summary = `${result.added} added, ${result.updated} updated, ${result.duplicates} duplicates skipped.`;
         if (result.incomplete) {
-          aiError = `Could not finish saving. ${summary} Retry the remaining selection.`;
-        } else {
-          aiReview = undefined;
-          aiNotice = summary;
-        }
+          partial(`Could not finish saving. ${summary} Retry the remaining selection.`);
+        } else done(summary);
       },
     );
+  }
+  function saveSuggestions(selected: Suggestion[]) {
+    persistGenerated(
+      editingDeckId,
+      language,
+      selected,
+      (summary) => {
+        aiReview = undefined;
+        aiNotice = summary;
+      },
+      (summary) => (aiError = summary),
+    );
+  }
+  function saveTopicSuggestions(selected: Suggestion[], partial: (summary: string) => void) {
+    if (!bulkTarget) return;
+    const deck = bulkTarget.id;
+    persistGenerated(
+      deck,
+      bulkTarget.language ?? unassigned,
+      selected,
+      (summary) => {
+        bulkSummary = { topic: deck, message: summary };
+        closeDialog();
+      },
+      partial,
+    );
+  }
+  function dialogTitle() {
+    if (discard) return "Discard changes?";
+    switch (dialog) {
+      case "ai-welcome":
+        return "You’re using your ChatGPT plan";
+      case "study-discard":
+        return "Leave without confirming this answer?";
+      case "generate":
+        return "Generate topic vocabulary";
+      case "delete-language":
+        return deletingLanguage
+          ? `Delete ${languageName(deletingLanguage.code)}?`
+          : "Delete language?";
+      case "delete-vocabulary":
+        return deleting?.target.type === "deck"
+          ? `Delete ${deleting.target.name}?`
+          : "Delete word?";
+      case "rename":
+        return "Rename topic";
+      case "limits":
+        return "Study limits";
+      case "move":
+        return "Move topic";
+      case "deck":
+        return "New topic";
+      default:
+        return editing ? "Edit word" : "Add word";
+    }
   }
   function editLimits(deck: Deck, trigger: HTMLElement) {
     editingLimits = deck;
@@ -1656,8 +1730,16 @@
                   <span class="caption">{wordCount(lib.study.get(topic.id)?.cardCount ?? 0)}</span>
                 </button>
               </h2>
-              <button onclick={(e) => editor(undefined, e.currentTarget)}>Add word</button>
+              <div class="actions">
+                <button class="quiet" onclick={(e) => openBulk(e.currentTarget)}>
+                  {@render icon("sparkles")} Generate words
+                </button>
+                <button onclick={(e) => editor(undefined, e.currentTarget)}>Add word</button>
+              </div>
             </div>
+            {#if bulkSummary?.topic === topic.id}
+              <p class="caption" role="status">{bulkSummary.message}</p>
+            {/if}
           </div>
         {/if}
         {#if topic}
@@ -1957,29 +2039,7 @@
 {#if dialog && lib}
   <Dialog
     {app}
-    title={dialog === "ai-welcome"
-      ? "You’re using your ChatGPT plan"
-      : dialog === "study-discard"
-        ? "Leave without confirming this answer?"
-        : discard
-          ? "Discard changes?"
-          : dialog === "delete-language" && deletingLanguage
-            ? `Delete ${languageName(deletingLanguage.code)}?`
-            : dialog === "delete-vocabulary"
-              ? deleting?.target.type === "deck"
-                ? `Delete ${deleting.target.name}?`
-                : "Delete word?"
-              : dialog === "rename"
-                ? "Rename topic"
-                : dialog === "limits"
-                  ? "Study limits"
-                  : dialog === "move"
-                    ? "Move topic"
-                    : dialog === "deck"
-                      ? "New topic"
-                      : editing
-                        ? "Edit word"
-                        : "Add word"}
+    title={dialogTitle()}
     dismiss={requestDialogClose}
     restoreFocus={dialogTrigger}
     fallbackFocus={() => main?.querySelector("h1")}
@@ -2020,6 +2080,26 @@
           </a>
           <button class="primary" data-dialog-focus onclick={closeDialog}>Got it</button>
         </div>
+      {:else if dialog === "generate" && bulkTarget}
+        <TopicGeneration
+          context={{
+            language: bulkTarget.studyLanguage ?? bulkTarget.language ?? "",
+            translationLanguage: defaultTranslation(bulkTarget),
+            topic: bulkTarget.name,
+            level: bulkTarget.level,
+          }}
+          languageName={languageName(bulkTarget.language ?? unassigned)}
+          provider={aiConnected && bulkTarget.language ? chatGPT.provider : undefined}
+          unavailable={chatGPT.reason ??
+            (!bulkTarget.language
+              ? "Move this topic to a language to generate vocabulary."
+              : undefined)}
+          vocabulary={aiVocabulary}
+          saving={busy}
+          bind:dirty={bulkDirty}
+          persist={saveTopicSuggestions}
+          close={closeDialog}
+        />
       {:else if dialog === "rename" && renameTarget}
         {const source = $derived(renameTarget)}
         <form
@@ -2186,6 +2266,7 @@
           suggestions={aiReview}
           vocabulary={aiVocabulary}
           disabled={busy}
+          saving={busy}
           onCancel={() => {
             aiReview = undefined;
             aiError = "";

@@ -8,6 +8,13 @@ const browser = await webkit.launch();
 try {
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, timezoneId: "UTC" });
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route("https://lexicon.test/**", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<!doctype html><title>Lexicon test host</title>",
+    }),
+  );
+  await page.goto("https://lexicon.test/");
   await page.clock.install({ time: new Date("2026-01-15T12:00:00Z") });
   page.setDefaultTimeout(5000);
   const errors = [];
@@ -22,7 +29,7 @@ try {
       .modal-container { padding: 0; border: 0; width: 100%; max-width: 100%; max-height: 100%; background: transparent; }
       .modal-container::backdrop { background: #0008; }
       .modal { margin: auto; position: relative; padding: 20px; background: white; }
-      .modal-close-button { position: absolute; right: 4px; top: 4px; }
+      .modal-header-button { position: absolute; right: 4px; top: 4px; }
       kbd { background: black; }`,
   });
   await page.addStyleTag({ path: dir + "styles.css" });
@@ -121,12 +128,12 @@ try {
       constructor() {
         this.containerEl = document.createElement("dialog");
         this.containerEl.className = "modal-container";
-        this.containerEl.innerHTML = `<div class="modal"><button class="modal-close-button">×</button>
+        this.containerEl.innerHTML = `<div class="modal"><div class="modal-header-button">×</div>
           <div class="modal-title"></div><div class="modal-content"></div></div>`;
         this.modalEl = this.containerEl.firstElementChild;
         this.titleEl = this.modalEl.querySelector(".modal-title");
         this.contentEl = this.modalEl.querySelector(".modal-content");
-        this.modalEl.querySelector("button").onclick = () => this.close();
+        this.modalEl.querySelector(".modal-header-button").onclick = () => this.close();
         this.containerEl.oncancel = (event) => {
           event.preventDefault();
           this.close();
@@ -139,16 +146,111 @@ try {
       close() {
         this.containerEl.close();
         this.containerEl.remove();
+        this.onClose?.();
       }
     }
+    const mockDesktop = {
+      "node:http": {},
+      "node:os": { homedir: () => "/test-home" },
+      "node:path": { join: (...parts) => parts.join("/") },
+      "node:process": { getuid: () => 101 },
+      "node:child_process": {},
+      "node:fs/promises": {
+        async lstat(path) {
+          return {
+            isDirectory: () => !path.endsWith(".json"),
+            isFile: () => path.endsWith(".json"),
+            uid: 101,
+            mode: 0o700,
+            size: 200,
+          };
+        },
+        async readFile() {
+          return JSON.stringify({
+            host: "urn:uuid:00000000-0000-4000-8000-000000000001",
+            active: "mock",
+            registrations: [
+              {
+                clientId: "mock",
+                credentials: {
+                  access: "simulated",
+                  expires: Date.now() + 3600000,
+                  scopes: ["resource.invoke", "chatgpt.tokens.use.direct"],
+                },
+              },
+            ],
+          });
+        },
+        async mkdir() {},
+        async rmdir() {},
+      },
+      "node:https": {
+        request(url, _, callback) {
+          return {
+            on() {},
+            end(body) {
+              const payload = url.pathname.endsWith("/models")
+                ? JSON.stringify({
+                    models: [{ slug: "test-model", display_name: "Test", visibility: "list" }],
+                  })
+                : (() => {
+                    const input = JSON.parse(JSON.parse(body).input[0].content);
+                    (window.generatedRequests ??= []).push(input);
+                    const make = (word, translation) => ({
+                      word,
+                      translations: [translation],
+                      examples: input.examples ? [`Example for ${word}.`] : [],
+                      level: "B1",
+                      context: "Everyday use",
+                    });
+                    const entries = [
+                      ...(input.omitWords.length ? [] : [make("cab", "taxi")]),
+                      ...Array.from({ length: input.count }, (_, i) =>
+                        make(
+                          `travel term ${input.omitWords.length + i + 1}`,
+                          `translation ${input.omitWords.length + i + 1}`,
+                        ),
+                      ),
+                    ];
+                    return (
+                      `data: ${JSON.stringify({ type: "response.output_text.delta", delta: JSON.stringify({ entries }) })}\n\n` +
+                      `data: {"type":"response.completed"}\n\n`
+                    );
+                  })();
+              queueMicrotask(() =>
+                callback({
+                  statusCode: 200,
+                  headers: {},
+                  async *[Symbol.asyncIterator]() {
+                    yield new TextEncoder().encode(payload);
+                  },
+                  destroy() {},
+                }),
+              );
+            },
+          };
+        },
+      },
+    };
     window.module = { exports: {} };
-    window.require = () => ({
-      Plugin,
-      ItemView,
-      TFolder,
-      Modal,
-      setTooltip: (el, text) => (el.dataset.hostTooltip = text),
-    });
+    window.require = (name) =>
+      name !== "obsidian"
+        ? mockDesktop[name]
+        : {
+            Plugin,
+            ItemView,
+            TFolder,
+            Modal,
+            Platform: {
+              get isDesktopApp() {
+                return !!window.mockAI;
+              },
+              get isMacOS() {
+                return !!window.mockAI;
+              },
+            },
+            setTooltip: (el, text) => (el.dataset.hostTooltip = text),
+          };
     window.vault = vault;
   });
   await page.addScriptTag({ content: `(function(){${bundle}\n})();` });
@@ -738,9 +840,66 @@ try {
   await text(
     "ChatGPT sign-in needs a desktop loopback listener. AI is unavailable on Obsidian mobile.",
   );
+
+  await page.evaluate(async () => {
+    await window.view.onClose();
+    window.mockAI = true;
+    new window.module.exports.default().onload();
+    await window.openView();
+  });
+  await openLanguage("English");
+  await openTopic("Travel phrases");
+  assert.equal(await wordsToggle().getAttribute("aria-expanded"), "false");
+  await button("Generate words").click();
+  await heading("Generate topic vocabulary");
+  await page.getByLabel("Translation language").fill("Spanish");
+  await page.getByLabel("CEFR level").selectOption("B1");
+  await button("25").click();
+  await page.getByLabel("Additional instructions (optional)").fill("Focus on buses and trains.");
+  assert(await page.getByLabel("Generate example sentences").isChecked());
+  await button("Generate words").click();
+  await heading("Review generated vocabulary");
+  await text("25 of 25 requested words have new vocabulary.");
+  await text("· Duplicate");
+  await button("Deselect all").click();
+  assert(await button("Add selected").isDisabled());
+  await button("Select all").click();
+  await text("25 selected");
+  await button("Cancel preview").click();
+  assert.equal(
+    await wordsToggle()
+      .innerText()
+      .then((value) => value.replace(/\s+/g, " ").trim()),
+    "Words 1 word",
+  );
+  assert.equal(
+    (await markdown("Flashcards/Cards/")).filter(({ raw }) => raw.includes("travel term")).length,
+    0,
+  );
+
+  await button("Generate words").click();
+  await page.getByLabel("Number of words").fill("2");
+  await page.getByLabel("Generate example sentences").uncheck();
+  await button("Generate words").click();
+  await heading("Review generated vocabulary");
+  await button("Deselect all").click();
+  const firstSuggestion = page.locator(".suggestion-list li").filter({ hasText: "travel term 1" });
+  await firstSuggestion.getByRole("checkbox").check();
+  await firstSuggestion.getByRole("button", { name: "Edit suggestion" }).click();
+  await firstSuggestion.getByLabel("Word", { exact: true }).fill("single ticket");
+  await button("Add selected").click();
+  await text("1 added, 0 updated, 0 duplicates skipped.");
+  assert.equal(await wordsToggle().getAttribute("aria-expanded"), "false");
+  await expandWords();
+  await text("single ticket");
+  assert.equal(await page.getByText("travel term 2", { exact: true }).count(), 0);
+  const [firstRequest] = await page.evaluate(() => window.generatedRequests);
+  assert.equal(firstRequest.count, 10);
+  assert.equal(firstRequest.level, "B1");
+  assert.equal(firstRequest.additionalInstructions, "Focus on buses and trains.");
   assert.deepEqual(errors, []);
   console.log(
-    "WebKit: catalog, scoped study, persisted activity, recovery, and light/dark pane layouts passed",
+    "WebKit: catalog, study, activity, recovery, responsive dialogs, and mocked topic generation passed",
   );
 } finally {
   await browser.close();

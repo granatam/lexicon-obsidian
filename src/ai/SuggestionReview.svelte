@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { sameSuggestion, type Suggestion } from "../meanings";
+  import { normalizeVocabulary, sameMeaning, sameSuggestion, type Suggestion } from "../meanings";
   import MeaningFields from "./MeaningFields.svelte";
 
   let {
@@ -8,16 +8,31 @@
     vocabulary,
     onConfirm,
     onCancel,
+    onRegenerate,
     disabled,
+    saving = false,
   }: {
     suggestions: Suggestion[];
     vocabulary: readonly Suggestion[];
     onConfirm: (selected: Suggestion[]) => void;
     onCancel: () => void;
+    onRegenerate?: () => void;
     disabled: boolean;
+    saving?: boolean;
   } = $props();
+  const libraryIndex = $derived.by(() => {
+    const index = new Map<string, Suggestion[]>();
+    for (const entry of vocabulary) {
+      const key = normalizeVocabulary(entry.word);
+      const list = index.get(key) ?? [];
+      list.push(entry);
+      index.set(key, list);
+    }
+    return index;
+  });
   const duplicateInLibrary = (entry: Suggestion) =>
-    vocabulary.some((card) => sameSuggestion(entry, card));
+    libraryIndex.get(normalizeVocabulary(entry.word))?.some((card) => sameMeaning(entry, card)) ??
+    false;
   let rows = $state(
     untrack(() =>
       suggestions.map((entry) => ({
@@ -49,10 +64,31 @@
       })),
     );
   }
+  function selectAll() {
+    // Keep an earlier selected sense when the preview contains duplicates.
+    const chosen: Suggestion[] = [];
+    for (const row of rows) {
+      row.selected =
+        !duplicateInLibrary(row.entry) && !chosen.some((entry) => sameSuggestion(entry, row.entry));
+      if (row.selected) chosen.push(row.entry);
+    }
+  }
 </script>
 
 <div class="meaning-fields">
   <p role="status">{selected.length} selected</p>
+  {#if onRegenerate}
+    <div class="actions">
+      <button type="button" {disabled} onclick={selectAll}>Select all</button>
+      <button
+        type="button"
+        {disabled}
+        onclick={() => rows.forEach((row) => (row.selected = false))}
+      >
+        Deselect all
+      </button>
+    </div>
+  {/if}
   <ul class="suggestion-list">
     {#each reviewed as { row, duplicate }, index (index)}
       <li class="meaning-fields">
@@ -88,13 +124,16 @@
   </ul>
   <div class="actions">
     <button type="button" {disabled} onclick={onCancel}>Cancel preview</button>
+    {#if onRegenerate}<button type="button" {disabled} onclick={onRegenerate}>
+        Regenerate
+      </button>{/if}
     <button
       type="button"
       class="primary"
       disabled={disabled || !selected.length || selected.some(({ row }) => !complete(row.entry))}
       onclick={confirm}
     >
-      {disabled ? "Saving…" : "Add selected"}
+      {saving ? "Saving…" : "Add selected"}
     </button>
   </div>
 </div>
