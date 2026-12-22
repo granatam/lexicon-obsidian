@@ -243,6 +243,17 @@
   let defaultProfile = $state.raw<Profile>();
   let defaultNewPerDay = $state<number | null>(null);
   let defaultReviewPerDay = $state<number | null>(null);
+  const practiceKey = "lexicon:last-finite-practice";
+  let unlimited = $state(true);
+  let savingDefaults = $state(false);
+  let queuedDefaults = false;
+  let defaultsNotice = $state("");
+  let reloadNotice = $state("");
+  const validLimit = (value: unknown): value is number =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  let invalidDefaults = $derived(
+    !validLimit(defaultNewPerDay) || (!unlimited && !validLimit(defaultReviewPerDay)),
+  );
   let session = $state.raw<{
     id: string;
     originScroll: number;
@@ -505,9 +516,48 @@
     list();
   }
   function readStudyDefaults() {
+    if (savingDefaults) return;
+    defaultsNotice = reloadNotice = "";
     defaultProfile = lib?.profile;
     defaultNewPerDay = defaultProfile?.newPerDay ?? null;
-    defaultReviewPerDay = defaultProfile?.reviewPerDay ?? null;
+    unlimited = defaultProfile?.reviewPerDay === undefined;
+    const last: unknown = app.loadLocalStorage(practiceKey);
+    defaultReviewPerDay = defaultProfile?.reviewPerDay ?? (validLimit(last) ? last : 100);
+  }
+  async function saveDefaults() {
+    if (savingDefaults) {
+      queuedDefaults = true;
+      return;
+    }
+    if (busy || reloading) return;
+    savingDefaults = true;
+    try {
+      do {
+        queuedDefaults = false;
+        const old = defaultProfile;
+        if (!old || invalidDefaults || defaultNewPerDay == null) return;
+        const limits = {
+          newPerDay: defaultNewPerDay,
+          reviewPerDay: unlimited ? undefined : (defaultReviewPerDay ?? undefined),
+        };
+        if (old.newPerDay === limits.newPerDay && old.reviewPerDay === limits.reviewPerDay) return;
+        const finite = defaultReviewPerDay;
+        defaultsNotice = "";
+        await save(
+          async () => {
+            if (validLimit(finite)) app.saveLocalStorage(practiceKey, finite);
+            await service.setStudyDefaults(old, limits);
+          },
+          () => {
+            defaultProfile = lib?.profile;
+            defaultsNotice = "Saved";
+          },
+        );
+        if (error || blocked || closed) return;
+      } while (queuedDefaults);
+    } finally {
+      savingDefaults = false;
+    }
   }
   function openLanguage(code: string, deckId?: string) {
     rememberVocabularyScroll();
@@ -986,10 +1036,14 @@
     }
   }
   async function reload() {
+    if (reloading || busy) return;
     const recovering = blocked;
     reloading = true;
     await refresh();
-    if (section === "settings") readStudyDefaults();
+    if (section === "settings" && !blocked) {
+      readStudyDefaults();
+      reloadNotice = "Library reloaded.";
+    }
     reloading = false;
     if (recovering || blocked) focus(blocked ? ".reload" : "h1");
   }
@@ -1711,54 +1765,74 @@
             <section class="panel-section">
               <h2>Study defaults</h2>
               <form
-                class="study-defaults"
+                class="preference-rows study-defaults"
                 onsubmit={(event) => {
                   event.preventDefault();
-                  const old = defaultProfile;
-                  if (!old || defaultNewPerDay == null) return;
-                  const limits = {
-                    newPerDay: defaultNewPerDay,
-                    reviewPerDay: defaultReviewPerDay ?? undefined,
-                  };
-                  void save(() => service.setStudyDefaults(old, limits), readStudyDefaults);
+                  void saveDefaults();
                 }}
               >
-                <label class="field">
+                <label>
                   New words per topic per day
                   <input
                     type="number"
                     min="0"
                     max={Number.MAX_SAFE_INTEGER}
                     bind:value={defaultNewPerDay}
-                    disabled={busy}
+                    disabled={reloading}
+                    aria-invalid={!validLimit(defaultNewPerDay)}
+                    oninput={() => (defaultsNotice = "")}
+                    onchange={saveDefaults}
+                    onkeydown={(e) => {
+                      if (e.key === "Enter") e.currentTarget.blur();
+                    }}
                     required
                   />
                 </label>
-                <label class="field">
-                  Practice answers per topic per day
-                  <input
-                    type="number"
-                    min="0"
-                    max={Number.MAX_SAFE_INTEGER}
-                    placeholder="Unlimited"
-                    bind:value={defaultReviewPerDay}
-                    disabled={busy}
-                  />
+                <label>
+                  Unlimited practice
+                  <button
+                    type="button"
+                    class="practice-switch"
+                    role="switch"
+                    aria-label="Unlimited practice"
+                    aria-checked={unlimited}
+                    disabled={reloading}
+                    onclick={() => {
+                      if (!unlimited && !validLimit(defaultReviewPerDay))
+                        defaultReviewPerDay = defaultProfile?.reviewPerDay ?? 100;
+                      unlimited = !unlimited;
+                      void saveDefaults();
+                    }}
+                  ></button>
                 </label>
-                <p class="caption">
-                  Leave the practice limit blank for unlimited practice. Set a limit to 0 to pause
-                  it. Change an individual topic’s limits in its three-dot menu.
-                </p>
-                <button
-                  class="primary"
-                  disabled={busy ||
-                    defaultNewPerDay == null ||
-                    (defaultNewPerDay === defaultProfile?.newPerDay &&
-                      (defaultReviewPerDay ?? undefined) === defaultProfile?.reviewPerDay)}
-                >
-                  {busy ? "Saving…" : "Save defaults"}
-                </button>
+                {#if !unlimited}
+                  <label>
+                    Practice answers per topic per day
+                    <input
+                      type="number"
+                      min="0"
+                      max={Number.MAX_SAFE_INTEGER}
+                      bind:value={defaultReviewPerDay}
+                      disabled={reloading}
+                      required
+                      aria-invalid={!validLimit(defaultReviewPerDay)}
+                      oninput={() => (defaultsNotice = "")}
+                      onchange={saveDefaults}
+                      onkeydown={(e) => {
+                        if (e.key === "Enter") e.currentTarget.blur();
+                      }}
+                    />
+                  </label>
+                {/if}
               </form>
+              <div class="settings-note caption">
+                <span>Individual topics can override these defaults.</span>
+                {#if invalidDefaults}<span class="problem" role="alert">
+                    Enter a whole number of 0 or more.
+                  </span>
+                {:else if error}<button class="quiet" onclick={saveDefaults}>Retry save</button>
+                {:else}<span role="status">{savingDefaults ? "Saving…" : defaultsNotice}</span>{/if}
+              </div>
             </section>
             <AiSettings
               provider={chatGPT.provider}
@@ -1776,17 +1850,15 @@
                 <div>
                   <dt>Local library index</dt>
                   <dd>
-                    <button
-                      class="quiet reload"
-                      aria-disabled={reloading}
-                      onclick={() => !reloading && reload()}
-                    >
-                      Reload library
+                    <button class="quiet reload" disabled={reloading || busy} onclick={reload}>
+                      {reloading ? "Reloading…" : "Reload"}
                     </button>
                   </dd>
                 </div>
               </dl>
-              {#if reloading}<p class="feedback loading" role="status">Reloading…</p>{/if}
+              {#if reloadNotice && !reloading}<p class="caption" role="status">
+                  {reloadNotice}
+                </p>{/if}
             </section>
           </div>
         {/if}
@@ -1846,9 +1918,8 @@
                   </label>
                   <div class="actions">
                     <button
-                      class="quiet"
+                      class={["quiet", { active: filterCount > 0 }]}
                       data-browse="filter"
-                      class:active={filterCount > 0}
                       aria-label={filterCount ? `Filter (${filterCount})` : "Filter"}
                       aria-expanded={browsePanel === "filter"}
                       aria-controls={browsePanel === "filter" ? browseOptionsId : undefined}
@@ -2417,8 +2488,7 @@
           <button class="quiet" onclick={() => (connectPanel = false)}>Back to draft</button>
         {/if}
         <form
-          class="stack editor"
-          class:word-editor={dialog === "edit"}
+          class={["stack editor", { "word-editor": dialog === "edit" }]}
           onsubmit={(e) => {
             e.preventDefault();
             if (dialog === "deck") {
@@ -2546,7 +2616,9 @@
               </label>
             {/snippet}
             {#each editorMeanings as meaning, index (meaning.id)}
-              <fieldset class="meaning-fields" class:single-meaning={editorMeanings.length === 1}>
+              <fieldset
+                class={["meaning-fields", { "single-meaning": editorMeanings.length === 1 }]}
+              >
                 {#if editorMeanings.length > 1}<legend>Meaning {index + 1}</legend>{/if}
                 <MeaningFields
                   editor
@@ -2896,7 +2968,7 @@
     </section>
   {:else if screen === "done" && session}
     <section class="sheet session-summary">
-      <div class="complete-symbol" class:early={endedEarly}>
+      <div class={["complete-symbol", { early: endedEarly }]}>
         {@render icon(endedEarly ? "deck" : "check")}
       </div>
       <div>

@@ -528,6 +528,19 @@
 .pf .status-option small {
   margin-inline-start: auto;
 }
+.pf .status-option input[type="checkbox"] {
+  appearance: auto;
+  accent-color: var(--primary-fill);
+}
+.pf .vocabulary-controls .toolbar {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+}
+.pf .vocabulary-controls .primary {
+  position: sticky;
+  bottom: 0;
+}
 .pf .vocabulary-controls summary {
   padding-block: 8px;
   cursor: pointer;
@@ -808,7 +821,7 @@
   border-block-start: 1px solid var(--line);
   border-radius: 0;
 }
-.pf .context-panel button:not(.primary) {
+.pf .context-panel button:not(.primary, .reset) {
   justify-content: flex-start;
   text-align: start;
   width: 100%;
@@ -855,13 +868,66 @@
 .pf :is(.today, .preferences) > section {
   width: min(100%, var(--reading-width));
 }
-.pf .study-defaults {
-  display: grid;
-  justify-items: start;
-  gap: var(--space-12);
+.pf .preferences .panel-section,
+.pf .ai-settings {
+  grid-template-columns: minmax(0, 1fr);
 }
-.pf .study-defaults .field {
-  width: min(100%, 20rem);
+.pf .settings-note {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+}
+.pf .settings-note summary {
+  cursor: pointer;
+  color: var(--accent-text);
+}
+.pf .preferences .panel-section {
+  gap: 8px;
+}
+.pf .preferences h2 {
+  margin-bottom: 4px;
+}
+.pf .preferences input[type="number"] {
+  width: 82px;
+  min-height: var(--control);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+.pf .preferences input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+.pf .preferences button.practice-switch {
+  background: transparent;
+  border: 0;
+  position: relative;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  flex: none;
+}
+.pf .practice-switch::before {
+  content: "";
+  width: 36px;
+  height: 20px;
+  border-radius: 20px;
+  background: var(--muted);
+}
+.pf .practice-switch[aria-checked="true"]::before {
+  background: var(--primary-fill);
+}
+.pf .practice-switch::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 6px;
+  border-radius: 50%;
+  width: 16px;
+  height: 16px;
+  background: var(--surface);
+}
+.pf .practice-switch[aria-checked="true"]::after {
+  inset-inline-start: 22px;
+  background: var(--on-accent);
 }
 .pf .delete-confirmation {
   display: flex;
@@ -1099,15 +1165,58 @@
   font-variant-numeric: tabular-nums;
 }
 .pf .preference-rows {
-  width: min(100%, var(--reading-width));
+  width: 100%;
+  margin: 0;
+  padding-inline: 14px;
+  background: var(--sidebar);
+  border-radius: var(--group-radius);
 }
-.pf .preference-rows > div {
-  display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+.pf .preference-rows > :is(div, label, a) {
+  display: flex;
+  justify-content: space-between;
+  min-height: 50px;
   align-items: center;
-  gap: var(--space-8) var(--space-16);
-  padding-block: var(--space-8);
-  border-block-end: 1px solid var(--line);
+  gap: 8px;
+  padding-block: 4px;
+}
+.pf .preference-rows > * + * {
+  border-top: 1px solid var(--line);
+}
+.pf .preference-rows > a {
+  text-decoration: none;
+  color: var(--accent-text);
+}
+.pf .preference-rows > details summary {
+  line-height: 48px;
+  cursor: pointer;
+}
+.pf .preference-rows details .actions {
+  padding-bottom: 8px;
+}
+.pf .preference-rows .connection-row {
+  flex-wrap: wrap;
+  padding-block: 10px;
+}
+.pf .connection-row .connected::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-inline-end: 5px;
+  border-radius: 50%;
+  background: var(--success);
+}
+.pf .preference-rows label select {
+  max-width: 58%;
+}
+.pf .preference-rows button.reload {
+  color: var(--accent-text);
+}
+.pf .preference-rows dd {
+  min-width: 0;
+}
+.pf .preference-rows input {
+  flex: none;
 }
 .pf .preference-rows dd {
   color: var(--muted);
@@ -1163,7 +1272,7 @@
   border-radius: 16px;
   box-shadow: 0 12px 40px rgb(0 0 0 / 18%);
   width: min(36rem, calc(100% - 2rem));
-  max-height: calc(100% - 2rem);
+  max-height: calc(100dvh - 2rem);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -1193,6 +1302,23 @@
 }
 .lexicon-dialog .lexicon-dialog-close {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted, CanvasText);
+  min-width: 32px;
+  min-height: 32px;
+  z-index: 2;
+}
+.lexicon-dialog .lexicon-dialog-close:focus-visible {
+  outline: 2px solid var(--text-accent, Highlight);
+}
+.lexicon-dialog .pf input[type="checkbox"] {
+  appearance: auto;
+  accent-color: var(--primary-fill);
+}
+.pf .dialog-draft,
+.pf.dialog-body {
+  grid-template-columns: minmax(0, 1fr);
 }
 .lexicon-dialog .lexicon-dialog-close-fallback {
   position: absolute;
@@ -1714,6 +1840,13 @@
   }
 }
 @media (pointer: coarse) {
+  .lexicon-dialog .lexicon-dialog-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .pf .segments .mode-choice {
+    min-height: 44px;
+  }
   .pf-host > .pf,
   .pf.dialog-body {
     --control: 44px;

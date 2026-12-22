@@ -103,7 +103,12 @@ try {
       revealLeaf() {},
     };
     class Plugin {
-      app = { workspace, vault };
+      app = {
+        workspace,
+        vault,
+        loadLocalStorage: (key) => JSON.parse(localStorage.getItem(key)),
+        saveLocalStorage: (key, value) => localStorage.setItem(key, JSON.stringify(value)),
+      };
       loadData() {
         return Promise.resolve(window.pluginData);
       }
@@ -310,6 +315,23 @@ try {
     assert.equal((await host.locator(".pf").boundingBox()).height, 760);
   };
   const touchSize = async (control) => assert((await control.boundingBox()).height >= 44);
+  const narrowDialog = async (name) => {
+    await page.setViewportSize({ width: 320, height: 500 });
+    const modal = page.locator(".lexicon-dialog .modal");
+    const bounds = await modal.boundingBox();
+    console.log("Compact dialog", name, bounds);
+    assert(
+      bounds.x >= 0 &&
+        bounds.y >= 0 &&
+        bounds.width + bounds.x <= 321 &&
+        bounds.height + bounds.y <= 501,
+    );
+    assert(
+      await modal.locator(".modal-content").evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+    );
+    await capture(name);
+    await page.setViewportSize({ width: 1440, height: 800 });
+  };
   const contrast = async (selector) => {
     const ratios = await page.locator(selector).evaluateAll((elements) =>
       elements.map((el) => {
@@ -585,6 +607,7 @@ try {
 
   await start("Study topic: Food & drinks");
   await capture("setup");
+  await narrowDialog("setup-compact");
   assert(await page.getByRole("radio", { name: "Flashcards" }).isChecked());
   assert(await page.getByRole("radio", { name: "Word to meaning" }).isChecked());
   assert(await page.getByRole("radio", { name: "25", exact: true }).isChecked());
@@ -677,6 +700,7 @@ try {
   const originalRatings = await ratings();
   await button("Edit el café").click();
   await capture("editor");
+  await narrowDialog("editor-compact");
   await page.getByRole("dialog", { name: "Edit word" }).waitFor();
   assert.equal(await host.locator("h1").textContent(), " Food & drinks");
   await page.getByLabel("Meaning", { exact: true }).fill("draft translation");
@@ -808,7 +832,7 @@ try {
   // Obsidian pane width can change independently of the desktop window.
   for (const theme of [false, true]) {
     await dark(theme);
-    for (const width of [320, 375, 390, 768, 1150]) {
+    for (const width of [320, 375, 390, 480, 768, 1024, 1150, 1440]) {
       await resizePane(width);
       await home();
       await heading("Home");
@@ -836,13 +860,16 @@ try {
     await sidebar.getByRole("button", { name: /^(Today|Progress|Vocabulary)$/ }).count(),
     0,
   );
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   const expandedToggle = await button("Hide sidebar").boundingBox();
+  const titleY = (await page.locator(".page-title").boundingBox()).y;
   await button("Hide sidebar").filter({ visible: true }).press("Enter");
   assert(await page.locator(".sidebar").evaluate((el) => el.inert));
   await page.waitForFunction(
     () => document.querySelector(".sidebar-clip").getBoundingClientRect().width === 0,
   );
   const collapsedToggle = await button("Show sidebar").boundingBox();
+  assert.equal((await page.locator(".page-title").boundingBox()).y, titleY);
   assert.equal(collapsedToggle.y, expandedToggle.y);
   assert(collapsedToggle.x < expandedToggle.x);
   await button("Show sidebar").filter({ visible: true }).press("Enter");
@@ -850,6 +877,8 @@ try {
     () => document.querySelector(".sidebar-clip").getBoundingClientRect().width === 220,
   );
   assert(!(await page.locator(".sidebar").evaluate((el) => el.inert)));
+  assert.equal((await page.locator(".page-title").boundingBox()).y, titleY);
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await home();
   await page.clock.fastForward(12 * 60 * 60 * 1000);
   await day("2026-01-16").waitFor();
@@ -954,20 +983,61 @@ try {
   const practiceDefault = page.getByRole("spinbutton", {
     name: "Practice answers per topic per day",
   });
+  const unlimited = page.getByRole("switch", { name: "Unlimited practice" });
+  assert.equal(await unlimited.getAttribute("aria-checked"), "true");
+  await newDefault.fill("-1");
+  await newDefault.blur();
+  await text("Enter a whole number of 0 or more.");
+  assert(!(await markdown("Flashcards/Profile.md"))[0].raw.includes("study_new_per_day"));
+  await page.evaluate(() => {
+    window.pauseProfileRead = new Promise((resolve) => (window.releaseDefaults = resolve));
+  });
   await newDefault.fill("3");
+  await unlimited.click();
+  assert.equal(await practiceDefault.inputValue(), "100");
   await practiceDefault.fill("8");
-  await button("Save defaults").click();
-  await button("Save defaults").waitFor();
+  await practiceDefault.press("Enter");
+  await page.evaluate(() => {
+    window.releaseDefaults();
+    window.pauseProfileRead = undefined;
+  });
+  await text("Saved");
+  await unlimited.click();
+  await text("Saved");
+  await reload();
+  await heading("Home");
+  await button("Settings").filter({ visible: true }).click();
+  await unlimited.click();
+  await text("Saved");
   await reload();
   await heading("Home");
   await button("Settings").filter({ visible: true }).click();
   assert.equal(await newDefault.inputValue(), "3");
   assert.equal(await practiceDefault.inputValue(), "8");
+  await button("Reload").click();
+  await text("Library reloaded.");
+  await practiceDefault.fill("0");
+  await practiceDefault.blur();
+  await text("Saved");
+  await unlimited.click();
+  await text("Saved");
+  await unlimited.click();
+  await text("Saved");
+  assert.equal(await practiceDefault.inputValue(), "0");
+  await practiceDefault.fill("8");
+  await practiceDefault.blur();
+  await text("Saved");
+  for (const width of [320, 390, 480, 768, 1024, 1440]) {
+    await resizePane(width);
+    await fit();
+  }
+  await resizePane(390);
 
   await openLanguage("English");
   await page.getByLabel("Language options").click();
   await button("Delete language").click();
   await heading("Delete English?");
+  await capture("delete");
   assert.equal(await button("Cancel").count(), 1);
   assert(await button("Delete language").isDisabled());
   await button("Cancel").click();
@@ -980,6 +1050,8 @@ try {
   await button("Delete language").click();
   const reviewsBeforeDeletion = await ratings();
   const deleteTopics = page.getByRole("checkbox", { name: /move all 1 topic and 1 word/i });
+  assert(!(await deleteTopics.isChecked()));
+  assert.notEqual(await deleteTopics.evaluate((el) => getComputedStyle(el).appearance), "none");
   await deleteTopics.check();
   await button("Cancel").hover();
   assert(await deleteTopics.isChecked());
@@ -1017,6 +1089,7 @@ try {
   await button("Add word").click();
   await expandWords();
   await page.getByRole("button", { name: "cab taxi, taxicab · truck cabin" }).click();
+  await capture("meanings");
   await text("truck cabin");
   await button("Edit cab").click();
   assert.equal(await page.getByLabel("Synonym 1").inputValue(), "taxicab");
@@ -1032,11 +1105,17 @@ try {
     new window.module.exports.default().onload();
     await window.openView();
   });
+  await button("Settings").filter({ visible: true }).click();
+  await page.getByRole("combobox", { name: "Model" }).waitFor();
+  await resizePane(1024);
+  await capture("connected");
+  await resizePane(390);
   await openLanguage("English");
   await openTopic("Travel phrases");
   assert.equal(await wordsToggle().getAttribute("aria-expanded"), "false");
   await button("Generate words").click();
   await heading("Generate topic vocabulary");
+  await capture("bulk");
   await page.getByLabel("Translation language").fill("Spanish");
   await page.getByLabel("CEFR level").selectOption("B1");
   await button("25").click();
@@ -1111,6 +1190,32 @@ try {
   assert.equal(await page.getByLabel("Hint", { exact: true }).inputValue(), "My own clue");
   await button("Save changes").click();
   await button("Edit train").waitFor();
+  await page.getByLabel("Topic options: Travel phrases").click();
+  await capture("context");
+  await button("Rename topic").click();
+  const longName = "Long".repeat(34);
+  await page.getByLabel("Name", { exact: true }).fill(longName);
+  await button("Save name").click();
+  await heading(longName);
+  await resizePane(320);
+  await addWord(longName + "Phrase", longName + "Translation");
+  await fit();
+  await button("English").click();
+  await fit();
+  await page.evaluate(async () => {
+    const id = crypto.randomUUID();
+    await window.vault.create(
+      `Flashcards/Languages/${id}.md`,
+      `---\npf_schema: 1\npf_type: language\nid: ${id}\ncode: en\nname: ${"Legacy".repeat(22)}\n---\n`,
+    );
+  });
+  await refresh();
+  await heading("Legacy".repeat(22));
+  await fit();
+  await openTopic(longName);
+  await expandWords();
+  await text(longName + "Phrase");
+  await fit();
   assert.deepEqual(errors, []);
   console.log(
     "WebKit: catalog, study, activity, recovery, responsive dialogs, and mocked topic generation passed",
