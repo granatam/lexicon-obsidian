@@ -894,7 +894,13 @@
   gap: var(--space-4);
   padding-inline: var(--space-8);
   text-align: start;
-  font-weight: var(--weight-heading);
+  font-weight: var(--weight-medium);
+}
+.pf .review-bar button,
+.pf .practice .undo-answer,
+.pf .hint-area button {
+  font-size: var(--type-caption);
+  color: var(--muted);
 }
 .pf .daily-language-link small {
   font-weight: 400;
@@ -1112,7 +1118,7 @@
 .pf .screen-bar {
   padding: var(--space-8) var(--gutter);
   border-bottom: 1px solid var(--line);
-  font-weight: var(--weight-heading);
+  font-weight: var(--weight-medium);
 }
 .pf .screen-bar span {
   min-width: 0;
@@ -1309,19 +1315,17 @@
 .pf .study-launch {
   flex-wrap: nowrap;
 }
-.pf .study-setup {
-  max-width: 530px;
-  min-height: 100%;
-  align-content: center;
-  gap: var(--space-8);
+.lexicon-dialog .modal:has(.study-setup) {
+  width: min(460px, calc(100% - 24px));
 }
-.pf .setup-back {
-  justify-self: start;
-  margin-bottom: var(--space-12);
+.pf .study-setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
 }
 .pf .study-mode-choices {
   padding: 0;
-  margin: var(--space-16) 0 0;
+  margin: 0;
   border: none;
   width: 100%;
   min-width: 0;
@@ -1331,33 +1335,56 @@
   font-weight: var(--weight-heading);
 }
 .pf .setup-choices {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  background: var(--sidebar);
+  border-radius: var(--group-radius);
+  padding-inline: 12px;
+}
+.pf .segments {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 8px;
+}
+.pf .segments .mode-choice {
+  flex: 1;
+  min-width: 0;
+  min-height: max(30px, calc(var(--control) - 4px));
+  text-align: center;
+  padding: 2px;
+  border-radius: 6px;
+}
+.pf .mode-choice svg {
+  color: var(--accent-text);
 }
 .pf .mode-choice {
+  position: relative;
   display: flex;
-  min-height: 58px;
-  padding: 10px 14px;
+  min-height: max(39px, var(--control));
   align-items: center;
   gap: var(--space-12);
   cursor: pointer;
 }
-.pf .mode-choice:not(:last-child) {
+.pf .setup-choices:not(.segments) .mode-choice:not(:last-child) {
   border-block-end: 1px solid var(--line);
 }
-.pf .mode-choice:has(:checked) {
-  background: var(--nav-active);
+.pf .segments .mode-choice:has(:checked) {
+  background: var(--surface);
+  box-shadow: 0 1px 3px #0002;
+  font-weight: 500;
 }
 .pf .mode-choice:has(:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-.pf-host .pf .mode-choice input {
-  appearance: auto;
-  flex: none;
+.lexicon-dialog .pf .mode-choice input[type="radio"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
   min-height: 0;
-  margin: var(--space-4);
-  accent-color: var(--accent);
+  opacity: 0;
+  cursor: pointer;
 }
 .pf .mode-choice span {
   flex: 1;
@@ -1368,16 +1395,12 @@
   color: var(--muted);
   cursor: default;
 }
-.pf .setup-start {
-  min-height: 44px;
-  margin-top: var(--space-16);
-}
 .pf .practice {
   display: flex;
   flex-direction: column;
   gap: var(--space-12);
   width: min(100%, var(--reading-width));
-  min-height: 100%;
+  min-height: min(100%, 560px);
   margin-inline: auto;
   padding: var(--space-16) var(--gutter) max(var(--space-16), env(safe-area-inset-bottom));
 }
@@ -1385,9 +1408,8 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  justify-content: center;
-  gap: var(--space-24);
-  padding-block: var(--space-16);
+  gap: var(--space-16);
+  padding-block: var(--space-12);
 }
 .pf .study-label,
 .pf .study-footer {
@@ -1409,6 +1431,9 @@
   font-variant-numeric: tabular-nums;
 }
 .pf .study {
+  flex: 1;
+  align-content: start;
+  padding-top: var(--space-24);
   display: grid;
   gap: var(--space-12);
   justify-items: center;
@@ -1428,7 +1453,7 @@
   outline: none;
 }
 .pf .study-prompt {
-  font-size: clamp(30px, 5cqi, 43px);
+  font-size: clamp(2.5em, 5cqi, 2.85em);
   font-weight: var(--weight-heading);
   letter-spacing: -0.025em;
   line-height: 1.2;
@@ -1439,7 +1464,7 @@
   padding-block-start: var(--space-8);
 }
 .pf .expected-answer {
-  font-size: 1.65em;
+  font-size: 2em;
   font-weight: var(--weight-medium);
 }
 .pf .entry-example {
@@ -1447,7 +1472,7 @@
   color: var(--muted);
 }
 .pf .study-input {
-  width: min(100%, 390px);
+  width: min(100%, 420px);
 }
 .pf-host .pf input.typed-answer {
   width: 100%;
@@ -1456,19 +1481,29 @@
   text-align: center;
 }
 .pf .hint-box {
-  background: var(--sidebar);
+  min-height: 1.5em;
   color: var(--muted);
-  padding: var(--space-8) var(--space-12);
-  border-radius: var(--radius);
   white-space: pre-wrap;
 }
+.pf .study-answer:not(:has(.your-answer))::before {
+  content: "";
+  width: 40px;
+  height: 1px;
+  background: var(--line);
+  margin: 0 auto 8px;
+}
+.pf .mismatch {
+  color: var(--error);
+}
 .pf .exact-match {
-  color: var(--text-success, var(--accent-text));
+  color: var(--success);
 }
 .pf .review-controls {
   display: grid;
   justify-items: center;
   gap: var(--space-4);
+  min-height: 88px;
+  align-items: start;
 }
 .pf .answer-tools {
   display: flex;
@@ -1478,7 +1513,7 @@
 }
 .pf .answer-tools > button,
 .pf .review-controls > button {
-  min-height: 44px;
+  min-height: max(38px, var(--control));
 }
 .pf .answer-tools .primary,
 .pf .review-controls > button {
@@ -1490,40 +1525,55 @@
   gap: var(--space-8);
   width: 100%;
 }
-.pf .grades button {
+.pf .grades button[data-grade] {
   display: grid;
   justify-items: center;
   align-content: center;
-  gap: var(--space-4) var(--space-8);
+  gap: 2px;
   padding: var(--space-8);
-  min-height: 60px;
+  min-height: 84px;
+  border-radius: 10px;
+  border: 0;
+  background: var(--grade-bg);
+  color: var(--grade-ink);
   text-align: center;
 }
 .pf .grade-label {
+  font-size: 1.07em;
   font-weight: var(--weight-heading);
 }
-.pf [data-grade="again"] .grade-label {
-  color: var(--error);
+.pf [data-grade="again"] {
+  --grade-ink: var(--error);
+  --grade-bg: var(--error-tint);
 }
-.pf [data-grade="hard"] .grade-label {
-  color: var(--caution);
+.pf [data-grade="hard"] {
+  --grade-ink: var(--caution);
+  --grade-bg: var(--caution-tint);
 }
-.pf [data-grade="good"] .grade-label {
-  color: var(--text-success, var(--accent-text));
+.pf [data-grade="good"] {
+  --grade-ink: var(--success);
+  --grade-bg: var(--success-tint);
 }
-.pf [data-grade="easy"] .grade-label {
-  color: var(--accent-text);
+.pf [data-grade="easy"] {
+  --grade-ink: var(--accent-text);
+  --grade-bg: var(--accent-tint);
+}
+.pf .grades button[data-grade]:hover {
+  background: var(--grade-bg);
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 .pf .grades small {
+  color: inherit;
   font-variant-numeric: tabular-nums;
 }
 .pf .practice kbd {
   font: inherit;
-  font-size: var(--type-caption);
+  font-size: 0.85em;
   line-height: 1.2;
-  color: var(--muted);
+  color: inherit;
   background: transparent;
-  border: 0;
+  border: 1px solid color-mix(in srgb, currentColor 48%, transparent);
+  border-radius: 4px;
   padding: 0 var(--space-4);
 }
 .pf .sheet.session-summary {
@@ -1541,11 +1591,21 @@
 .pf .complete-symbol {
   display: grid;
   place-items: center;
-  width: 58px;
-  height: 58px;
+  width: 64px;
+  height: 64px;
   border-radius: 50%;
-  background: var(--nav-active);
-  color: var(--text-success, var(--accent-text));
+  background: var(--success-tint);
+  color: var(--success);
+}
+.pf .complete-symbol.early {
+  color: var(--muted);
+  background: var(--sidebar);
+}
+.pf .session-summary h1 {
+  font-size: 1.95em;
+}
+.pf .session-summary button {
+  min-width: 120px;
 }
 .pf .complete-symbol svg {
   width: 28px;
@@ -1556,8 +1616,14 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-12);
   width: 100%;
-  border-block: 1px solid var(--line);
-  padding-block: var(--space-16);
+  border-radius: var(--group-radius);
+  background: var(--sidebar);
+  padding: var(--space-16);
+}
+.pf .session-metrics > div:last-child {
+  grid-column: 1/-1;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
 }
 .pf .session-metrics > div {
   display: flex;
@@ -1568,7 +1634,7 @@
   font-size: var(--type-caption);
 }
 .pf .session-metrics dd {
-  font-size: 1.75em;
+  font-size: 2em;
   font-weight: var(--weight-heading);
 }
 
@@ -1582,9 +1648,6 @@
   .pf :is(.pf-workspace, .single) {
     --gutter: var(--space-16);
     --control: 44px;
-  }
-  .pf .study-setup {
-    align-content: start;
   }
   .pf .pf-workspace,
   .pf .pf-workspace.sidebar-collapsed {
@@ -1648,9 +1711,6 @@
 @container (max-width: 479px) {
   .pf .grades {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .pf .practice kbd {
-    display: none;
   }
 }
 @media (pointer: coarse) {

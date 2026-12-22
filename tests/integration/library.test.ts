@@ -10,7 +10,7 @@ import {
 } from "../../src/library";
 import { Problem, eventNote } from "../../src/codec";
 import { dailyReviews, localDay, studyActivityCounts, studyStreaks } from "../../src/activity";
-import { snapshotEntries } from "../../src/study-session";
+import { snapshotEntries, initialWords, defaultSessionOptions } from "../../src/study-session";
 
 beforeEach(() => {
   vi.stubEnv("TZ", "America/New_York");
@@ -344,6 +344,10 @@ it("merges eligible topics by study order and rejects a word moved outside the s
   expect(study.all.map(({ card }) => card.front)).toEqual(["¿Qué?\nñ", "tren"]);
   expect(studyItems(study, "scheduled").map(({ card }) => card.front)).toEqual(["¿Qué?\nñ"]);
   expect(studyItems(study, "new").map(({ card }) => card.front)).toEqual(["tren"]);
+  const many = { ...study, fresh: Array(206).fill(study.fresh[0]) };
+  expect(initialWords(many, defaultSessionOptions)).toHaveLength(25);
+  expect(initialWords(many, defaultSessionOptions)[0]).toBe(study.due[0]);
+  expect(initialWords(many, { ...defaultSessionOptions, size: "All" })).toHaveLength(207);
   expect(scopedQueue(lib, at, { deckId: travel }).all).toEqual(study.fresh);
   const next = study.fresh[0];
   const answer = service.prepare(lib, next, "easy", service.id());

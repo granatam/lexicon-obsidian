@@ -34,6 +34,8 @@
     acceptedAnswers,
     answerHint,
     defaultSessionOptions,
+    sessionSizes,
+    initialWords,
     matchesAnswer,
     snapshotEntries,
     translationPrompt,
@@ -188,8 +190,9 @@
   let browsePanel = $state<"filter" | "sort">();
   let workspaces = $state<Record<string, Workspace>>({ ":en": newWorkspace() });
   let workspace = $derived(workspaces[`:${language}`]);
-  let screen: "list" | "study-options" | "study" | "done" = $state("list");
+  let screen: "list" | "study" | "done" = $state("list");
   let dialog:
+    | "study-options"
     | "delete-language"
     | "delete-vocabulary"
     | "rename"
@@ -242,6 +245,8 @@
   let defaultReviewPerDay = $state<number | null>(null);
   let session = $state.raw<{
     id: string;
+    originScroll: number;
+    started: number;
     scope: StudyScope;
     name: string;
     choices: SessionOptions;
@@ -271,6 +276,7 @@
   let practiced = $derived(new Set(answers.map(({ item }) => item.card.id)));
   let introduced = $derived(answers.filter(({ event }) => event.previousEventId === null).length);
   let endedEarly = $state(false),
+    elapsed = $state(0),
     now = $state(0),
     generation = 0,
     dirty = false,
@@ -403,6 +409,12 @@
   let sessionQueue = $derived(lib && session ? scopedQueue(lib, now, session.scope) : undefined);
   let sessionTotal = $derived(session?.entries.length ?? 1);
   let optionQueue = $derived(lib && options ? scopedQueue(lib, now, options.scope) : undefined);
+  let configuredWords = $derived(optionQueue ? initialWords(optionQueue, choices) : []);
+  const vocabularyChoices = [
+    { value: "scheduled", label: "Due for review" },
+    { value: "new", label: "New words" },
+    { value: "all", label: "Review and new words" },
+  ] as const;
   let sessionContext = $derived(session && studyContext(session.scope, session.name));
   let currentDirection = $derived(
     session?.entries.find(({ item }) => item.card.id === current?.card.id)?.direction ?? "forward",
@@ -426,7 +438,7 @@
     session &&
       [
         session.choices.mode === "type" ? "Type answer" : "Flashcards",
-        `${session.choices.direction === "mixed" ? "Mixed — " : ""}${reversed ? "Meaning to word" : "Word to meaning"}`,
+        reversed ? "Meaning → Word" : "Word → Meaning",
       ].join(" · "),
   );
   function studyContext(scope: StudyScope, fallback: string) {
@@ -455,6 +467,7 @@
     });
   }
   function list() {
+    const scroll = session?.originScroll ?? (topic ? workspace.scroll : 0);
     finishSearch();
     if (section === "language" && lib && !languages.includes(language)) {
       section = "home";
@@ -469,10 +482,10 @@
     intervals = [];
     error = "";
     discard = false;
-    if (topic && workspace.scroll) {
+    if (scroll) {
       void tick().then(() => {
         const library = main?.querySelector(".library");
-        if (library) library.scrollTop = workspace.scroll;
+        if (library) library.scrollTop = scroll;
         library?.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
       });
     } else focus("h1");
@@ -615,6 +628,7 @@
     } else closeDialog();
   }
   function closeDialog() {
+    if (dialog === "study-options") options = undefined;
     cancelAi();
     aiReview = undefined;
     dialog = undefined;
@@ -648,12 +662,6 @@
     showDialog("move", trigger);
   }
   function leave() {
-    if (screen === "study-options" && options) {
-      const trigger = studyScopeKey(options.scope);
-      list();
-      focus(`[data-study-options="${trigger}"]`);
-      return;
-    }
     if (pending) showDialog("study-discard", main?.querySelector(".retry") ?? undefined);
     else if (screen === "study") finishReview(true);
     else list();
@@ -821,6 +829,8 @@
   function dialogTitle() {
     if (discard) return "Discard changes?";
     switch (dialog) {
+      case "study-options":
+        return "Study session";
       case "ai-welcome":
         return "You’re using your ChatGPT plan";
       case "study-discard":
@@ -881,6 +891,12 @@
     } else finishReview(practiced.size < sessionTotal);
   }
   function finishReview(early: boolean, notice = "") {
+    if (!answers.length) {
+      list();
+      error = notice;
+      return;
+    }
+    elapsed = Math.max(0, service.now() - (session?.started ?? service.now()));
     endedEarly = early;
     current = undefined;
     pending = undefined;
@@ -890,17 +906,13 @@
     screen = "done";
     focus("h1");
   }
-  const studyScopeKey = (scope: StudyScope) =>
-    "deckId" in scope ? `topic:${scope.deckId}` : `language:${scope.language}`;
-  function configureStudy(scope: StudyScope, name: string) {
+  function configureStudy(scope: StudyScope, name: string, trigger: HTMLElement) {
     if (!lib) return;
     rememberVocabularyScroll();
     options = { scope, name };
     now = service.now();
     choices = { ...lastChoices };
-    error = "";
-    screen = "study-options";
-    focus("h1");
+    showDialog("study-options", trigger);
   }
   async function startConfiguredStudy(event: SubmitEvent) {
     event.preventDefault();
@@ -910,11 +922,20 @@
     error = "";
     try {
       await refresh();
-      if (closed || blocked || !optionQueue?.all.length) return;
+      if (closed || blocked || !configuredWords.length) return;
       const selected = $state.snapshot(choices);
-      const entries = snapshotEntries(optionQueue.all, selected.direction);
+      const entries = snapshotEntries(configuredWords, selected.direction);
+      closeDialog();
       lastChoices = selected;
-      session = { id: service.id(), scope, name, choices: selected, entries };
+      session = {
+        id: service.id(),
+        scope,
+        name,
+        choices: selected,
+        entries,
+        originScroll: main?.querySelector(".library")?.scrollTop ?? 0,
+        started: service.now(),
+      };
       answers = [];
       advance();
       try {
@@ -1077,13 +1098,7 @@
       toggleLanguageSearch();
       return;
     }
-    if (
-      e.key === "Escape" &&
-      (screen === "study-options" || screen === "study") &&
-      !busy &&
-      !discard &&
-      !e.isComposing
-    ) {
+    if (e.key === "Escape" && screen === "study" && !busy && !discard && !e.isComposing) {
       leave();
       e.preventDefault();
       e.stopPropagation();
@@ -1322,9 +1337,8 @@
     <button
       class="primary"
       aria-label={`${label}: ${name}`}
-      data-study-options={studyScopeKey(scope)}
       {disabled}
-      onclick={() => configureStudy(scope, name)}
+      onclick={(e) => configureStudy(scope, name, e.currentTarget)}
     >
       {label}
     </button>
@@ -2147,7 +2161,7 @@
     title={dialogTitle()}
     dismiss={requestDialogClose}
     restoreFocus={dialogTrigger}
-    fallbackFocus={() => main?.querySelector("h1")}
+    fallbackFocus={() => (screen === "list" ? main?.querySelector("h1") : undefined)}
   >
     {#if error && dialog !== "study-discard"}<p class="problem" role="alert">{error}</p>{/if}
     {#if discard || dialog === "study-discard"}
@@ -2174,7 +2188,9 @@
       </div>
     {/if}
     <div class="dialog-draft" hidden={discard || dialog === "study-discard"}>
-      {#if dialog === "ai-welcome"}
+      {#if dialog === "study-options"}
+        {@render studySetup()}
+      {:else if dialog === "ai-welcome"}
         <p>
           Eligible Lexicon AI requests use your ChatGPT plan or available credits. You can review
           your usage and limits in ChatGPT settings.
@@ -2620,27 +2636,23 @@
   </Dialog>
 {/if}
 
-{#snippet studyContent()}
-  {#if screen === "study-options" && options}
-    <form class="sheet study-setup" onsubmit={startConfiguredStudy}>
-      <button type="button" class="quiet setup-back" disabled={busy} onclick={leave}>
-        {@render icon("back")} Back
-      </button>
-      <h1 tabindex="-1">Study session</h1>
-      <p>{studyContext(options.scope, options.name)}</p>
-      {#if optionQueue}
+{#snippet studySetup()}
+  {#if options && optionQueue}
+    <form class="study-setup" onsubmit={startConfiguredStudy}>
+      <div>
+        <p>{studyContext(options.scope, options.name)}</p>
         <p class="caption">
-          {optionQueue.all.length}
-          {optionQueue.all.length === 1 ? "card" : "cards"} ·
-          {optionQueue.due.length} to practice · {optionQueue.fresh.length} new
+          {number.format(optionQueue.due.length)} to practice · {number.format(
+            optionQueue.fresh.length,
+          )} new
         </p>
-      {/if}
+      </div>
       <fieldset class="study-mode-choices" disabled={busy}>
         <legend>Mode</legend>
-        <div class="setup-choices">
+        <div class="setup-choices segments">
           {#each modeChoices as { value, label, description } (value)}
-            <label class="mode-choice">
-              <span><strong>{label}</strong><small>{description}</small></span>
+            <label class="mode-choice" title={description}>
+              <span>{label}</span>
               <input
                 type="radio"
                 name={`${libraryTitle}-mode`}
@@ -2656,8 +2668,9 @@
         <legend>Direction</legend>
         <div class="setup-choices">
           {#each directionChoices as { value, label, description } (value)}
-            <label class="mode-choice">
-              <span><strong>{label}</strong><small>{description}</small></span>
+            <label class="mode-choice" title={description}>
+              <span>{label}</span>
+              {#if choices.direction === value}{@render icon("check")}{/if}
               <input
                 type="radio"
                 name={`${libraryTitle}-direction`}
@@ -2669,20 +2682,69 @@
           {/each}
         </div>
       </fieldset>
-      <button class="primary setup-start" disabled={busy || !optionQueue?.all.length}>
-        Start session
-      </button>
+      <fieldset class="study-mode-choices" disabled={busy}>
+        <legend>Vocabulary</legend>
+        <div class="setup-choices">
+          {#each vocabularyChoices as { value, label }}
+            <label class="mode-choice">
+              <span>{label}</span>
+              <small>
+                {number.format(
+                  (value === "all"
+                    ? optionQueue.all
+                    : value === "scheduled"
+                      ? optionQueue.due
+                      : optionQueue.fresh
+                  ).length,
+                )}
+              </small>
+              {#if choices.vocabulary === value}{@render icon("check")}{/if}
+              <input
+                type="radio"
+                name={`${libraryTitle}-vocabulary`}
+                {value}
+                aria-label={label}
+                bind:group={choices.vocabulary}
+              />
+            </label>
+          {/each}
+        </div>
+      </fieldset>
+      <fieldset class="study-mode-choices" disabled={busy}>
+        <legend>Session size</legend>
+        <div class="setup-choices segments">
+          {#each sessionSizes as value}
+            <label class="mode-choice">
+              <span>{value}</span><input
+                type="radio"
+                name={`${libraryTitle}-size`}
+                {value}
+                bind:group={choices.size}
+              />
+            </label>
+          {/each}
+        </div>
+      </fieldset>
+      <div class="actions editor-footer">
+        <button type="button" disabled={busy} onclick={closeDialog}>Cancel</button>
+        <button class="primary setup-start" disabled={busy || !configuredWords.length}>
+          Study {wordCount(configuredWords.length)}
+        </button>
+      </div>
     </form>
-  {:else if screen === "study" && current}
+  {/if}
+{/snippet}
+{#snippet studyContent()}
+  {#if screen === "study" && current}
     <section class="practice">
       <div class="session-progress">
         <ProgressMeter fraction={practiced.size / sessionTotal} label="Session progress" />
         <p class="progress">
-          <span>{practiced.size} of {sessionTotal} answered</span>
+          <span>{number.format(practiced.size)} of {number.format(sessionTotal)} answered</span>
           <span>
             {practiced.has(current.card.id)
               ? "Repeat practice"
-              : `${sessionTotal - practiced.size} remaining`}
+              : `${number.format(sessionTotal - practiced.size)} remaining`}
           </span>
         </p>
       </div>
@@ -2717,13 +2779,32 @@
                 />
               </form>
             {/if}
-            {#if hinted && hint && !intervals.length}
-              <p class="hint-box">Hint: {hint}</p>
+            {#if hint && !intervals.length}
+              <div class="hint-area">
+                <p class="hint-box">{hinted ? `Hint: ${hint}` : ""}</p>
+                <button
+                  class="quiet"
+                  type="button"
+                  aria-expanded={hinted}
+                  onclick={(event) => {
+                    hinted = !hinted;
+                    if (typing) focus(".typed-answer", true);
+                    else event.currentTarget.focus({ preventScroll: true });
+                  }}
+                >
+                  {hinted ? "Hide hint" : "Show hint"}
+                </button>
+              </div>
             {/if}
             {#if intervals.length}
               <div class="study-answer" role="group" aria-label="Answer" tabindex="-1">
                 {#if typing}
                   <p class="caption your-answer">Your answer: {typedAnswer.trim() || "—"}</p>
+                  {#if typedAnswer.trim()}
+                    <p class={exactMatch ? "exact-match" : "mismatch"} role="status">
+                      {exactMatch ? "Exact match" : "No exact match · Rate your answer"}
+                    </p>
+                  {/if}
                   <p class="caption">Expected answer</p>
                 {/if}
                 <div class="expected-answer">
@@ -2742,11 +2823,7 @@
                       .join(", ")}
                   </p>
                 {/if}
-                {#if typing && typedAnswer.trim()}
-                  <p class={["caption", { "exact-match": exactMatch }]}>
-                    {exactMatch ? "Exact match" : "Compare your answer and rate yourself"}
-                  </p>
-                {/if}
+                {#if hinted && hint}<p class="caption">Hint: {hint}</p>{/if}
                 {#if current.card.structured}
                   <div class="entry-example">{@render meaningsDisplay(current.card)}</div>
                 {/if}
@@ -2791,20 +2868,6 @@
             </div>
           {:else}
             <div class="answer-tools">
-              {#if hint}
-                <button
-                  class="quiet"
-                  type="button"
-                  aria-expanded={hinted}
-                  onclick={(event) => {
-                    hinted = !hinted;
-                    if (typing) focus(".typed-answer", true);
-                    else event.currentTarget.focus({ preventScroll: true });
-                  }}
-                >
-                  {hinted ? "Hide hint" : "Hint"}
-                </button>
-              {/if}
               {#if typing}
                 <button
                   class="primary reveal"
@@ -2812,7 +2875,7 @@
                   form={`${libraryTitle}-typed-answer`}
                   disabled={previewing || busy}
                 >
-                  Check answer
+                  Check answer <kbd aria-hidden="true">↵</kbd>
                 </button>
               {:else}
                 <button
@@ -2821,11 +2884,11 @@
                   aria-keyshortcuts="Space"
                   onclick={(event) => reveal(event.detail === 0)}
                 >
-                  {previewing ? "Preparing answer…" : "Show answer"}
+                  {previewing ? "Preparing answer…" : "Reveal answer"}
+                  <kbd aria-hidden="true">␣</kbd>
                 </button>
               {/if}
             </div>
-            <kbd class="reveal-key" aria-hidden="true">{typing ? "Enter" : "Space"}</kbd>
           {/if}
         </div>
       </div>
@@ -2833,24 +2896,30 @@
     </section>
   {:else if screen === "done" && session}
     <section class="sheet session-summary">
-      <div class="complete-symbol">{@render icon("check")}</div>
+      <div class="complete-symbol" class:early={endedEarly}>
+        {@render icon(endedEarly ? "deck" : "check")}
+      </div>
       <div>
         <h1 tabindex="-1">
-          {endedEarly ? "Session ended" : "Session completed"}
+          {endedEarly ? "Session ended" : "Session complete"}
         </h1>
         <p>{sessionContext}</p>
       </div>
       <dl class="session-metrics">
         <div>
           <dt>Words practiced</dt>
-          <dd>{practiced.size}</dd>
+          <dd>{number.format(practiced.size)}</dd>
         </div>
         <div>
           <dt>New words introduced</dt>
-          <dd>{introduced}</dd>
+          <dd>{number.format(introduced)}</dd>
+        </div>
+        <div>
+          <dt>Study duration</dt>
+          <dd>{elapsed < 60000 ? `${Math.floor(elapsed / 1000)} sec` : duration(elapsed)}</dd>
         </div>
       </dl>
-      <button class="primary" disabled={busy} onclick={() => navigate("home")}> Go Home </button>
+      <button class="primary" disabled={busy} onclick={list}>Done</button>
     </section>
   {/if}
 {/snippet}

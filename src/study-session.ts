@@ -1,14 +1,33 @@
-import type { Item } from "./library";
+import { studyItems, type Item, type StudyMode } from "./library";
 import type { Card } from "./codec";
 import { markdownPreview } from "./card-markdown";
 
 export type StudyPresentation = "flashcards" | "type";
 export type PromptDirection = "forward" | "reverse";
 export type StudyDirection = PromptDirection | "mixed";
-export type SessionOptions = { mode: StudyPresentation; direction: StudyDirection };
+export const sessionSizes = [10, 25, 50, 100, "All"] as const;
+export type SessionOptions = {
+  mode: StudyPresentation;
+  direction: StudyDirection;
+  vocabulary: StudyMode;
+  size: (typeof sessionSizes)[number];
+};
 export type SessionEntry = { item: Item; direction: PromptDirection };
 
-export const defaultSessionOptions: SessionOptions = { mode: "flashcards", direction: "forward" };
+export const defaultSessionOptions: SessionOptions = {
+  mode: "flashcards",
+  direction: "forward",
+  vocabulary: "all",
+  size: 25,
+};
+
+export function initialWords(queue: Parameters<typeof studyItems>[0], options: SessionOptions) {
+  const eligible =
+    options.vocabulary === "all"
+      ? [...queue.due, ...queue.fresh]
+      : studyItems(queue, options.vocabulary);
+  return options.size === "All" ? eligible : eligible.slice(0, options.size);
+}
 
 export function normalizeAnswer(value: string) {
   return value.trim().replace(/\s+/g, " ").toLowerCase().normalize("NFC");

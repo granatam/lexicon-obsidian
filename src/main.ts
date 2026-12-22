@@ -3,7 +3,7 @@ import { mount, unmount } from "svelte";
 import App from "./App.svelte";
 import { Service, type Store } from "./library";
 import { check, Problem } from "./codec";
-import { defaultSessionOptions, type SessionOptions } from "./study-session";
+import { defaultSessionOptions, sessionSizes, type SessionOptions } from "./study-session";
 import { desktopChatGPT } from "./ai/desktop";
 
 const type = "personal-flashcards";
@@ -154,7 +154,11 @@ export default class Flashcards extends Plugin {
         const data = await settings();
         const mode = "studyPresentation" in data ? data.studyPresentation : undefined;
         const direction = "studyDirection" in data ? data.studyDirection : undefined;
+        const vocabulary = "studyVocabulary" in data ? data.studyVocabulary : undefined;
+        const size = "studySize" in data ? data.studySize : undefined;
         return {
+          vocabulary: vocabulary === "scheduled" || vocabulary === "new" ? vocabulary : "all",
+          size: sessionSizes.find((preset) => preset === size) ?? defaultSessionOptions.size,
           mode: mode === "type" ? mode : defaultSessionOptions.mode,
           direction:
             direction === "reverse" || direction === "mixed"
@@ -162,11 +166,13 @@ export default class Flashcards extends Plugin {
               : defaultSessionOptions.direction,
         };
       },
-      write: async ({ mode, direction }: SessionOptions) =>
+      write: async ({ mode, direction, vocabulary, size }: SessionOptions) =>
         this.saveData({
           ...(await settings()),
           studyPresentation: mode,
           studyDirection: direction,
+          studyVocabulary: vocabulary,
+          studySize: size,
         }),
     };
     this.registerView(type, (leaf) => new FlashView(leaf, service, studyPreferences, chatGPT));

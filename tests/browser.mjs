@@ -310,6 +310,31 @@ try {
     assert.equal((await host.locator(".pf").boundingBox()).height, 760);
   };
   const touchSize = async (control) => assert((await control.boundingBox()).height >= 44);
+  const contrast = async (selector) => {
+    const ratios = await page.locator(selector).evaluateAll((elements) =>
+      elements.map((el) => {
+        const rgba = (value) => value.match(/[\d.]+/g).map(Number);
+        const base = rgba(getComputedStyle(el.closest(".pf")).backgroundColor);
+        const { backgroundColor, color } = getComputedStyle(el);
+        const tint = rgba(backgroundColor);
+        const alpha = tint[3] ?? 1;
+        const lum = (rgb) =>
+          rgb.slice(0, 3).reduce((sum, c, i) => {
+            const x = c / 255;
+            return (
+              sum +
+              [0.2126, 0.7152, 0.0722][i] *
+                (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)
+            );
+          }, 0);
+        const fg = lum(rgba(color)),
+          bg = lum(base.map((c, i) => c * (1 - alpha) + tint[i] * alpha));
+        return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+      }),
+    );
+    assert(ratios.length && Math.min(...ratios) >= 4.5, `${selector}: ${ratios}`);
+    console.log("Contrast", selector, ratios);
+  };
   const capture = async (name) => {
     if (process.env.SHOTS)
       await page.screenshot({ path: `dist/screenshots/${process.env.SHOTS}-${name}.png` });
@@ -397,6 +422,7 @@ try {
   async function start(name) {
     await button(name).click();
     await heading("Study session");
+    assert(await host.locator("main").evaluate((el) => el.inert));
     assert.equal(await page.getByRole("navigation").count(), 0);
   }
 
@@ -561,12 +587,19 @@ try {
   await capture("setup");
   assert(await page.getByRole("radio", { name: "Flashcards" }).isChecked());
   assert(await page.getByRole("radio", { name: "Word to meaning" }).isChecked());
+  assert(await page.getByRole("radio", { name: "25", exact: true }).isChecked());
+  await choose("All");
+  await choose("Due for review");
+  assert(await button("Study 0 words").isDisabled());
   await page.getByRole("radio", { name: "Flashcards" }).press("Escape");
   await heading("Food & drinks");
   assert.equal((await ratings()).length, 0);
   await start("Study topic: Food & drinks");
   await choose("Type answer");
-  await button("Start session").click();
+  assert(await page.getByRole("radio", { name: "25", exact: true }).isChecked());
+  await choose("10");
+  await choose("New words");
+  await button("Study 2 words").click();
   await prompt("el café");
   const input = page.getByRole("textbox", { name: "Your answer" });
   await input.press("1");
@@ -574,8 +607,15 @@ try {
   assert.equal(await page.getByText("Café con leche", { exact: true }).count(), 0);
   await input.fill("  CAFE\u0301  CON leche ");
   await capture("typing");
-  await button("Hint").click();
+  await contrast(".reveal");
+  await dark(true);
+  await contrast(".reveal");
+  await dark(false);
+  const checkY = (await button("Check answer").boundingBox()).y;
+  await button("Show hint").click();
   await text("Hint: Think morning beverage");
+  assert.equal((await button("Check answer").boundingBox()).y, checkY);
+  await capture("hint");
   await button("Hide hint").click();
   assert.match(await input.inputValue(), /CAFE/);
   await input.press("Enter");
@@ -584,6 +624,11 @@ try {
   assert.match(await grade("again").innerText(), /1 min/);
   await touchSize(grade("again"));
   await capture("ratings");
+  await contrast("[data-grade]");
+  await dark(true);
+  await contrast("[data-grade]");
+  await capture("ratings-dark");
+  await dark(false);
   for (const width of [375, 390, 768, 1150]) {
     await resizePane(width);
     await fit();
@@ -600,11 +645,11 @@ try {
   });
   await prompt("el queso");
   assert.equal((await ratings()).length, 1);
-  await button("Hint").click();
+  await button("Show hint").click();
   await text("Hint: c…");
   await input.fill("some dairy");
   await input.press("Enter");
-  await text("Compare your answer and rate yourself");
+  await text("No exact match · Rate your answer");
   await page.clock.fastForward(61_000);
   await grade("hard").click();
   await prompt("el café");
@@ -612,10 +657,16 @@ try {
   await button("Check answer").click();
   await text("Your answer: —");
   await grade("good").click();
-  await heading("Session completed");
-  assert.deepEqual(await page.locator(".session-metrics dd").allTextContents(), ["2", "2"]);
-  assert.deepEqual(await page.locator(".session-summary button").allTextContents(), ["Go Home"]);
-  await button("Go Home").click();
+  await heading("Session complete");
+  assert.deepEqual(await page.locator(".session-metrics dd").allTextContents(), [
+    "2",
+    "2",
+    "1 min",
+  ]);
+  await capture("summary");
+  await button("Done").click();
+  await heading("Food & drinks");
+  assert.equal(await wordsToggle().getAttribute("aria-expanded"), "true");
   await openLanguage("Spanish");
   await openTopic("Food & drinks");
   await heading("Food & drinks");
@@ -650,16 +701,19 @@ try {
   await openLanguage("English");
   await answerCount(0);
   await start("Study all: English");
+  assert(await page.getByRole("radio", { name: "10", exact: true }).isChecked());
+  assert(await page.getByRole("radio", { name: "New words", exact: true }).isChecked());
   assert(await page.getByRole("radio", { name: "Type answer" }).isChecked());
   await choose("Flashcards");
   await choose("Meaning to word");
-  await button("Start session").click();
+  await button("Study 1 word").click();
   await prompt("an opening in a wall");
   await page.locator(".study-prompt").press("Space");
   await text("window");
   await page.locator(".study-answer").press("4");
-  await heading("Session completed");
-  await button("Go Home").click();
+  await heading("Session complete");
+  await button("Done").click();
+  await heading("English");
   await openLanguage("English");
   await answerCount(1);
   await home();
@@ -709,29 +763,41 @@ try {
   await home();
   await start("Study: French");
   assert(await page.getByRole("radio", { name: "Meaning to word" }).isChecked());
-  await button("Back").click();
+  await button("Cancel").click();
   await heading("Home");
   await start("Study: French");
   await choose("Mixed");
-  await button("Start session").click();
+  await button("Study 2 words").click();
   assert.equal(await page.getByRole("radio").count(), 0);
   const direction = page.locator(".study-label");
-  await button("Show answer").waitFor();
+  await button("Reveal answer").waitFor();
+  await capture("flashcard");
   const firstDirection = await direction.innerText();
   assert.match(await page.locator(".study-prompt").innerText(), /^(bonjour|merci|hello|thanks)$/);
-  await button("Show answer").click();
+  await button("Reveal answer").click();
+  await grade("good").waitFor();
+  await capture("revealed");
   await grade("easy").click();
-  await button("Show answer").waitFor();
+  await button("Reveal answer").waitFor();
   assert.notEqual(await direction.innerText(), firstDirection);
   await button("Undo last answer").click();
   await grade("easy").waitFor();
   assert.equal(await direction.innerText(), firstDirection);
   await grade("easy").click();
-  await button("Show answer").waitFor();
+  await button("Reveal answer").waitFor();
   await button("End session").click();
   await heading("Session ended");
-  assert.deepEqual(await page.locator(".session-metrics dd").allTextContents(), ["1", "1"]);
-  await button("Go Home").click();
+  assert.deepEqual((await page.locator(".session-metrics dd").allTextContents()).slice(0, 2), [
+    "1",
+    "1",
+  ]);
+  await capture("early");
+  await button("Done").click();
+  await answerCount(5);
+  await start("Study: French");
+  await button("Study 1 word").click();
+  await button("End session").click();
+  await heading("Home");
   await answerCount(5);
   await reload();
   await openLanguage("French");
