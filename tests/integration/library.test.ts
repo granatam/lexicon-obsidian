@@ -50,6 +50,33 @@ async function setup() {
   const event = service.prepare(lib, item, "again", service.id());
   return { data, store, service, deck, lib, item, event, advance: (ms: number) => (time += ms) };
 }
+it("adds generated senses without changing an existing card ID, topic, or schedule", async () => {
+  const { service, item, event, deck } = await setup();
+  await service.commit(item, event);
+  const [before] = (await service.scan())!.items;
+  const suggestions = [
+    { word: "¿Qué? ñ", translations: ["что"], examples: [] },
+    { word: "¿Qué? ñ", translations: ["pardon", "what was that"], examples: ["¿Qué? No te oigo."] },
+    { word: "perdón", translations: ["pardon"], examples: [] },
+  ];
+  expect(await service.saveGenerated(deck, "es", suggestions)).toEqual({
+    added: 1,
+    updated: 1,
+    duplicates: 1,
+    incomplete: false,
+  });
+  const after = (await service.scan())!.items.find((value) => value.card.id === item.card.id)!;
+  expect(after.reviews).toEqual(before.reviews);
+  expect(after.state).toEqual(before.state);
+  expect(after.card.deck).toBe(deck);
+  expect(after.card.meanings[0].id).toBe(item.card.id);
+  expect(after.card.meanings[1].translations).toEqual(["pardon", "what was that"]);
+  expect(await service.saveGenerated(deck, "es", suggestions)).toMatchObject({
+    added: 0,
+    updated: 0,
+    duplicates: 3,
+  });
+});
 it("replays overlapping activity by language across local midnight and excludes undone answers", async () => {
   const { store, service, item, event, advance, data } = await setup();
   const english = await service.deck("English", "en");

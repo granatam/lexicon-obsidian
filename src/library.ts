@@ -14,6 +14,7 @@ import {
   profileNote,
   readDeletedWords,
   readEvent,
+  readMeanings,
   readUndo,
   renameNote,
   review,
@@ -29,6 +30,13 @@ import {
   type Review,
   type ReviewPresentation,
 } from "./codec";
+import {
+  meaningLimit,
+  normalizeVocabulary,
+  sameMeaning,
+  type Meaning,
+  type Suggestion,
+} from "./meanings";
 import { apply, engine, ratings, type Grade, type State } from "./scheduler";
 import { localDay, type LanguageActivityReview } from "./activity";
 import { catalogByCode } from "./languages";
@@ -307,6 +315,7 @@ export class Service {
   private saving = false;
   private deleting = false;
   private libraryWrites = 0;
+  private generating = false;
   private addingLanguages = new Set<string>();
   constructor(
     private store: Store,
@@ -321,7 +330,7 @@ export class Service {
     await this.store.create(settings, profileNote(this.id(), zone));
   }
   private async writeLibrary<T>(write: () => Promise<T>) {
-    if (this.deleting) throw new Problem("busy");
+    if (this.deleting || this.generating) throw new Problem("busy");
     this.libraryWrites++;
     try {
       return await write();
@@ -490,8 +499,11 @@ export class Service {
     old?: Card,
     workspaceCode?: string,
     details?: CardDetails,
+    meanings?: Meaning[],
   ) {
-    return this.writeLibrary(() => this.saveCard(deck, front, back, old, workspaceCode, details));
+    return this.writeLibrary(() =>
+      this.saveCard(deck, front, back, old, workspaceCode, details, meanings),
+    );
   }
   private async saveCard(
     deck: string,
@@ -500,6 +512,7 @@ export class Service {
     old?: Card,
     workspaceCode?: string,
     details?: CardDetails,
+    meanings?: Meaning[],
   ) {
     const lib = await this.scan();
     check(lib);
@@ -518,27 +531,105 @@ export class Service {
         )
       )
         throw new Problem("changed");
-      await this.store.replace(old.path, old.raw, edit(old.raw, front, back, details));
+      await this.store.replace(old.path, old.raw, edit(old.raw, front, back, details, meanings));
     } else {
-      const id = uuid(this.id());
       const fields = details && cardDetailFields(details);
       for (const value of Object.values(fields ?? {})) {
         if (value !== undefined) text(value);
       }
-      await this.store.create(
-        `Flashcards/Cards/${uuid(deck)}/${id}.md`,
-        markdown({
-          pf_type: "flashcard",
-          id,
-          deck_id: deck,
-          kind: "basic",
-          front,
-          back,
-          ...fields,
-          archived: false,
-          created_at: new Date(this.now()).toISOString(),
-        }),
+      await this.createCard(deck, front, back, fields, meanings);
+    }
+  }
+  private createCard(
+    deck: string,
+    front: string,
+    back: string,
+    fields?: ReturnType<typeof cardDetailFields>,
+    meanings?: Meaning[],
+  ) {
+    const id = uuid(this.id());
+    const raw = markdown({
+      pf_type: "flashcard",
+      id,
+      deck_id: deck,
+      kind: "basic",
+      front,
+      back,
+      ...fields,
+      pf_meanings: meanings && readMeanings(meanings),
+      archived: false,
+      created_at: new Date(this.now()).toISOString(),
+    });
+    check(new TextEncoder().encode(raw).length <= 262144);
+    return this.store.create(`Flashcards/Cards/${uuid(deck)}/${id}.md`, raw);
+  }
+  async saveGenerated(deck: string, language: string, suggestions: readonly Suggestion[]) {
+    if (this.deleting || this.generating || this.libraryWrites) throw new Problem("busy");
+    this.generating = true;
+    this.libraryWrites++;
+    try {
+      const lib = await this.scan();
+      const topic = lib?.decks.find((candidate) => candidate.id === deck);
+      if (!lib || !topic || (topic.language ?? "") !== language) throw new Problem("changed");
+      const languageDecks = new Set(
+        lib.decks.filter((d) => (d.language ?? "") === language).map((d) => d.id),
       );
+      const cards = lib.cards.filter((card) => !card.archived && languageDecks.has(card.deck));
+      const grouped = new Map<string, { word: string; meanings: Meaning[]; card?: Card }>();
+      let duplicates = 0;
+      for (const { word, ...content } of suggestions) {
+        text(word, 300);
+        const [meaning] = readMeanings([{ ...content, id: this.id() }]);
+        const key = normalizeVocabulary(word);
+        let group = grouped.get(key);
+        if (!group) {
+          group = {
+            word,
+            meanings: [],
+            card: cards.find(
+              (card) => card.deck === deck && normalizeVocabulary(card.front) === key,
+            ),
+          };
+          grouped.set(key, group);
+        }
+        if (
+          group.meanings.some((entry) => sameMeaning(entry, meaning)) ||
+          cards.some(
+            (card) =>
+              normalizeVocabulary(card.front) === key &&
+              card.meanings.some((entry) => sameMeaning(entry, meaning)),
+          )
+        ) {
+          duplicates++;
+          continue;
+        }
+        group.meanings.push(meaning);
+        check(group.meanings.length + (group.card?.meanings.length ?? 0) <= meaningLimit);
+      }
+      let added = 0;
+      let updated = 0;
+      for (const { word, meanings, card } of grouped.values()) {
+        if (!meanings.length) continue;
+        try {
+          if (card) {
+            await this.store.replace(
+              card.path,
+              card.raw,
+              edit(card.raw, card.front, card.back, undefined, [...card.meanings, ...meanings]),
+            );
+            updated++;
+          } else {
+            await this.createCard(deck, word, meanings[0].translations[0], undefined, meanings);
+            added++;
+          }
+        } catch {
+          return { added, updated, duplicates, incomplete: true };
+        }
+      }
+      return { added, updated, duplicates, incomplete: false };
+    } finally {
+      this.libraryWrites--;
+      this.generating = false;
     }
   }
   async preview(item: Item) {

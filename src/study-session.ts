@@ -1,4 +1,6 @@
 import type { Item } from "./library";
+import type { Card } from "./codec";
+import { markdownPreview } from "./card-markdown";
 
 export type StudyPresentation = "flashcards" | "type";
 export type PromptDirection = "forward" | "reverse";
@@ -10,6 +12,37 @@ export const defaultSessionOptions: SessionOptions = { mode: "flashcards", direc
 
 export function normalizeAnswer(value: string) {
   return value.trim().replace(/\s+/g, " ").toLowerCase().normalize("NFC");
+}
+
+export function translationPrompt(card: Card) {
+  return card.structured ? card.meanings[0].translations[0] : card.back;
+}
+
+export function acceptedAnswers(
+  card: Card,
+  direction: PromptDirection,
+  peers: readonly Card[] = [],
+): string[] {
+  if (direction === "forward")
+    return card.meanings.flatMap(({ translations }) => translations.map(markdownPreview));
+  const translation = normalizeAnswer(markdownPreview(translationPrompt(card)));
+  return [
+    markdownPreview(card.front),
+    ...peers
+      .filter(
+        (peer) =>
+          peer.id !== card.id &&
+          acceptedAnswers(peer, "forward").some(
+            (answer) => normalizeAnswer(answer) === translation,
+          ),
+      )
+      .map((peer) => markdownPreview(peer.front)),
+  ];
+}
+
+export function matchesAnswer(value: string, accepted: readonly string[]) {
+  const normalized = normalizeAnswer(value);
+  return !!normalized && accepted.some((answer) => normalizeAnswer(answer) === normalized);
 }
 
 export function answerHint(expected: string, custom?: string) {

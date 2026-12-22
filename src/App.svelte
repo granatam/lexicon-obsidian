@@ -15,6 +15,7 @@
   } from "./library";
   import {
     Problem,
+    languageTag,
     type Card,
     type CardDetails,
     type Deck,
@@ -29,10 +30,12 @@
   import Dialog from "./Dialog.svelte";
   import ProgressMeter from "./ProgressMeter.svelte";
   import {
+    acceptedAnswers,
     answerHint,
     defaultSessionOptions,
-    normalizeAnswer,
+    matchesAnswer,
     snapshotEntries,
+    translationPrompt,
     type SessionEntry,
     type SessionOptions,
   } from "./study-session";
@@ -49,8 +52,16 @@
     vocabularySorts,
     type VocabularyFilters,
   } from "./vocabulary";
+  import { meaningLimit, normalizeVocabulary, type Meaning, type Suggestion } from "./meanings";
+  import { autocomplete } from "./ai/generation";
+  import { aiMessage } from "./ai/chatgpt-auth";
+  import type { desktopChatGPT } from "./ai/desktop";
+  import AiSettings from "./ai/AiSettings.svelte";
+  import MeaningFields from "./ai/MeaningFields.svelte";
+  import SuggestionReview from "./ai/SuggestionReview.svelte";
   interface Props {
     app: ObsidianApp;
+    chatGPT: ReturnType<typeof desktopChatGPT>;
     service: Service;
     studyPreferences: {
       read: () => Promise<SessionOptions>;
@@ -59,7 +70,7 @@
     target: HTMLElement;
   }
 
-  let { app, service, studyPreferences, target }: Props = $props();
+  let { app, chatGPT, service, studyPreferences, target }: Props = $props();
   const libraryTitle = $props.id();
   const sidebarId = `${libraryTitle}-sidebar`;
   const browseOptionsId = `${libraryTitle}-options`;
@@ -178,6 +189,7 @@
     | "edit"
     | "limits"
     | "study-discard"
+    | "ai-welcome"
     | undefined = $state();
   let renameTarget = $state.raw<Deck>();
   let dialogTrigger = $state.raw<HTMLElement>();
@@ -194,6 +206,13 @@
     exampleTranslation: card?.exampleTranslation ?? "",
   });
   let cardDetails = $state(detailsFor());
+  let editorMeanings = $state<Meaning[]>();
+  let aiConnected = $state(false);
+  let translationLanguage = $state("");
+  let aiRequest = $state.raw<AbortController>();
+  let aiReview = $state.raw<Suggestion[]>();
+  let aiError = $state("");
+  let aiNotice = $state("");
   let editingDeckId = $state("");
   let editingLimits: Deck | undefined = $state();
   let deletingLanguage = $state.raw<LanguageDeletion>();
@@ -285,6 +304,13 @@
   );
   let deckNames = $derived(new Map(lib?.decks.map((d) => [d.id, d.name])));
   let pool = $derived(topic ? (lib?.study.get(topic.id)?.items ?? []) : []);
+  let aiVocabulary = $derived(
+    aiReview
+      ? (lib?.cards ?? [])
+          .filter((card) => !card.archived && languageDeckIds.has(card.deck))
+          .flatMap((card) => card.meanings.map((meaning) => ({ ...meaning, word: card.front })))
+      : [],
+  );
   let languageIndex = $derived(
     languageSearchOpen && lib
       ? indexVocabulary(
@@ -356,12 +382,19 @@
   );
   let reversed = $derived(currentDirection === "reverse");
   let typing = $derived(session?.choices.mode === "type");
-  let expected = $derived(current ? (reversed ? current.card.front : current.card.back) : "");
-  let expectedText = $derived(expected ? markdownPreview(expected) : "");
-  let hint = $derived(answerHint(expectedText, reversed ? undefined : current?.card.hint));
-  let exactMatch = $derived(
-    !!typedAnswer.trim() && normalizeAnswer(typedAnswer) === normalizeAnswer(expectedText),
-  );
+  let accepted = $derived.by(() => {
+    if (!current) return [];
+    const card = current.card;
+    const currentLanguage = lib?.study.get(card.deck)?.deck.language;
+    const peers = reversed
+      ? (lib?.items ?? [])
+          .filter((item) => lib?.study.get(item.card.deck)?.deck.language === currentLanguage)
+          .map((item) => item.card)
+      : [];
+    return acceptedAnswers(card, currentDirection, peers);
+  });
+  let hint = $derived(answerHint(accepted[0] ?? "", reversed ? undefined : current?.card.hint));
+  let exactMatch = $derived(matchesAnswer(typedAnswer, accepted));
   let sessionLabel = $derived(
     session &&
       [
@@ -560,6 +593,8 @@
     } else closeDialog();
   }
   function closeDialog() {
+    cancelAi();
+    aiReview = undefined;
     dialog = undefined;
     discard = false;
     error = "";
@@ -572,7 +607,10 @@
       (dialog === "edit" &&
         (front !== (editing?.front ?? "") ||
           back !== (editing?.back ?? "") ||
-          JSON.stringify(cardDetails) !== JSON.stringify(detailsFor(editing)))) ||
+          JSON.stringify(cardDetails) !== JSON.stringify(detailsFor(editing)) ||
+          JSON.stringify(editorMeanings) !==
+            JSON.stringify(editing?.structured ? editing.meanings : undefined) ||
+          !!aiReview)) ||
       (dialog === "deck" && name.trim()) ||
       (dialog === "rename" && name !== renameTarget?.name) ||
       (dialog === "move" && moveTo) ||
@@ -608,7 +646,86 @@
     front = card?.front ?? "";
     back = card?.back ?? "";
     cardDetails = detailsFor(card);
+    editorMeanings = card?.structured ? structuredClone($state.snapshot(card.meanings)) : undefined;
+    translationLanguage = topic.answerLanguage ?? (languageTag(navigator.language) || "en");
+    aiError = aiNotice = "";
     showDialog("edit", trigger);
+  }
+  function addMeaning() {
+    if (!editorMeanings) {
+      editorMeanings = [
+        {
+          id: editing?.id ?? service.id(),
+          translations: [back],
+          examples: cardDetails.example.trim() ? [cardDetails.example] : [],
+        },
+      ];
+    } else editorMeanings.push({ id: service.id(), translations: [""], examples: [] });
+  }
+  function validMeanings() {
+    return editorMeanings?.every(({ translations }) => {
+      const accepted = translations.filter((value) => value.trim()).map(normalizeVocabulary);
+      return accepted.length && new Set(accepted).size === accepted.length;
+    });
+  }
+  function cleanedMeanings() {
+    return editorMeanings?.map((meaning) => ({
+      ...$state.snapshot(meaning),
+      translations: meaning.translations.map((value) => value.trim()).filter(Boolean),
+      examples: meaning.examples.map((value) => value.trim()).filter(Boolean),
+      context: meaning.context?.trim() || undefined,
+    }));
+  }
+  function cancelAi() {
+    aiRequest?.abort();
+    aiRequest = undefined;
+  }
+  async function generateAutocomplete(direction: "word" | "translation") {
+    const translated = translationLanguage.trim();
+    if (!topic || !language || !translated || !chatGPT.provider || aiRequest) return;
+    const controller = new AbortController();
+    aiRequest = controller;
+    aiError = aiNotice = "";
+    try {
+      const suggestions = await autocomplete(
+        chatGPT.provider,
+        {
+          direction,
+          term: direction === "word" ? front : back,
+          language: topic.studyLanguage ?? language,
+          translationLanguage: translated,
+          topic: topic.name,
+          level: topic.level,
+        },
+        controller.signal,
+      );
+      if (!controller.signal.aborted) {
+        aiReview = suggestions;
+        await tick();
+        main?.ownerDocument.querySelector<HTMLElement>(".lexicon-dialog .ai-review-title")?.focus();
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) aiError = aiMessage(failure);
+    } finally {
+      if (aiRequest === controller) aiRequest = undefined;
+    }
+  }
+  function saveSuggestions(selected: Suggestion[]) {
+    let result: Awaited<ReturnType<Service["saveGenerated"]>>;
+    void save(
+      async () => {
+        result = await service.saveGenerated(editingDeckId, language, selected);
+      },
+      () => {
+        const summary = `${result.added} added, ${result.updated} updated, ${result.duplicates} duplicates skipped.`;
+        if (result.incomplete) {
+          aiError = `Could not finish saving. ${summary} Retry the remaining selection.`;
+        } else {
+          aiReview = undefined;
+          aiNotice = summary;
+        }
+      },
+    );
   }
   function editLimits(deck: Deck, trigger: HTMLElement) {
     editingLimits = deck;
@@ -934,6 +1051,13 @@
       }
     }, 10000);
     let lastDay = "";
+    void chatGPT.provider?.connection.status().then(
+      (status) => {
+        if (!closed)
+          aiConnected = status.profiles.some((item) => item.id === status.active && item.connected);
+      },
+      () => undefined,
+    );
     void studyPreferences
       .read()
       .then(
@@ -943,6 +1067,7 @@
       .then(() => refresh());
     return () => {
       closed = true;
+      cancelAi();
       generation++;
       clearInterval(clock);
       clearTimeout(timer);
@@ -969,6 +1094,7 @@
     | "check"
     | "chevron"
     | "undo"
+    | "sparkles"
     | "flame",
 )}
   <svg
@@ -980,7 +1106,10 @@
     stroke-linejoin="round"
     aria-hidden="true"
   >
-    {#if name === "language" || name === "home"}
+    {#if name === "sparkles"}
+      <path d="M12 3 14.4 9.6 21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z" />
+      <path d="M19 3v4m-2-2h4" />
+    {:else if name === "language" || name === "home"}
       <path d="M12 7c-3-3-6-3-9-2v14c3-1 6-1 9 2 3-3 6-3 9-2V5c-3-1-6-1-9 2v14" />
     {:else if name === "sidebar"}
       <rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" />
@@ -1018,6 +1147,20 @@
       <path d="m9 5 10 7-10 7z" />
     {/if}
   </svg>
+{/snippet}
+
+{#snippet meaningsDisplay(card: Card)}
+  {#each card.meanings as meaning (meaning.id)}
+    <div class="meaning-summary">
+      <strong>{meaning.translations.map(markdownPreview).join(", ")}</strong>
+      {#if meaning.context || meaning.level}
+        <p class="caption">{[meaning.context, meaning.level].filter(Boolean).join(" · ")}</p>
+      {/if}
+      {#each meaning.examples as example, index (index)}
+        <CardMarkdown source={example} />
+      {/each}
+    </div>
+  {/each}
 {/snippet}
 
 {#snippet addDeck(iconOnly = false)}
@@ -1464,6 +1607,12 @@
                 </button>
               </form>
             </section>
+            <AiSettings
+              provider={chatGPT.provider}
+              reason={chatGPT.reason}
+              changed={(connected) => (aiConnected = connected)}
+              welcome={() => showDialog("ai-welcome")}
+            />
             <section class="panel-section">
               <h2>Data and maintenance</h2>
               <dl class="preference-rows">
@@ -1657,7 +1806,7 @@
                 {#each rows as { item, front: frontPreview, back: backPreview } (item.card.id)}
                   {const card = $derived(item.card)}
                   {const expandable = $derived(
-                    !!(card.example || card.exampleTranslation || card.hint),
+                    !!(card.structured || card.example || card.exampleTranslation || card.hint),
                   )}
                   {const expanded = $derived(expandable && card.id === workspace.inspected)}
                   {#snippet wordColumns()}
@@ -1692,9 +1841,12 @@
                     </div>
                     {#if expanded}
                       <div class="word-details">
-                        {#if card.example || card.exampleTranslation}
+                        {#if card.structured}{@render meaningsDisplay(card)}{/if}
+                        {#if (!card.structured && card.example) || card.exampleTranslation}
                           <p class="caption">Example</p>
-                          {#if card.example}<CardMarkdown source={card.example} />{/if}
+                          {#if !card.structured && card.example}<CardMarkdown
+                              source={card.example}
+                            />{/if}
                           {#if card.exampleTranslation}<div class="caption">
                               <CardMarkdown source={card.exampleTranslation} />
                             </div>{/if}
@@ -1805,27 +1957,29 @@
 {#if dialog && lib}
   <Dialog
     {app}
-    title={dialog === "study-discard"
-      ? "Leave without confirming this answer?"
-      : discard
-        ? "Discard changes?"
-        : dialog === "delete-language" && deletingLanguage
-          ? `Delete ${languageName(deletingLanguage.code)}?`
-          : dialog === "delete-vocabulary"
-            ? deleting?.target.type === "deck"
-              ? `Delete ${deleting.target.name}?`
-              : "Delete word?"
-            : dialog === "rename"
-              ? "Rename topic"
-              : dialog === "limits"
-                ? "Study limits"
-                : dialog === "move"
-                  ? "Move topic"
-                  : dialog === "deck"
-                    ? "New topic"
-                    : editing
-                      ? "Edit word"
-                      : "Add word"}
+    title={dialog === "ai-welcome"
+      ? "You’re using your ChatGPT plan"
+      : dialog === "study-discard"
+        ? "Leave without confirming this answer?"
+        : discard
+          ? "Discard changes?"
+          : dialog === "delete-language" && deletingLanguage
+            ? `Delete ${languageName(deletingLanguage.code)}?`
+            : dialog === "delete-vocabulary"
+              ? deleting?.target.type === "deck"
+                ? `Delete ${deleting.target.name}?`
+                : "Delete word?"
+              : dialog === "rename"
+                ? "Rename topic"
+                : dialog === "limits"
+                  ? "Study limits"
+                  : dialog === "move"
+                    ? "Move topic"
+                    : dialog === "deck"
+                      ? "New topic"
+                      : editing
+                        ? "Edit word"
+                        : "Add word"}
     dismiss={requestDialogClose}
     restoreFocus={dialogTrigger}
     fallbackFocus={() => main?.querySelector("h1")}
@@ -1853,265 +2007,394 @@
           Leave
         </button>
       </div>
-    {:else if dialog === "rename" && renameTarget}
-      {const source = $derived(renameTarget)}
-      <form
-        class="stack editor"
-        onsubmit={(e) => {
-          e.preventDefault();
-          void save(() => service.renameTopic(source, name), closeDialog);
-        }}
-      >
-        <label class="field">
-          Name <input
-            bind:value={name}
-            maxlength="160"
-            required
-            disabled={busy}
-            data-dialog-focus
-          />
-        </label>
-        <button class="primary" disabled={busy || !name.trim()}>Save name</button>
-      </form>
-    {:else if dialog === "delete-vocabulary" && deleting}
-      {const plan = $derived(deleting)}
-      <p>
-        {plan.target.type === "deck"
-          ? `Move this topic and ${wordCount(plan.words.length)} to the vault trash.`
-          : `Move “${markdownPreview(plan.target.front)}” to the vault trash.`} Study history is kept.
-      </p>
-      <div class="actions">
-        <button disabled={busy} data-dialog-focus onclick={cancelVocabularyDeletion}>Cancel</button>
-        <button
-          class="danger"
-          disabled={busy}
-          onclick={() =>
-            save(
-              () => service.deleteVocabulary(plan.target, plan.words),
-              () => {
-                if (plan.target.type === "deck" && workspace.topic === plan.target.id)
-                  workspace.topic = undefined;
-                closeDialog();
-              },
-            )}
+    {/if}
+    <div class="dialog-draft" hidden={discard || dialog === "study-discard"}>
+      {#if dialog === "ai-welcome"}
+        <p>
+          Eligible Lexicon AI requests use your ChatGPT plan or available credits. You can review
+          your usage and limits in ChatGPT settings.
+        </p>
+        <div class="actions">
+          <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">
+            Manage usage
+          </a>
+          <button class="primary" data-dialog-focus onclick={closeDialog}>Got it</button>
+        </div>
+      {:else if dialog === "rename" && renameTarget}
+        {const source = $derived(renameTarget)}
+        <form
+          class="stack editor"
+          onsubmit={(e) => {
+            e.preventDefault();
+            void save(() => service.renameTopic(source, name), closeDialog);
+          }}
         >
-          {busy ? "Deleting…" : plan.target.type === "deck" ? "Delete topic" : "Delete word"}
-        </button>
-      </div>
-    {:else if dialog === "delete-language" && deletingLanguage}
-      {const destination = $derived(deletingLanguage)}
-      <p>The language will be removed from your library. Study history is kept.</p>
-      {#if destination.topics.length}
-        <label class="delete-confirmation">
-          <input type="checkbox" bind:checked={confirmTopicDeletion} disabled={busy} />
-          <span>
-            Move all {number.format(destination.topics.length)}
-            {destination.topics.length === 1 ? "topic" : "topics"} and
-            {wordCount(destination.words.length)} in this language to the vault trash.
-          </span>
-        </label>
-      {/if}
-      <div class="actions">
-        <button data-dialog-focus disabled={busy} onclick={closeDialog}> Cancel </button>
-        <button
-          class="danger"
-          disabled={busy || (destination.topics.length > 0 && !confirmTopicDeletion)}
-          onclick={() =>
-            save(
-              () => service.deleteLanguage(destination),
-              () => {
-                closeDialog();
-                navigate("home");
-                workspaces[`:${destination.code}`] = newWorkspace();
-              },
-            )}
-        >
-          {busy ? "Deleting…" : "Delete language"}
-        </button>
-      </div>
-    {:else if dialog === "limits" && editingLimits}
-      {const destination = $derived(editingLimits)}
-      <form
-        class="stack editor"
-        onsubmit={(e) => {
-          e.preventDefault();
-          void save(
-            () =>
-              service.setDeckLimits(destination, {
-                newPerDay: newPerDay ?? undefined,
-                reviewPerDay: reviewPerDay ?? undefined,
-              }),
-            closeDialog,
-          );
-        }}
-      >
-        <p>{destination.name}</p>
-        <p>Leave a limit blank to use the default. Set it to 0 to pause that type of study.</p>
-        <label class="field">
-          New words per day
-          <input
-            type="number"
-            min="0"
-            max={Number.MAX_SAFE_INTEGER}
-            placeholder={String(lib.profile.newPerDay)}
-            bind:value={newPerDay}
-            disabled={busy}
-          />
-        </label>
-        <label class="field">
-          Practice answers per day
-          <input
-            type="number"
-            min="0"
-            max={Number.MAX_SAFE_INTEGER}
-            placeholder={lib.profile.reviewPerDay === undefined
-              ? "Unlimited"
-              : String(lib.profile.reviewPerDay)}
-            bind:value={reviewPerDay}
-            disabled={busy}
-          />
-        </label>
-        <p>The practice limit counts answers after a word’s first answer.</p>
-        <button class="primary" disabled={busy}>
-          {busy ? "Saving…" : "Save limits"}
-        </button>
-      </form>
-    {:else if dialog === "move" && movingDeck}
-      {const source = $derived(movingDeck)}
-      <form
-        class="stack editor"
-        onsubmit={(e) => {
-          e.preventDefault();
-          if (!moveTo || !languages.includes(moveTo)) return;
-          const destination = moveTo;
-          void save(
-            () => service.moveDeck(source, destination),
-            () => {
-              closeDialog();
-              if (languages.includes(language)) {
-                if (workspace.topic === source.id) workspace.topic = undefined;
-                list();
-              } else openLanguage(destination);
-            },
-          );
-        }}
-      >
-        <p>{source.name}</p>
-        <label class="field">
-          Destination language
-          <select bind:value={moveTo} required disabled={busy}>
-            <option value="">Choose a language</option>
-            {#each languages.filter((code) => code && code !== language) as code (code)}
-              <option value={code}>{languageName(code)}</option>
-            {/each}
-          </select>
-        </label>
-        <button class="primary" disabled={busy || !moveTo}>
-          {busy ? "Saving…" : "Move topic"}
-        </button>
-      </form>
-    {:else if dialog === "deck" || dialog === "edit"}
-      <form
-        class="stack editor"
-        onsubmit={(e) => {
-          e.preventDefault();
-          if (dialog === "deck") {
-            let created: string | undefined;
-            void save(
-              async () => {
-                created = await service.deck(name, language);
-              },
-              () => {
-                closeDialog();
-                const createdDeck = lib?.decks.find((d) => d.id === created);
-                if (createdDeck) openDeck(createdDeck);
-                else list();
-              },
-            );
-          } else {
-            void save(
-              () => service.card(editingDeckId, front, back, editing, language, cardDetails),
-              closeDialog,
-            );
-          }
-        }}
-      >
-        {#if dialog === "deck"}
-          <p>{languageName(language)}</p>
           <label class="field">
-            Topic name
-            <input bind:value={name} maxlength="160" required disabled={busy} data-dialog-focus />
-          </label>
-        {:else}
-          <p class="caption">{languageName(language)} · {deckNames.get(editingDeckId)}</p>
-          <label class="field">
-            Word or phrase
-            <textarea
-              bind:value={front}
-              rows="3"
-              maxlength="8000"
+            Name <input
+              bind:value={name}
+              maxlength="160"
               required
               disabled={busy}
-              data-dialog-focus></textarea>
+              data-dialog-focus
+            />
           </label>
-          <label class="field">
-            Meaning or answer
-            <textarea
-              bind:value={back}
-              rows="2"
-              maxlength="8000"
-              required
-              disabled={busy}
-              placeholder="Any language or definition"></textarea>
-          </label>
-          <label class="field">
-            Hint (optional)
-            <input bind:value={cardDetails.hint} maxlength="8000" disabled={busy} />
-          </label>
-          <label class="field">
-            Example (optional)
-            <textarea bind:value={cardDetails.example} rows="2" maxlength="8000" disabled={busy}
-            ></textarea>
-          </label>
-          <label class="field">
-            Example translation or note (optional)
-            <textarea
-              bind:value={cardDetails.exampleTranslation}
-              rows="2"
-              maxlength="8000"
-              disabled={busy}></textarea>
+          <button class="primary" disabled={busy || !name.trim()}>Save name</button>
+        </form>
+      {:else if dialog === "delete-vocabulary" && deleting}
+        {const plan = $derived(deleting)}
+        <p>
+          {plan.target.type === "deck"
+            ? `Move this topic and ${wordCount(plan.words.length)} to the vault trash.`
+            : `Move “${markdownPreview(plan.target.front)}” to the vault trash.`} Study history is kept.
+        </p>
+        <div class="actions">
+          <button disabled={busy} data-dialog-focus onclick={cancelVocabularyDeletion}>
+            Cancel
+          </button>
+          <button
+            class="danger"
+            disabled={busy}
+            onclick={() =>
+              save(
+                () => service.deleteVocabulary(plan.target, plan.words),
+                () => {
+                  if (plan.target.type === "deck" && workspace.topic === plan.target.id)
+                    workspace.topic = undefined;
+                  closeDialog();
+                },
+              )}
+          >
+            {busy ? "Deleting…" : plan.target.type === "deck" ? "Delete topic" : "Delete word"}
+          </button>
+        </div>
+      {:else if dialog === "delete-language" && deletingLanguage}
+        {const destination = $derived(deletingLanguage)}
+        <p>The language will be removed from your library. Study history is kept.</p>
+        {#if destination.topics.length}
+          <label class="delete-confirmation">
+            <input type="checkbox" bind:checked={confirmTopicDeletion} disabled={busy} />
+            <span>
+              Move all {number.format(destination.topics.length)}
+              {destination.topics.length === 1 ? "topic" : "topics"} and
+              {wordCount(destination.words.length)} in this language to the vault trash.
+            </span>
           </label>
         {/if}
         <div class="actions">
+          <button data-dialog-focus disabled={busy} onclick={closeDialog}> Cancel </button>
           <button
-            class="primary"
-            disabled={busy ||
-              (dialog === "deck"
-                ? !name.trim()
-                : !languageDeckIds.has(editingDeckId) || !front.trim() || !back.trim())}
+            class="danger"
+            disabled={busy || (destination.topics.length > 0 && !confirmTopicDeletion)}
+            onclick={() =>
+              save(
+                () => service.deleteLanguage(destination),
+                () => {
+                  closeDialog();
+                  navigate("home");
+                  workspaces[`:${destination.code}`] = newWorkspace();
+                },
+              )}
           >
-            {busy
-              ? "Saving…"
-              : dialog === "deck"
-                ? "Create topic"
-                : editing
-                  ? "Save changes"
-                  : "Add word"}
+            {busy ? "Deleting…" : "Delete language"}
           </button>
-          {#if dialog === "edit" && editing}
-            {const card = $derived(editing)}
+        </div>
+      {:else if dialog === "limits" && editingLimits}
+        {const destination = $derived(editingLimits)}
+        <form
+          class="stack editor"
+          onsubmit={(e) => {
+            e.preventDefault();
+            void save(
+              () =>
+                service.setDeckLimits(destination, {
+                  newPerDay: newPerDay ?? undefined,
+                  reviewPerDay: reviewPerDay ?? undefined,
+                }),
+              closeDialog,
+            );
+          }}
+        >
+          <p>{destination.name}</p>
+          <p>Leave a limit blank to use the default. Set it to 0 to pause that type of study.</p>
+          <label class="field">
+            New words per day
+            <input
+              type="number"
+              min="0"
+              max={Number.MAX_SAFE_INTEGER}
+              placeholder={String(lib.profile.newPerDay)}
+              bind:value={newPerDay}
+              disabled={busy}
+            />
+          </label>
+          <label class="field">
+            Practice answers per day
+            <input
+              type="number"
+              min="0"
+              max={Number.MAX_SAFE_INTEGER}
+              placeholder={lib.profile.reviewPerDay === undefined
+                ? "Unlimited"
+                : String(lib.profile.reviewPerDay)}
+              bind:value={reviewPerDay}
+              disabled={busy}
+            />
+          </label>
+          <p>The practice limit counts answers after a word’s first answer.</p>
+          <button class="primary" disabled={busy}>
+            {busy ? "Saving…" : "Save limits"}
+          </button>
+        </form>
+      {:else if dialog === "move" && movingDeck}
+        {const source = $derived(movingDeck)}
+        <form
+          class="stack editor"
+          onsubmit={(e) => {
+            e.preventDefault();
+            if (!moveTo || !languages.includes(moveTo)) return;
+            const destination = moveTo;
+            void save(
+              () => service.moveDeck(source, destination),
+              () => {
+                closeDialog();
+                if (languages.includes(language)) {
+                  if (workspace.topic === source.id) workspace.topic = undefined;
+                  list();
+                } else openLanguage(destination);
+              },
+            );
+          }}
+        >
+          <p>{source.name}</p>
+          <label class="field">
+            Destination language
+            <select bind:value={moveTo} required disabled={busy}>
+              <option value="">Choose a language</option>
+              {#each languages.filter((code) => code && code !== language) as code (code)}
+                <option value={code}>{languageName(code)}</option>
+              {/each}
+            </select>
+          </label>
+          <button class="primary" disabled={busy || !moveTo}>
+            {busy ? "Saving…" : "Move topic"}
+          </button>
+        </form>
+      {:else if dialog === "edit" && aiReview}
+        <h3 class="ai-review-title" tabindex="-1" data-dialog-focus>Review suggestions</h3>
+        {#if aiError}<p role="alert">{aiError}</p>{/if}
+        <SuggestionReview
+          suggestions={aiReview}
+          vocabulary={aiVocabulary}
+          disabled={busy}
+          onCancel={() => {
+            aiReview = undefined;
+            aiError = "";
+          }}
+          onConfirm={saveSuggestions}
+        />
+      {:else if dialog === "deck" || dialog === "edit"}
+        <form
+          class="stack editor"
+          onsubmit={(e) => {
+            e.preventDefault();
+            if (dialog === "deck") {
+              let created: string | undefined;
+              void save(
+                async () => {
+                  created = await service.deck(name, language);
+                },
+                () => {
+                  closeDialog();
+                  const createdDeck = lib?.decks.find((d) => d.id === created);
+                  if (createdDeck) openDeck(createdDeck);
+                  else list();
+                },
+              );
+            } else {
+              const meanings = cleanedMeanings();
+              void save(
+                () =>
+                  service.card(
+                    editingDeckId,
+                    front,
+                    meanings?.[0].translations[0] ?? back,
+                    editing,
+                    language,
+                    cardDetails,
+                    meanings,
+                  ),
+                closeDialog,
+              );
+            }
+          }}
+        >
+          {#if dialog === "deck"}
+            <p>{languageName(language)}</p>
+            <label class="field">
+              Topic name
+              <input bind:value={name} maxlength="160" required disabled={busy} data-dialog-focus />
+            </label>
+          {:else}
+            <p class="caption">{languageName(language)} · {deckNames.get(editingDeckId)}</p>
+            {const assist = $derived(!editing && !editorMeanings && aiConnected && !!language)}
+            {#if assist}
+              <label class="field">
+                Translation language (name or locale code)
+                <input
+                  bind:value={translationLanguage}
+                  maxlength="128"
+                  disabled={busy || !!aiRequest}
+                />
+              </label>
+              <p class="caption">
+                Using ChatGPT plan · <a
+                  href="https://chatgpt.com/settings/usage"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Manage usage
+                </a>
+              </p>
+            {/if}
+            <div class="word-entry-field">
+              <label class="field">
+                Word or phrase
+                <textarea
+                  bind:value={front}
+                  rows="3"
+                  maxlength="8000"
+                  required
+                  disabled={busy}
+                  data-dialog-focus></textarea>
+              </label>
+              {#if assist}
+                <button
+                  type="button"
+                  class="quiet icon"
+                  aria-label="Suggest translations"
+                  {@attach iconTooltip}
+                  disabled={!front.trim() || !translationLanguage.trim() || busy || !!aiRequest}
+                  onclick={() => generateAutocomplete("word")}
+                >
+                  {@render icon("sparkles")}
+                </button>
+              {/if}
+            </div>
+            {#if editorMeanings}
+              {#each editorMeanings as meaning, index (meaning.id)}
+                <fieldset class="meaning-fields">
+                  <legend>Meaning {index + 1}</legend>
+                  <MeaningFields bind:meaning={editorMeanings[index]} disabled={busy} />
+                  {#if editorMeanings.length > 1}
+                    <button
+                      type="button"
+                      class="quiet"
+                      disabled={busy}
+                      onclick={() => editorMeanings?.splice(index, 1)}
+                    >
+                      Remove meaning
+                    </button>
+                  {/if}
+                </fieldset>
+              {/each}
+            {:else}
+              <div class="word-entry-field">
+                <label class="field">
+                  Meaning or answer
+                  <textarea
+                    bind:value={back}
+                    rows="2"
+                    maxlength="8000"
+                    required
+                    disabled={busy}
+                    placeholder="Any language or definition"></textarea>
+                </label>
+                {#if assist}
+                  <button
+                    type="button"
+                    class="quiet icon"
+                    aria-label="Suggest words"
+                    {@attach iconTooltip}
+                    disabled={!back.trim() || !translationLanguage.trim() || busy || !!aiRequest}
+                    onclick={() => generateAutocomplete("translation")}
+                  >
+                    {@render icon("sparkles")}
+                  </button>
+                {/if}
+              </div>
+            {/if}
+            {#if aiRequest}
+              <div class="actions">
+                <span role="status">Generating suggestions…</span><button
+                  type="button"
+                  onclick={cancelAi}
+                >
+                  Cancel generation
+                </button>
+              </div>
+            {/if}
+            {#if aiError}<p role="alert">{aiError}</p>{/if}
+            {#if aiNotice}<p role="status">{aiNotice}</p>{/if}
             <button
               type="button"
               class="quiet"
-              disabled={busy}
-              onclick={(e) => deleteVocabulary(card, e.currentTarget)}
+              disabled={busy || !!aiRequest || (editorMeanings?.length ?? 0) >= meaningLimit}
+              onclick={addMeaning}
             >
-              Delete word
+              {editorMeanings ? "Add another meaning" : "Use multiple meanings or synonyms"}
             </button>
+            <label class="field">
+              Hint (optional)
+              <input bind:value={cardDetails.hint} maxlength="8000" disabled={busy} />
+            </label>
+            {#if !editorMeanings}<label class="field">
+                Example (optional)
+                <textarea bind:value={cardDetails.example} rows="2" maxlength="8000" disabled={busy}
+                ></textarea>
+              </label>{/if}
+            <label class="field">
+              Example translation or note (optional)
+              <textarea
+                bind:value={cardDetails.exampleTranslation}
+                rows="2"
+                maxlength="8000"
+                disabled={busy}></textarea>
+            </label>
           {/if}
-        </div>
-      </form>
-    {/if}
+          <div class="actions">
+            <button
+              class="primary"
+              disabled={busy ||
+                !!aiRequest ||
+                (dialog === "deck"
+                  ? !name.trim()
+                  : !languageDeckIds.has(editingDeckId) ||
+                    !front.trim() ||
+                    (editorMeanings ? !validMeanings() : !back.trim()))}
+            >
+              {busy
+                ? "Saving…"
+                : dialog === "deck"
+                  ? "Create topic"
+                  : editing
+                    ? "Save changes"
+                    : "Add word"}
+            </button>
+            {#if dialog === "edit" && editing}
+              {const card = $derived(editing)}
+              <button
+                type="button"
+                class="quiet"
+                disabled={busy}
+                onclick={(e) => deleteVocabulary(card, e.currentTarget)}
+              >
+                Delete word
+              </button>
+            {/if}
+          </div>
+        </form>
+      {/if}
+    </div>
   </Dialog>
 {/if}
 
@@ -2189,7 +2472,9 @@
               {reversed ? "Recall the word" : "Recall the meaning"}
             </p>
             <div class="study-prompt" role="heading" aria-level="1" tabindex="-1">
-              <CardMarkdown source={reversed ? current.card.back : current.card.front} />
+              <CardMarkdown
+                source={reversed ? translationPrompt(current.card) : current.card.front}
+              />
             </div>
             {#if typing && !intervals.length}
               <form
@@ -2219,15 +2504,35 @@
                   <p class="caption your-answer">Your answer: {typedAnswer.trim() || "—"}</p>
                   <p class="caption">Expected answer</p>
                 {/if}
-                <div class="expected-answer"><CardMarkdown source={expected} /></div>
+                <div class="expected-answer">
+                  {#if !reversed && current.card.structured}
+                    {current.card.meanings
+                      .map((meaning) => meaning.translations.map(markdownPreview).join(", "))
+                      .join(" · ")}
+                  {:else}
+                    <CardMarkdown source={reversed ? current.card.front : current.card.back} />
+                  {/if}
+                </div>
+                {#if reversed && new Set(accepted).size > 1}
+                  <p class="caption">
+                    Also accepted: {[...new Set(accepted.slice(1))]
+                      .filter((value) => value !== accepted[0])
+                      .join(", ")}
+                  </p>
+                {/if}
                 {#if typing && typedAnswer.trim()}
                   <p class={["caption", { "exact-match": exactMatch }]}>
                     {exactMatch ? "Exact match" : "Compare your answer and rate yourself"}
                   </p>
                 {/if}
-                {#if current.card.example || current.card.exampleTranslation}
+                {#if current.card.structured}
+                  <div class="entry-example">{@render meaningsDisplay(current.card)}</div>
+                {/if}
+                {#if (!current.card.structured && current.card.example) || current.card.exampleTranslation}
                   <div class="entry-example">
-                    {#if current.card.example}<CardMarkdown source={current.card.example} />{/if}
+                    {#if !current.card.structured && current.card.example}<CardMarkdown
+                        source={current.card.example}
+                      />{/if}
                     {#if current.card.exampleTranslation}<CardMarkdown
                         source={current.card.exampleTranslation}
                       />{/if}

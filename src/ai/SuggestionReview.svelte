@@ -1,0 +1,100 @@
+<script lang="ts">
+  import { untrack } from "svelte";
+  import { sameSuggestion, type Suggestion } from "../meanings";
+  import MeaningFields from "./MeaningFields.svelte";
+
+  let {
+    suggestions,
+    vocabulary,
+    onConfirm,
+    onCancel,
+    disabled,
+  }: {
+    suggestions: Suggestion[];
+    vocabulary: readonly Suggestion[];
+    onConfirm: (selected: Suggestion[]) => void;
+    onCancel: () => void;
+    disabled: boolean;
+  } = $props();
+  const duplicateInLibrary = (entry: Suggestion) =>
+    vocabulary.some((card) => sameSuggestion(entry, card));
+  let rows = $state(
+    untrack(() =>
+      suggestions.map((entry) => ({
+        entry: { ...entry, translations: [...entry.translations], examples: [...entry.examples] },
+        selected: !duplicateInLibrary(entry),
+        editing: false,
+      })),
+    ),
+  );
+  let reviewed = $derived(
+    rows.map((row, i) => ({
+      row,
+      duplicate:
+        duplicateInLibrary(row.entry) ||
+        rows.slice(0, i).some((other) => other.selected && sameSuggestion(row.entry, other.entry)),
+    })),
+  );
+  let selected = $derived(reviewed.filter(({ row, duplicate }) => row.selected && !duplicate));
+  const complete = (entry: Suggestion) =>
+    !!entry.word.trim() && entry.translations.some((value) => value.trim());
+  function confirm() {
+    onConfirm(
+      selected.map(({ row: { entry } }) => ({
+        ...entry,
+        word: entry.word.trim(),
+        translations: [...new Set(entry.translations.map((value) => value.trim()).filter(Boolean))],
+        examples: entry.examples.map((value) => value.trim()).filter(Boolean),
+        context: entry.context?.trim() || undefined,
+      })),
+    );
+  }
+</script>
+
+<div class="meaning-fields">
+  <p role="status">{selected.length} selected</p>
+  <ul class="suggestion-list">
+    {#each reviewed as { row, duplicate }, index (index)}
+      <li class="meaning-fields">
+        <label class="delete-confirmation">
+          <input type="checkbox" bind:checked={row.selected} disabled={disabled || duplicate} />
+          <span>
+            <strong>{row.entry.word}</strong> — {row.entry.translations.join(", ")}
+            {#if duplicate}<small> · Duplicate</small>{/if}
+          </span>
+        </label>
+        {#each row.entry.examples as example, exampleIndex (exampleIndex)}<p>{example}</p>{/each}
+        {#if row.entry.context}<p class="caption">{row.entry.context}</p>{/if}
+        {#if row.entry.level}<p class="caption">{row.entry.level}</p>{/if}
+        <div class="actions">
+          <button
+            type="button"
+            {disabled}
+            aria-expanded={row.editing}
+            onclick={() => (row.editing = !row.editing)}
+          >
+            {row.editing ? "Done editing" : "Edit suggestion"}
+          </button>
+        </div>
+        {#if row.editing}
+          <label class="field">
+            Word
+            <input maxlength="300" {disabled} bind:value={row.entry.word} />
+          </label>
+          <MeaningFields bind:meaning={row.entry} {disabled} />
+        {/if}
+      </li>
+    {/each}
+  </ul>
+  <div class="actions">
+    <button type="button" {disabled} onclick={onCancel}>Cancel preview</button>
+    <button
+      type="button"
+      class="primary"
+      disabled={disabled || !selected.length || selected.some(({ row }) => !complete(row.entry))}
+      onclick={confirm}
+    >
+      {disabled ? "Saving…" : "Add selected"}
+    </button>
+  </div>
+</div>

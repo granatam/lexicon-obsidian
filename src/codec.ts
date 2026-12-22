@@ -3,6 +3,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { config, ratings, type Grade } from "./scheduler";
 import type { PromptDirection, StudyPresentation } from "./study-session";
+import { isLevel, meaningLimit, normalizeVocabulary, type Meaning } from "./meanings";
 
 export class Problem extends Error {
   constructor(
@@ -52,6 +53,30 @@ function parse(raw: string) {
 }
 export type CardDetails = { hint: string; example: string; exampleTranslation: string };
 
+export function readMeanings(value: unknown): Meaning[] {
+  check(Array.isArray(value) && value.length > 0 && value.length <= meaningLimit);
+  const ids = new Set<string>();
+  return value.map((entry: unknown) => {
+    record(entry);
+    const id = uuid(entry.id);
+    check(!ids.has(id));
+    ids.add(id);
+    const { translations, examples, context, level } = entry;
+    check(Array.isArray(translations) && translations.length > 0 && translations.length <= 8);
+    check(Array.isArray(examples) && examples.length <= 6);
+    const accepted = translations.map((item) => text(item));
+    check(new Set(accepted.map(normalizeVocabulary)).size === accepted.length);
+    check(level === undefined || isLevel(level));
+    return {
+      id,
+      translations: accepted,
+      examples: examples.map((item) => text(item)),
+      ...(context === undefined ? {} : { context: text(context) }),
+      ...(level === undefined ? {} : { level }),
+    };
+  });
+}
+
 export function cardDetailFields(details: CardDetails) {
   return {
     hint: details.hint.trim() ? details.hint : undefined,
@@ -60,10 +85,17 @@ export function cardDetailFields(details: CardDetails) {
   };
 }
 
-export function edit(raw: string, front: string, back: string, details?: CardDetails) {
+export function edit(
+  raw: string,
+  front: string,
+  back: string,
+  details?: CardDetails,
+  meanings?: Meaning[],
+) {
   const { doc, fields, body } = parse(raw);
   doc.set("front", text(front));
   doc.set("back", text(back));
+  if (meanings) doc.set("pf_meanings", readMeanings(meanings));
   if (details) {
     for (const [key, value] of Object.entries(cardDetailFields(details))) {
       if (value === fields[key]) continue;
@@ -102,6 +134,14 @@ export function languageCode(value: unknown) {
     return undefined;
   }
 }
+export function languageTag(value: unknown) {
+  if (typeof value !== "string" || value.length > 128) return undefined;
+  try {
+    return new Intl.Locale(value.trim()).baseName;
+  } catch {
+    return undefined;
+  }
+}
 const legacyLanguageNames = new Map([
   ["english", "en"],
   ["inglés", "en"],
@@ -127,9 +167,9 @@ function deckLanguage(name: string, frontLanguage: unknown) {
   return legacyLanguageNames.get(firstWord);
 }
 export function renameNote(raw: string, name: string, deck: Deck) {
-  const { doc, body } = parse(raw);
+  const { doc, fields, body } = parse(raw);
   doc.set("name", text(name.trim(), 160));
-  doc.set("front_language", deck.language ?? "und");
+  if (!languageTag(fields.front_language)) doc.set("front_language", deck.language ?? "und");
   return `---\n${doc.toString({ lineWidth: 0 })}---\n${body}`;
 }
 export function editDeckLanguage(raw: string, code: string) {
@@ -246,7 +286,9 @@ export function note(path: string, raw: string) {
       id,
       name,
       language: deckLanguage(name, f.front_language),
-      answerLanguage: languageCode(f.back_language),
+      studyLanguage: languageTag(f.front_language),
+      answerLanguage: languageTag(f.back_language),
+      level: isLevel(f.cefr_level) ? f.cefr_level : undefined,
       archived,
       path,
       raw,
@@ -264,20 +306,38 @@ export function note(path: string, raw: string) {
   const tags = Array.isArray(f.tags)
     ? f.tags.filter((tag): tag is string => typeof tag === "string" && !!tag.trim())
     : [];
+  const back = text(f.back);
+  const translation = optional(f.translation);
+  const example = optional(f.example);
+  const structured = f.pf_meanings !== undefined;
+  const meanings = structured
+    ? readMeanings(f.pf_meanings)
+    : [
+        {
+          id,
+          translations:
+            translation && normalizeVocabulary(translation) !== normalizeVocabulary(back)
+              ? [back, translation]
+              : [back],
+          examples: example ? [example] : [],
+        },
+      ];
   return {
     type: "card" as const,
     id,
     deck: uuid(f.deck_id),
     front: text(f.front),
-    back: text(f.back),
+    back,
+    structured,
+    meanings,
     category: optional(f.category),
     tags,
     pronunciation: optional(f.pronunciation),
     // Display explicitly structured user fields without splitting or rewriting back.
-    translation: optional(f.translation),
+    translation,
     definition: optional(f.definition),
     hint: optional(f.hint),
-    example: optional(f.example),
+    example,
     exampleTranslation: optional(f.example_translation),
     created: instant(f.created_at),
     archived,

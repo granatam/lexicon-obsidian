@@ -1027,11 +1027,52 @@
   display: grid;
   gap: var(--space-16);
 }
+.pf .dialog-draft:not([hidden]) {
+  display: grid;
+  gap: var(--space-16);
+}
 .pf.dialog-body h2 {
   padding-inline-end: var(--space-32);
 }
 .pf.dialog-body form > .field {
   width: 100%;
+}
+.pf .word-entry-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--space-4);
+  width: 100%;
+}
+.pf .word-entry-field:not(:has(> button)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pf .meaning-fields,
+.pf .suggestion-list,
+.pf .meaning-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-8);
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+.pf .meaning-fields .actions {
+  justify-content: flex-start;
+}
+.pf :is(fieldset.meaning-fields, .suggestion-list > li) {
+  padding: var(--space-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.pf .suggestion-list {
+  padding: 0;
+  list-style: none;
+}
+.pf .meaning-summary + .meaning-summary {
+  margin-top: var(--space-8);
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--line);
 }
 @media (pointer: coarse), (max-width: 600px) {
   .lexicon-dialog .pf :is(input, textarea, select) {

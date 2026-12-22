@@ -715,6 +715,29 @@ try {
   await page.locator(".catalog-row").filter({ hasText: "English" }).click();
   await heading("English");
   assert.equal(await page.locator(".topic-link").count(), 0);
+  await addTopic("Travel phrases");
+  await button("Add word").click();
+  await page.getByLabel("Word or phrase").fill("cab");
+  await page.getByLabel("Meaning or answer").fill("taxi");
+  await button("Use multiple meanings or synonyms").click();
+  await button("Add synonym").click();
+  await page.getByLabel("Synonym 1").fill("taxicab");
+  await button("Add another meaning").click();
+  await page
+    .getByRole("group", { name: "Meaning 2" })
+    .getByLabel("Translation")
+    .fill("truck cabin");
+  await button("Add word").click();
+  await expandWords();
+  await page.getByRole("button", { name: "cab taxi, taxicab · truck cabin" }).click();
+  await text("truck cabin");
+  await button("Edit cab").click();
+  assert.equal(await page.getByLabel("Synonym 1").inputValue(), "taxicab");
+  await button("Close dialog").click();
+  await button("Settings").filter({ visible: true }).click();
+  await text(
+    "ChatGPT sign-in needs a desktop loopback listener. AI is unavailable on Obsidian mobile.",
+  );
   assert.deepEqual(errors, []);
   console.log(
     "WebKit: catalog, scoped study, persisted activity, recovery, and light/dark pane layouts passed",

@@ -39,10 +39,15 @@ export function indexVocabulary(items: readonly Item[], locale: string, includeM
   return items.map((item) => {
     const { card } = item;
     const front = markdownPreview(card.front);
-    const back = markdownPreview(card.translation ?? card.back);
+    const back = card.structured
+      ? card.meanings
+          .map((meaning) => meaning.translations.map(markdownPreview).join(", "))
+          .join(" · ")
+      : markdownPreview(card.translation ?? card.back);
     const search = [
       front,
       back,
+      ...card.meanings.flatMap(({ translations }) => translations.map(markdownPreview)),
       ...(card.translation ? [markdownPreview(card.back)] : []),
       ...(card.definition ? [markdownPreview(card.definition)] : []),
       ...(includeMetadata ? [card.category ?? "", ...card.tags] : []),

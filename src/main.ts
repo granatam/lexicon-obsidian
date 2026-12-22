@@ -4,6 +4,7 @@ import App from "./App.svelte";
 import { Service, type Store } from "./library";
 import { check, Problem } from "./codec";
 import { defaultSessionOptions, type SessionOptions } from "./study-session";
+import { desktopChatGPT } from "./ai/desktop";
 
 const type = "personal-flashcards";
 function id() {
@@ -86,6 +87,7 @@ class FlashView extends ItemView {
       read: () => Promise<SessionOptions>;
       write: (options: SessionOptions) => Promise<void>;
     },
+    private chatGPT: ReturnType<typeof desktopChatGPT>,
   ) {
     super(leaf);
   }
@@ -123,6 +125,7 @@ class FlashView extends ItemView {
         props: {
           service: this.service,
           app: this.app,
+          chatGPT: this.chatGPT,
           studyPreferences: this.studyPreferences,
           target,
         },
@@ -140,6 +143,8 @@ class FlashView extends ItemView {
 export default class Flashcards extends Plugin {
   onload() {
     const service = new Service(vaultStore(this.app.vault), () => Date.now(), id);
+    const chatGPT = desktopChatGPT();
+    this.register(() => chatGPT.provider?.connection.dispose());
     const settings = async () => {
       const stored: unknown = await this.loadData();
       return stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
@@ -164,7 +169,7 @@ export default class Flashcards extends Plugin {
           studyDirection: direction,
         }),
     };
-    this.registerView(type, (leaf) => new FlashView(leaf, service, studyPreferences));
+    this.registerView(type, (leaf) => new FlashView(leaf, service, studyPreferences, chatGPT));
     this.register(() => this.app.workspace.detachLeavesOfType(type));
     const open = async () => {
       const ws = this.app.workspace;
