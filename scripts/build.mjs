@@ -4,6 +4,17 @@ import ts from "typescript";
 import { readFile, copyFile, mkdir, writeFile, readdir } from "node:fs/promises";
 
 const dir = "dist/personal-flashcards";
+// Only the desktop AI adapter loads these built-ins, after Obsidian's platform check.
+const desktopImports = [
+  "node:http",
+  "node:https",
+  "node:fs/promises",
+  "node:os",
+  "node:path",
+  "node:child_process",
+  "node:process",
+];
+const hostImports = ["obsidian", ...desktopImports];
 await mkdir(dir, { recursive: true });
 const options = {
   entryPoints: ["src/main.ts"],
@@ -11,7 +22,7 @@ const options = {
   format: "cjs",
   platform: "browser",
   target: "safari16",
-  external: ["obsidian"],
+  external: hostImports,
   outfile: `${dir}/main.js`,
   minify: true,
   metafile: true,
@@ -35,7 +46,7 @@ const options = {
         api.onEnd(async (result) => {
           if (!result.metafile) return;
           const imports = Object.values(result.metafile.outputs).flatMap((o) => o.imports);
-          if (imports.some((i) => i.path !== "obsidian")) throw Error("Unexpected import");
+          if (imports.some((i) => !hostImports.includes(i.path))) throw Error("Unexpected import");
           const js = await readFile(options.outfile, "utf8");
           const ast = ts.createSourceFile("main.js", js, ts.ScriptTarget.Latest, true);
           function inspect(node) {
@@ -52,7 +63,9 @@ const options = {
               const host =
                 node.text === "require" &&
                 ts.isCallExpression(parent) &&
-                parent.getText() === 'require("obsidian")';
+                parent.arguments.length === 1 &&
+                ts.isStringLiteral(parent.arguments[0]) &&
+                hostImports.includes(parent.arguments[0].text);
               if (!method && !member && !host) throw Error(`Unexpected global: ${node.text}`);
             }
             if (ts.isNewExpression(node) && node.expression.getText() === "Function")
