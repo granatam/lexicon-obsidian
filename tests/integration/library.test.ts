@@ -1,4 +1,4 @@
-import { it, expect } from "vitest";
+import { it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   Service,
   queue,
@@ -12,6 +12,10 @@ import { Problem, eventNote } from "../../src/codec";
 import { dailyReviews, localDay, studyActivityCounts, studyStreaks } from "../../src/activity";
 import { snapshotEntries } from "../../src/study-session";
 
+beforeEach(() => {
+  vi.stubEnv("TZ", "America/New_York");
+});
+afterEach(() => vi.unstubAllEnvs());
 async function setup() {
   let time = Date.parse("2026-03-08T06:59:30.000Z");
   let n = 0;
@@ -50,6 +54,22 @@ async function setup() {
   const event = service.prepare(lib, item, "again", service.id());
   return { data, store, service, deck, lib, item, event, advance: (ms: number) => (time += ms) };
 }
+it("uses device midnight with a legacy profile and keeps the review chain intact", async () => {
+  const { service, item, event, deck, data, advance } = await setup();
+  await service.commit(item, event);
+  const original = (await service.scan())!;
+  const files = [...data];
+  vi.stubEnv("TZ", "America/Los_Angeles");
+  const west = (await service.scan())!;
+  expect(west.activity[0].date).toBe("2026-03-07");
+  expect(west.study.get(deck)?.newToday).toBe(1);
+  advance(60 * 60 * 1000 + 30000);
+  const midnight = (await service.scan())!;
+  expect(midnight.study.get(deck)?.newToday).toBe(0);
+  expect(midnight.profile.fingerprint).toBe(original.profile.fingerprint);
+  expect(midnight.items[0].state).toEqual(original.items[0].state);
+  expect([...data]).toEqual(files);
+});
 it("adds generated senses without changing an existing card ID, topic, or schedule", async () => {
   const { service, item, event, deck } = await setup();
   await service.commit(item, event);
@@ -129,7 +149,7 @@ it("replays overlapping activity by language across local midnight and excludes 
     return { item, event };
   };
   await rateEnglish();
-  advance(23 * 60 * 60 * 1000 + 30000); // Midnight after the spring-forward day in New York.
+  advance(21 * 60 * 60 * 1000 + 30000); // Midnight after the spring-forward day in New York.
   const latest = await rateEnglish();
   const counts = async (language?: string) =>
     [

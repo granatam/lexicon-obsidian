@@ -241,8 +241,9 @@ export function profile(raw: string) {
         (code): code is string => typeof code === "string" && languageCode(code) === code,
       ),
   );
+  // The original zone is part of the immutable review fingerprint. Only
+  // calendar grouping follows the device, resolved afresh on each scan.
   const day = new Intl.DateTimeFormat("en-CA", {
-    timeZone: timezone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",

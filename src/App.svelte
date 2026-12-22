@@ -165,7 +165,7 @@
     duplicate: "Duplicate name or conflicting ID.",
     busy: "A save is in progress.",
   };
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const systemZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
   let lib: Library | null | undefined = $state();
   let section: Section = $state("home");
   let language = $state("en");
@@ -1118,7 +1118,10 @@
       if (!busy) {
         now = service.now();
         const day = lib && localDay(lib.profile.day, now);
-        if (day && day !== lastDay) {
+        if (
+          day &&
+          (day !== lastDay || lib?.profile.day.resolvedOptions().timeZone !== systemZone())
+        ) {
           lastDay = day;
           changed();
         }
@@ -1621,15 +1624,6 @@
         {:else if section === "settings"}
           <div class="page-grid preferences">
             <section class="panel-section">
-              <h2>General</h2>
-              <dl class="preference-rows">
-                <div>
-                  <dt>Time zone</dt>
-                  <dd>{lib.profile.timezone}</dd>
-                </div>
-              </dl>
-            </section>
-            <section class="panel-section">
               <h2>Study defaults</h2>
               <form
                 class="study-defaults"
@@ -2015,15 +2009,13 @@
               Set up once, on your first device. Words and study history are stored in Flashcards/.
             </p>
             <dl class="facts">
-              <dt>Time zone</dt>
-              <dd>{zone}</dd>
               <dt>New words per topic per day</dt>
               <dd>20</dd>
             </dl>
             <button
               class="primary"
               disabled={busy}
-              onclick={() => save(() => service.init(zone), list)}
+              onclick={() => save(() => service.init(systemZone()), list)}
             >
               {busy ? "Setting up…" : "Initialize library"}
             </button>
