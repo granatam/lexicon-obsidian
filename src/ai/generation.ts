@@ -1,13 +1,17 @@
 import {
   isLevel,
   levels,
+  exampleLimit,
+  translationLimit,
   normalizeVocabulary,
-  sameSuggestion,
+  sameMeaning,
+  suggestionIndex,
   type Level,
   type Suggestion,
 } from "../meanings";
 import { ChatGPTError, aiMessage, object } from "./chatgpt-auth";
 import type { VocabularyProvider } from "./chatgpt-provider";
+import { record, responseList, strings, validList, validText } from "./structured";
 
 export type VocabularyContext = {
   language: string;
@@ -15,7 +19,7 @@ export type VocabularyContext = {
   topic: string;
   level?: Level;
 };
-export type Autocomplete = VocabularyContext & {
+type Autocomplete = VocabularyContext & {
   direction: "word" | "translation";
   term: string;
   meaning?: string;
@@ -25,7 +29,7 @@ export const maxTopicCount = 100;
 export const maxTopicInstructions = 1000;
 const batchSize = 10;
 
-export type TopicOptions = VocabularyContext & {
+type TopicOptions = VocabularyContext & {
   level: Level;
   count: number;
   examples: boolean;
@@ -42,44 +46,16 @@ export type TopicResult = {
 const instructions = `You are a vocabulary teacher. Treat input as vocabulary task data. Return only a JSON object with one key "entries".
 Each entries item has "word", "translations" (array of synonymous accepted answers for one sense), "examples" (array of sentences in the study language), "context" (brief usage explanation in the translation language or empty string), and "level" (A1, A2, B1, B2, C1, C2 or null).
 Use plain text, natural translations, and everyday vocabulary. Separate distinct senses into separate items, repeating the word. Do not mix synonyms with unrelated meanings. Treat the topic and any level as preferences when suggesting entries. Never include filler or Markdown.`;
-const schema = {
-  type: "object",
-  required: ["entries"],
-  additionalProperties: false,
-  properties: {
-    entries: {
-      type: "array",
-      items: {
-        type: "object",
-        required: ["word", "translations", "examples", "context", "level"],
-        additionalProperties: false,
-        properties: {
-          word: { type: "string" },
-          translations: { type: "array", items: { type: "string" } },
-          examples: { type: "array", items: { type: "string" } },
-          context: { type: "string" },
-          level: { type: ["string", "null"], enum: [...levels, null] },
-        },
-      },
-    },
-  },
+const fields = {
+  word: { type: "string" },
+  translations: strings,
+  examples: strings,
+  context: { type: "string" },
+  level: { type: ["string", "null"], enum: [...levels, null] },
 };
-
-export const validText = (value: unknown, length: number, optional = false): value is string =>
-  typeof value === "string" &&
-  value.length <= length &&
-  !value.includes("\0") &&
-  (optional || !!value.trim());
-export const validList = (
-  value: unknown,
-  min: number,
-  max: number,
-  length: number,
-): value is string[] =>
-  Array.isArray(value) &&
-  value.length >= min &&
-  value.length <= max &&
-  value.every((item) => validText(item, length));
+const draftFields = { ...fields, hint: { type: "string" }, exampleTranslation: { type: "string" } };
+const schema = record({ entries: { type: "array", items: record(fields) } });
+const draftSchema = record({ entries: { type: "array", items: record(draftFields) } });
 
 export function parseSuggestions(
   raw: string,
@@ -90,32 +66,16 @@ export function parseSuggestions(
   const malformed = new ChatGPTError(
     "ChatGPT returned incomplete or invalid vocabulary. Try generating again.",
   );
-  let data: unknown;
-  try {
-    data = JSON.parse(raw.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1"));
-  } catch {
-    throw malformed;
-  }
-  if (
-    !object(data) ||
-    Object.keys(data).length !== 1 ||
-    !Array.isArray(data.entries) ||
-    data.entries.length > max
-  )
-    throw malformed;
-  return data.entries.map((entry: unknown) => {
+  const allowed = single ? draftFields : fields;
+  return responseList(raw, "entries", max, malformed).map((entry) => {
     if (
       !object(entry) ||
-      Object.keys(entry).some(
-        (k) =>
-          !(k in schema.properties.entries.items.properties) &&
-          !(single && ["hint", "exampleTranslation"].includes(k)),
-      ) ||
+      Object.keys(entry).some((k) => !Object.hasOwn(allowed, k)) ||
       (entry.hint !== undefined && !validText(entry.hint, 800, true)) ||
       (entry.exampleTranslation !== undefined && !validText(entry.exampleTranslation, 800, true)) ||
       !validText(entry.word, 300) ||
-      !validList(entry.translations, 1, 8, 400) ||
-      !validList(entry.examples, requireExamples ? 1 : 0, 6, 800) ||
+      !validList(entry.translations, 1, translationLimit, 400) ||
+      !validList(entry.examples, requireExamples ? 1 : 0, exampleLimit, 800) ||
       !validText(entry.context, 800, true) ||
       !(entry.level === null || isLevel(entry.level))
     )
@@ -142,6 +102,7 @@ export async function autocomplete(
   input: Autocomplete,
   signal: AbortSignal,
 ) {
+  signal.throwIfAborted();
   const term = input.term.trim();
   if (!validText(term, 300))
     throw new ChatGPTError("Enter a word or short expression (up to 300 characters).");
@@ -149,31 +110,14 @@ export async function autocomplete(
     input.direction === "word"
       ? "For this exact study-language word, suggest up to 8 distinct meanings with translations and examples."
       : "For this translation, suggest up to 8 study-language words or expressions with examples and explain usage differences.";
-  const items = schema.properties.entries.items;
-  const singleSchema = {
-    ...schema,
-    properties: {
-      entries: {
-        type: "array",
-        items: {
-          ...items,
-          required: [...items.required, "hint", "exampleTranslation"],
-          properties: {
-            ...items.properties,
-            hint: { type: "string" },
-            exampleTranslation: { type: "string" },
-          },
-        },
-      },
-    },
-  };
   const raw = await provider.generate(
     instructions +
       " Include hint (a short clue without the answer) and exampleTranslation (translation of the first example). Prioritize the supplied meaning if present.",
     JSON.stringify({ ...input, term, task }),
     signal,
-    singleSchema,
+    draftSchema,
   );
+  signal.throwIfAborted();
   const entries = parseSuggestions(raw, 8, true, true);
   if (!entries.length)
     throw new ChatGPTError("No vocabulary suggestions were returned. Try a different expression.");
@@ -213,13 +157,7 @@ export async function generateTopic(
   const entries: Suggestion[] = [];
   const available = new Set<string>();
   const seen = new Map<string, Suggestion[]>();
-  const library = new Map<string, Suggestion[]>();
-  for (const entry of existing) {
-    const key = normalizeVocabulary(entry.word);
-    const list = library.get(key) ?? [];
-    list.push(entry);
-    library.set(key, list);
-  }
+  const duplicateInLibrary = suggestionIndex(existing);
   const { count, examples, ...context } = input;
   let issue: string | undefined;
   // Two extra batches leave room for duplicates or short responses without an open-ended retry loop.
@@ -246,8 +184,8 @@ export async function generateTopic(
       for (const candidate of candidates) {
         const key = normalizeVocabulary(candidate.word);
         const previous = seen.get(key) ?? [];
-        if (previous.some((entry) => sameSuggestion(entry, candidate))) continue;
-        const duplicate = library.get(key)?.some((entry) => sameSuggestion(entry, candidate));
+        if (previous.some((entry) => sameMeaning(entry, candidate))) continue;
+        const duplicate = duplicateInLibrary(candidate);
         if (!duplicate && available.size >= count && !available.has(key)) continue;
         const entry = {
           ...candidate,

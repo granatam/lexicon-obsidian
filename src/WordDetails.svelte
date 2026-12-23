@@ -1,10 +1,9 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
   import type { Card } from "./codec";
   import CardMarkdown from "./CardMarkdown.svelte";
+  import MeaningSummary from "./MeaningSummary.svelte";
 
-  let { card, expanded, meanings }: { card: Card; expanded: boolean; meanings: Snippet<[Card]> } =
-    $props();
+  let { card, expanded }: { card: Card; expanded: boolean } = $props();
 
   // Parse Markdown only on first disclosure. Keep it through closing and reversals.
   let mounted = $state(false);
@@ -17,7 +16,7 @@
   <div>
     {#if mounted}
       <div class="word-details">
-        {#if card.structured}{@render meanings(card)}{/if}
+        {#if card.structured}<MeaningSummary {card} />{/if}
         {#if (!card.structured && card.example) || card.exampleTranslation}
           <p class="caption">Example</p>
           {#if !card.structured && card.example}<CardMarkdown source={card.example} />{/if}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { levels, type MeaningContent } from "../meanings";
+  import { exampleLimit, levels, translationLimit, type MeaningContent } from "../meanings";
   import type { Snippet } from "svelte";
   let {
     meaning = $bindable(),
@@ -31,7 +31,7 @@
     </label>
   {/each}
   <div class="actions">
-    {#if meaning.translations.length < 8}
+    {#if meaning.translations.length < translationLimit}
       <button type="button" class="quiet" {disabled} onclick={() => meaning.translations.push("")}>
         <span aria-hidden="true">+</span>
         Add synonym
@@ -58,7 +58,7 @@
         </label>
       {/each}
       <div class="actions">
-        {#if meaning.examples.length && meaning.examples.length < 6}
+        {#if meaning.examples.length && meaning.examples.length < exampleLimit}
           <button type="button" {disabled} onclick={() => meaning.examples.push("")}>
             Add example
           </button>

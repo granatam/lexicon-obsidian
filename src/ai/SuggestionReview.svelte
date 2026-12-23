@@ -1,11 +1,11 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { normalizeVocabulary, sameMeaning, sameSuggestion, type Suggestion } from "../meanings";
+  import { cleanMeaning, sameSuggestion, suggestionIndex, type Suggestion } from "../meanings";
   import MeaningFields from "./MeaningFields.svelte";
 
   let {
     suggestions,
-    vocabulary,
+    vocabulary = [],
     onConfirm,
     onCancel,
     onRegenerate,
@@ -15,7 +15,7 @@
     chooseWord = false,
   }: {
     suggestions: Suggestion[];
-    vocabulary: readonly Suggestion[];
+    vocabulary?: readonly Suggestion[];
     onConfirm: (selected: Suggestion[]) => void;
     onCancel: () => void;
     onRegenerate?: () => void;
@@ -24,19 +24,7 @@
     draft?: boolean;
     chooseWord?: boolean;
   } = $props();
-  const libraryIndex = $derived.by(() => {
-    const index = new Map<string, Suggestion[]>();
-    for (const entry of vocabulary) {
-      const key = normalizeVocabulary(entry.word);
-      const list = index.get(key) ?? [];
-      list.push(entry);
-      index.set(key, list);
-    }
-    return index;
-  });
-  const duplicateInLibrary = (entry: Suggestion) =>
-    libraryIndex.get(normalizeVocabulary(entry.word))?.some((card) => sameMeaning(entry, card)) ??
-    false;
+  const duplicateInLibrary = $derived(suggestionIndex(vocabulary));
   let rows = $state(
     untrack(() =>
       suggestions.map((entry, index) => ({
@@ -59,13 +47,15 @@
     !!entry.word.trim() && entry.translations.some((value) => value.trim());
   function confirm() {
     onConfirm(
-      selected.map(({ row: { entry } }) => ({
-        ...entry,
-        word: entry.word.trim(),
-        translations: [...new Set(entry.translations.map((value) => value.trim()).filter(Boolean))],
-        examples: entry.examples.map((value) => value.trim()).filter(Boolean),
-        context: entry.context?.trim() || undefined,
-      })),
+      selected.map(({ row: { entry } }) => {
+        const cleaned = cleanMeaning(entry);
+        return {
+          ...entry,
+          ...cleaned,
+          word: entry.word.trim(),
+          translations: [...new Set(cleaned.translations)],
+        };
+      }),
     );
   }
   function selectAll() {

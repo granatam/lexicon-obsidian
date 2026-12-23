@@ -1,9 +1,10 @@
 import { Plugin, ItemView, TFolder, type Vault, type WorkspaceLeaf } from "obsidian";
 import { mount, unmount } from "svelte";
 import App from "./App.svelte";
-import { Service, type Store } from "./library";
-import { check, Problem } from "./codec";
-import { defaultSessionOptions, sessionSizes, type SessionOptions } from "./study-session";
+import { LibraryService } from "./library-service";
+import type { Store } from "./library";
+import { check, noteByteLimit, Problem, profilePath } from "./codec";
+import { defaultSessionOptions, sessionSizes, type StudyPreferences } from "./study-session";
 import { desktopChatGPT } from "./ai/desktop";
 
 const type = "personal-flashcards";
@@ -28,7 +29,7 @@ function safe(path: string) {
 function vaultStore(vault: Vault): Store {
   function file(path: string) {
     const f = vault.getFileByPath(safe(path));
-    check(f && f.path === path && f.stat.size <= 262144);
+    check(f && f.path === path && f.stat.size <= noteByteLimit);
     return f;
   }
   return {
@@ -59,9 +60,8 @@ function vaultStore(vault: Vault): Store {
     },
     async replace(path, expected, next) {
       check(
-        (safe(path) === "Flashcards/Profile.md" ||
-          /^Flashcards\/(Cards|Decks|Languages)\//.test(path)) &&
-          new TextEncoder().encode(next).length <= 262144,
+        (safe(path) === profilePath || /^Flashcards\/(Cards|Decks|Languages)\//.test(path)) &&
+          new TextEncoder().encode(next).length <= noteByteLimit,
       );
       const f = file(path);
       await vault.process(f, (current) => {
@@ -82,11 +82,8 @@ class FlashView extends ItemView {
   private ui?: ReturnType<typeof mount>;
   constructor(
     leaf: WorkspaceLeaf,
-    private service: Service,
-    private studyPreferences: {
-      read: () => Promise<SessionOptions>;
-      write: (options: SessionOptions) => Promise<void>;
-    },
+    private service: LibraryService,
+    private studyPreferences: StudyPreferences,
     private chatGPT: ReturnType<typeof desktopChatGPT>,
   ) {
     super(leaf);
@@ -142,22 +139,25 @@ class FlashView extends ItemView {
 }
 export default class Flashcards extends Plugin {
   onload() {
-    const service = new Service(vaultStore(this.app.vault), () => Date.now(), id);
+    const service = new LibraryService(vaultStore(this.app.vault), () => Date.now(), id);
     const chatGPT = desktopChatGPT();
     this.register(() => chatGPT.provider?.connection.dispose());
     const settings = async () => {
       const stored: unknown = await this.loadData();
       return stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
     };
-    const studyPreferences = {
-      read: async (): Promise<SessionOptions> => {
+    const studyPreferences: StudyPreferences = {
+      read: async () => {
         const data = await settings();
         const mode = "studyPresentation" in data ? data.studyPresentation : undefined;
         const direction = "studyDirection" in data ? data.studyDirection : undefined;
         const vocabulary = "studyVocabulary" in data ? data.studyVocabulary : undefined;
         const size = "studySize" in data ? data.studySize : undefined;
         return {
-          vocabulary: vocabulary === "scheduled" || vocabulary === "new" ? vocabulary : "all",
+          vocabulary:
+            vocabulary === "scheduled" || vocabulary === "new"
+              ? vocabulary
+              : defaultSessionOptions.vocabulary,
           size: sessionSizes.find((preset) => preset === size) ?? defaultSessionOptions.size,
           mode: mode === "type" ? mode : defaultSessionOptions.mode,
           direction:
@@ -166,7 +166,7 @@ export default class Flashcards extends Plugin {
               : defaultSessionOptions.direction,
         };
       },
-      write: async ({ mode, direction, vocabulary, size }: SessionOptions) =>
+      write: async ({ mode, direction, vocabulary, size }) =>
         this.saveData({
           ...(await settings()),
           studyPresentation: mode,

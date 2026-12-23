@@ -1,4 +1,5 @@
 import { ChatGPTError } from "./chatgpt-auth";
+import { importLimit } from "../import";
 import type { Attachment, VocabularyProvider } from "./chatgpt-provider";
 import { extractVocabulary, type Candidate, type ExtractionOptions } from "./extraction";
 
@@ -14,7 +15,7 @@ type PdfPage = {
   render(options: object): { promise: Promise<unknown>; cancel(): void };
   cleanup(): void;
 };
-export type LoadPdf = () => Promise<{
+type LoadPdf = () => Promise<{
   getDocument(options: object): {
     promise: Promise<{ numPages: number; getPage(n: number): Promise<PdfPage> }>;
     destroy(): Promise<void>;
@@ -203,7 +204,7 @@ export async function extractFile(
     signal.throwIfAborted();
     progress(message);
     const batch = await extractVocabulary(provider, options, source, signal);
-    if (cards.length + batch.length > 1000)
+    if (cards.length + batch.length > importLimit)
       throw new ChatGPTError("More than 1,000 cards found. Split the source into smaller files.");
     cards.push(...batch);
   }

@@ -1,0 +1,334 @@
+<script lang="ts">
+  import { tick, untrack } from "svelte";
+  import { draftContent, type Card, type CardContent, type Deck } from "./codec";
+  import {
+    completeMeaning,
+    exampleLimit,
+    meaningLimit,
+    normalizeVocabulary,
+    sameMeaning,
+    translationLimit,
+    type Meaning,
+    type Suggestion,
+  } from "./meanings";
+  import type { desktopChatGPT } from "./ai/desktop";
+  import { autocomplete } from "./ai/generation";
+  import { vocabularyRequest } from "./ai/vocabulary-request";
+  import AiSettings from "./ai/AiSettings.svelte";
+  import MeaningFields from "./ai/MeaningFields.svelte";
+  import SuggestionReview from "./ai/SuggestionReview.svelte";
+  import Icon from "./Icon.svelte";
+  let {
+    editing,
+    topic,
+    language,
+    languageName,
+    initialTranslation,
+    chatGPT,
+    aiConnected = $bindable(),
+    busy,
+    id,
+    persist,
+    cancel,
+    remove,
+    deleting,
+  }: {
+    editing?: Card;
+    topic?: Deck;
+    language: string;
+    languageName: string;
+    initialTranslation: string;
+    chatGPT: ReturnType<typeof desktopChatGPT>;
+    aiConnected: boolean;
+    busy: boolean;
+    id: () => string;
+    persist: (content: CardContent) => void;
+    cancel: () => void;
+    remove: (card: Card, trigger: HTMLElement) => void;
+    deleting: boolean;
+  } = $props();
+  const blankMeaning = (): Meaning => ({ id: id(), translations: [""], examples: [] });
+  const draft = $state(
+    untrack(() => ({
+      front: editing?.front ?? "",
+      hint: editing?.hint ?? "",
+      exampleTranslation: editing?.exampleTranslation ?? "",
+      meanings: editing ? $state.snapshot(editing.meanings) : [blankMeaning()],
+    })),
+  );
+  const original = JSON.stringify(draft);
+  let translationLanguage = $state(untrack(() => initialTranslation));
+  let reviewTitle = $state<HTMLElement>();
+  export function hasChanges() {
+    return !!aiReview || JSON.stringify(draft) !== original;
+  }
+  let back = $derived(draft.meanings[0]?.translations[0] ?? "");
+  let connectPanel = $state(false);
+  let pendingRemoval = $state("");
+  let aiReview = $state.raw<Suggestion[]>();
+  let aiError = $state("");
+  let aiNotice = $state("");
+  const request = vocabularyRequest((message) => (aiError = message));
+  let valid = $derived(!!topic && !!draft.front.trim() && draft.meanings.every(completeMeaning));
+  function submit(e: SubmitEvent) {
+    e.preventDefault();
+    if (!valid || $request || busy) return;
+    persist(draftContent(draft, editing));
+  }
+  async function generateAutocomplete() {
+    if (!aiConnected || !language) {
+      connectPanel = true;
+      return;
+    }
+    const translated = translationLanguage.trim();
+    const { provider } = chatGPT;
+    if (!topic || !translated || !provider || $request) return;
+    aiNotice = "";
+    const fromWord = !!draft.front.trim();
+    const suggestions = await request.run((signal) =>
+      autocomplete(
+        provider,
+        {
+          direction: fromWord ? "word" : "translation",
+          term: fromWord ? draft.front : back,
+          meaning: fromWord ? back.trim() || undefined : undefined,
+          language: topic.studyLanguage ?? language,
+          translationLanguage: translated,
+          topic: topic.name,
+          level: topic.level,
+        },
+        signal,
+      ),
+    );
+    if (suggestions) {
+      aiReview = suggestions;
+      await tick();
+      reviewTitle?.focus();
+    }
+  }
+  function saveSuggestions(selected: Suggestion[]) {
+    // Validate the entire selection before applying any changes to the draft.
+    const meanings = $state.snapshot(draft.meanings);
+    for (const { word, translations, examples, context, level } of selected) {
+      const content = { translations, examples, context, level };
+      if (draft.front.trim() && normalizeVocabulary(draft.front) !== normalizeVocabulary(word)) {
+        aiError = "The word changed. Dismiss this preview and try again.";
+        return;
+      }
+      const target =
+        meanings.find((m) => sameMeaning(m, content)) ??
+        meanings.find((m) => !m.translations.some((t) => t.trim()));
+      if (!target) meanings.push({ ...content, id: id() });
+      else {
+        for (const key of ["translations", "examples"] as const) {
+          const unique = new Set(target[key].map(normalizeVocabulary));
+          target[key] = target[key].filter((t) => t.trim());
+          for (const value of content[key])
+            if (!unique.has(normalizeVocabulary(value))) target[key].push(value);
+        }
+        target.context ||= content.context;
+        target.level ??= content.level;
+      }
+      if (
+        meanings.length > meaningLimit ||
+        meanings.some(
+          (m) => m.translations.length > translationLimit || m.examples.length > exampleLimit,
+        )
+      ) {
+        aiError = "Too many meanings, synonyms or examples. Select fewer suggestions.";
+        return;
+      }
+    }
+    const first = selected[0];
+    if (!draft.front.trim()) draft.front = first.word;
+    if (sameMeaning(meanings[0], first)) {
+      if (!draft.hint.trim()) draft.hint = first.hint ?? "";
+      if (!draft.exampleTranslation.trim() && meanings[0].examples[0] === first.examples[0])
+        draft.exampleTranslation = first.exampleTranslation ?? "";
+    }
+    draft.meanings = meanings;
+    aiReview = undefined;
+    aiError = "";
+    aiNotice = "Suggestions applied to draft. Review before saving.";
+  }
+</script>
+
+{#if !deleting}
+  {#if aiReview}
+    <h3 bind:this={reviewTitle} class="ai-review-title" tabindex="-1" data-dialog-focus>
+      Review suggestions
+    </h3>
+    <p class="caption">
+      Choose {draft.front.trim() ? "meanings" : "one word"}. Matching translations add synonyms and
+      examples. Existing values are kept. Hints and example translations apply to the first meaning
+      only.
+    </p>
+    {#if aiError}<p role="alert">{aiError}</p>{/if}
+    <SuggestionReview
+      suggestions={aiReview}
+      draft
+      chooseWord={!draft.front.trim()}
+      disabled={busy}
+      saving={busy}
+      onCancel={() => {
+        aiReview = undefined;
+        aiError = "";
+      }}
+      onConfirm={saveSuggestions}
+    />
+  {:else}
+    {#if connectPanel}
+      {#if !language}<p>Move this topic to a language to use AI.</p>
+      {:else}
+        <AiSettings
+          provider={chatGPT.provider}
+          reason={chatGPT.reason}
+          changed={(value) => (aiConnected = value)}
+          welcome={() =>
+            (aiNotice =
+              "You’re using your ChatGPT plan or available credits. Manage usage in ChatGPT settings.")}
+        />
+      {/if}
+      <button class="quiet" onclick={() => (connectPanel = false)}>Back to draft</button>
+    {/if}
+    <form class="stack editor word-editor" onsubmit={submit}>
+      <p class="caption">{languageName} · {topic?.name}</p>
+      <label class="field">
+        Word or phrase
+        <textarea
+          bind:value={draft.front}
+          rows="1"
+          maxlength="8000"
+          required
+          disabled={busy}
+          data-dialog-focus></textarea>
+      </label>
+      {#snippet wordActions()}
+        <div class="toolbar">
+          <button
+            type="button"
+            class="quiet"
+            disabled={busy || draft.meanings.length >= meaningLimit}
+            onclick={() => draft.meanings.push(blankMeaning())}
+          >
+            <Icon name="add" />Add meaning
+          </button>
+          <button
+            type="button"
+            class="ai-fill"
+            disabled={busy ||
+              $request ||
+              (!draft.front.trim() && !back.trim()) ||
+              !translationLanguage.trim()}
+            onclick={generateAutocomplete}
+          >
+            <Icon name="sparkles" />Fill with AI
+          </button>
+        </div>
+        {#if aiConnected}
+          <details>
+            <summary>Translation language: {translationLanguage}</summary>
+            <label class="field">
+              Translation language<input
+                bind:value={translationLanguage}
+                maxlength="128"
+                disabled={busy || $request}
+              />
+            </label>
+          </details>
+          <small>
+            Using ChatGPT plan · <a
+              href="https://chatgpt.com/settings/usage"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Manage usage
+            </a>
+          </small>
+        {/if}
+      {/snippet}
+      {#snippet notes()}
+        <label class="field">
+          Example translation or note<textarea
+            bind:value={draft.exampleTranslation}
+            rows="1"
+            maxlength="8000"
+            disabled={busy}></textarea>
+        </label>
+        <label class="field">
+          Hint<textarea rows="1" bind:value={draft.hint} maxlength="8000" disabled={busy}
+          ></textarea>
+        </label>
+      {/snippet}
+      {#each draft.meanings as meaning, index (meaning.id)}
+        <fieldset class={["meaning-fields", { "single-meaning": draft.meanings.length === 1 }]}>
+          {#if draft.meanings.length > 1}<legend>Meaning {index + 1}</legend>{/if}
+          <MeaningFields
+            editor
+            bind:meaning={draft.meanings[index]}
+            disabled={busy}
+            actions={draft.meanings.length === 1 ? wordActions : undefined}
+            extra={index === 0 ? notes : undefined}
+            populated={!index && !!(draft.hint || draft.exampleTranslation)}
+          />
+          {#if draft.meanings.length > 1}
+            {#if pendingRemoval === meaning.id}
+              <div class="actions">
+                <button type="button" onclick={() => (pendingRemoval = "")}> Keep meaning </button>
+                <button
+                  type="button"
+                  class="delete-link"
+                  onclick={() => {
+                    draft.meanings.splice(index, 1);
+                    pendingRemoval = "";
+                  }}
+                >
+                  Confirm removal
+                </button>
+              </div>
+            {:else}
+              <button
+                type="button"
+                class="quiet"
+                disabled={busy}
+                onclick={() => (pendingRemoval = meaning.id)}
+              >
+                Remove meaning
+              </button>
+            {/if}
+          {/if}
+        </fieldset>
+      {/each}
+      {#if draft.meanings.length > 1}{@render wordActions()}{/if}
+      {#if $request}
+        <div class="actions">
+          <span role="status">Generating suggestions…</span><button
+            type="button"
+            onclick={request.cancel}
+          >
+            Cancel generation
+          </button>
+        </div>
+      {/if}
+      {#if aiError}<p role="alert">{aiError}</p>{/if}
+      {#if aiNotice}<p role="status">{aiNotice}</p>{/if}
+      <div class="actions editor-footer">
+        {#if editing}
+          {const card = $derived(editing)}
+          <button
+            type="button"
+            class="quiet delete-link"
+            disabled={busy}
+            onclick={(e) => remove(card, e.currentTarget)}
+          >
+            Delete
+          </button>
+        {/if}
+        <button type="button" disabled={busy} onclick={cancel}>Cancel</button>
+        <button class="primary" disabled={busy || $request || !valid}>
+          {busy ? "Saving…" : editing ? "Save changes" : "Add word"}
+        </button>
+      </div>
+    </form>
+  {/if}
+{/if}

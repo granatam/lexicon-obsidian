@@ -48,7 +48,9 @@
   });
 
   onMount(() => {
-    const active = restoreFocus ?? (document.activeElement as HTMLElement | null);
+    const active =
+      restoreFocus ??
+      (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     const trigger = active?.closest("details")?.querySelector("summary") ?? active;
     const modal = new LexiconModal(app, () => dismiss());
     modal.containerEl.classList.add("lexicon-dialog");
@@ -86,7 +88,7 @@
           'button, input, select, textarea, summary, a[href], [tabindex="0"]',
         ),
       ).filter((el) => !el.matches(":disabled") && el.getClientRects().length);
-      const current = stops.indexOf(modal.modalEl.ownerDocument.activeElement as HTMLElement);
+      const current = stops.findIndex((stop) => stop === modal.modalEl.ownerDocument.activeElement);
       if ((event.shiftKey && current <= 0) || (!event.shiftKey && current === stops.length - 1)) {
         event.preventDefault();
         stops.at(event.shiftKey ? -1 : 0)?.focus();

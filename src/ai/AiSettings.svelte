@@ -18,43 +18,69 @@
   type Models = Awaited<ReturnType<ChatGPTProvider["models"]>>;
   let status = $state.raw<Status>();
   let catalog = $state.raw<Models>();
-  let task = $state("");
+  const labels = {
+    check: "Checking connection…",
+    signIn: "Waiting for browser…",
+    disconnect: "Disconnecting…",
+    account: "Switching account…",
+    model: "Saving model…",
+    verify: "Verifying…",
+  };
+  type Task = keyof typeof labels;
+  let task = $state<Task>();
   let error = $state("");
   let notice = $state("");
+  let closed = false;
   let active = $derived(status?.profiles.find((item) => item.id === status?.active));
   const usage = "https://chatgpt.com/settings/usage";
-  async function connect(profile?: string, fresh = false) {
-    if (await provider?.connection.signIn(profile, fresh)) welcome();
+  function connect(fresh = false) {
+    return run("signIn", async () => {
+      if ((await provider?.connection.signIn(fresh ? undefined : active?.id, fresh)) && !closed)
+        welcome();
+    });
   }
 
   async function refresh(withModels = true) {
-    if (!provider) return;
-    status = await provider.connection.status();
-    const connected = status.profiles.some((item) => item.id === status?.active && item.connected);
-    changed(connected);
-    catalog = withModels && connected ? await provider.models() : undefined;
+    if (!provider || closed) return;
+    const current = await provider.connection.status();
+    if (closed) return;
+    status = current;
+    changed(current.connected);
+    catalog = withModels && current.connected ? await provider.models() : undefined;
   }
-  async function run(label: string, operation?: () => Promise<void>, withModels = true) {
+  async function run(action: Task, operation?: () => Promise<void>) {
     if (task || !provider) return;
-    task = label;
+    task = action;
     error = notice = "";
     try {
       await operation?.();
-      await refresh(withModels);
-      if (label === "Verifying…") notice = "Verified: a request completed using your ChatGPT plan.";
-      if (label === "Waiting for browser…" && !active?.connected)
+      await refresh();
+      if (action === "verify") notice = "Verified: a request completed using your ChatGPT plan.";
+      if (action === "signIn" && !active?.connected)
         notice =
           "Signed in. Reconnect and allow ChatGPT plan usage to enable vocabulary generation.";
     } catch (failure) {
       error = aiMessage(failure);
-      await refresh(false).catch(() => undefined);
+      // Re-read local state after failed refreshes or disconnects. If storage
+      // is inaccessible, clear stale account details and keep the original error.
+      try {
+        await refresh(false);
+      } catch {
+        if (!closed) {
+          status = catalog = undefined;
+          changed(false);
+        }
+      }
     } finally {
-      task = "";
+      task = undefined;
     }
   }
   onMount(() => {
-    void run("Checking connection…");
-    return () => provider?.connection.cancelSignIn();
+    void run("check");
+    return () => {
+      closed = true;
+      provider?.connection.cancelSignIn();
+    };
   });
 </script>
 
@@ -65,32 +91,29 @@
       <div>
         <strong>✧ ChatGPT</strong>
         <p role="status" class={["caption", { connected: active?.connected }]}>
-          {task ||
-            (!provider
+          {task
+            ? labels[task]
+            : !provider
               ? "Unavailable"
               : active?.connected
                 ? "Connected · Using ChatGPT plan"
                 : active
                   ? "ChatGPT plan usage is not connected"
-                  : "Not connected")}
+                  : "Not connected"}
         </p>
       </div>
       {#if provider}
-        {#if task === "Waiting for browser…"}
+        {#if task === "signIn"}
           <button onclick={() => provider.connection.cancelSignIn()}>Cancel sign-in</button>
         {:else if active?.connected}
           <button
             disabled={!!task || !active.signedIn}
-            onclick={() => run("Disconnecting…", () => provider.connection.disconnect())}
+            onclick={() => run("disconnect", () => provider.connection.disconnect())}
           >
             Disconnect
           </button>
         {:else}
-          <button
-            class="primary"
-            disabled={!!task}
-            onclick={() => run("Waiting for browser…", () => connect(active?.id))}
-          >
+          <button class="primary" disabled={!!task} onclick={() => connect()}>
             Continue with ChatGPT
           </button>
         {/if}
@@ -105,7 +128,7 @@
             disabled={!!task}
             onchange={(e) => {
               const id = e.currentTarget.value;
-              void run("Switching account…", () => provider.connection.select(id));
+              void run("account", () => provider.connection.select(id));
             }}
           >
             {#each status.profiles as profile, index (profile.id)}
@@ -123,7 +146,7 @@
             onchange={(e) => {
               const model = e.currentTarget.value;
               const id = catalog?.id;
-              if (id) void run("Saving model…", () => provider.connection.setModel(id, model));
+              if (id) void run("model", () => provider.connection.setModel(id, model));
             }}
           >
             {#each catalog.models as model (model.id)}
@@ -137,27 +160,17 @@
           <summary>Account actions</summary>
           <div class="actions">
             {#if active.connected}
-              <button
-                disabled={!!task}
-                onclick={() => run("Waiting for browser…", () => connect(active?.id))}
-              >
-                Reconnect
-              </button>
+              <button disabled={!!task} onclick={() => connect()}> Reconnect </button>
             {/if}
-            <button
-              disabled={!!task}
-              onclick={() => run("Waiting for browser…", () => connect(undefined, true))}
-            >
-              Add account
-            </button>
+            <button disabled={!!task} onclick={() => connect(true)}> Add account </button>
             {#if active.connected}
-              <button disabled={!!task} onclick={() => run("Verifying…", () => provider.verify())}>
+              <button disabled={!!task} onclick={() => run("verify", () => provider.verify())}>
                 Verify connection
               </button>
             {/if}
             {#if !active.connected && active.signedIn}<button
-                disabled={!!task || !active.signedIn}
-                onclick={() => run("Disconnecting…", () => provider.connection.disconnect())}
+                disabled={!!task}
+                onclick={() => run("disconnect", () => provider.connection.disconnect())}
               >
                 Disconnect
               </button>{/if}
@@ -180,8 +193,9 @@
       <summary>What is shared with ChatGPT?</summary>
       <p>
         Generation sends the word or first meaning (both if supplied), languages, topic name, level
-        and instructions. Bulk requests include generation options and previous suggestions to avoid
-        repeats. Other notes stay local.
+        and instructions. Bulk requests include generation options and previously suggested words.
+        Import sends your selected source or its pages, language choices and translation preference.
+        Duplicate checks stay on this device.
       </p>
       <a
         href="https://developers.openai.com/siwc/token-sharing-open-source"

@@ -1,8 +1,8 @@
 <script lang="ts">
   import { loadPdfJs } from "obsidian";
-  import { onDestroy, tick, untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import type { Deck } from "../codec";
-  import type { Library } from "../library";
+  import { activeCards, type Library } from "../library";
   import { meaningLimit } from "../meanings";
   import {
     cleanCard,
@@ -12,6 +12,7 @@
     type ImportResult,
   } from "../import";
   import { aiMessage } from "./chatgpt-auth";
+  import { vocabularyRequest } from "./vocabulary-request";
   import type { VocabularyProvider } from "./chatgpt-provider";
   import type { Candidate } from "./extraction";
   import { extractFile, sourceAccept, sourceLimits, sourceType } from "./sources";
@@ -69,8 +70,8 @@
   let suggestMissing = $state(false);
   let file = $state.raw<File>();
   let input = $state<HTMLInputElement>();
-  let request = $state.raw<AbortController>();
   let notice = $state("");
+  const request = vocabularyRequest((message) => (notice = message));
   let progress = $state("");
   let total = $state(0);
   let rows = $state<Row[]>([]);
@@ -79,10 +80,11 @@
   let current = $derived(Math.min(page, pages - 1));
   let title = $state<HTMLElement>();
   let imported = $state(0);
-  let failures = $state<Row[]>([]);
   let finished = $state(false);
-  let existing = $derived(new ImportIndex(lib, language));
-  let reviewed = $derived.by(() => {
+  let existing = $derived(new ImportIndex(activeCards(lib, language)));
+  // Only earlier selected rows count as duplicates. An edit or deselection
+  // can therefore make a later row eligible, even on a different page.
+  function reviewRows(mode: "current" | "initial" | "all") {
     const batch = new ImportIndex();
     return rows.map((row) => {
       const card = cleanCard(row);
@@ -90,14 +92,24 @@
       const batchMatch = batch.match(card);
       const exact = libraryMatch === "exact" || batchMatch === "exact";
       const duplicate = !!libraryMatch || !!batchMatch;
-      const selected = row.selected && !exact && (!duplicate || row.reviewedOverlap);
+      const valid = completeCard(row);
+      const selected =
+        mode === "current"
+          ? row.selected && !exact && (!duplicate || row.reviewedOverlap)
+          : valid &&
+            !duplicate &&
+            (mode === "all" || (!row.uncertain && !row.meanings.some((m) => m.generated)));
       if (selected) batch.add(card);
-      return { row, card, duplicate, exact, selected, valid: completeCard(row), libraryMatch };
+      return { row, card, duplicate, exact, selected, valid, libraryMatch };
     });
-  });
+  }
+  let reviewed = $derived(reviewRows("current"));
   let selection = $derived(reviewed.filter((entry) => entry.selected));
+  let canImport = $derived(
+    !saving && !!topic && selection.length > 0 && selection.every((entry) => entry.valid),
+  );
   $effect(() => {
-    dirty = (creating && !!name.trim()) || (!!total && (!finished || !!failures.length));
+    dirty = (creating && !!name.trim()) || (!!total && (!finished || !!rows.length));
   });
 
   function choose(files: FileList | null) {
@@ -130,26 +142,17 @@
     }
   }
 
-  function selectAll(initial = false) {
-    const batch = new ImportIndex();
-    for (const row of rows) {
-      const card = cleanCard(row);
-      row.selected =
-        completeCard(row) &&
-        !existing.match(card) &&
-        !batch.match(card) &&
-        (!initial || (!row.uncertain && !row.meanings.some((m) => m.generated)));
+  function selectEligible(mode: "initial" | "all") {
+    for (const { row, selected } of reviewRows(mode)) {
+      row.selected = selected;
       row.reviewedOverlap = false;
-      if (row.selected) batch.add(card);
     }
   }
 
   function cancel() {
-    request?.abort();
-    request = undefined;
+    request.cancel();
     notice = "Extraction cancelled.";
   }
-  onDestroy(() => request?.abort());
 
   async function focusTitle() {
     await tick();
@@ -158,46 +161,34 @@
   }
 
   async function extract() {
-    if (!file || !topic || request) return;
-    const controller = new AbortController();
-    request = controller;
-    notice = "";
-    try {
-      const cards = await extractFile(
-        provider,
-        {
-          language: topic.studyLanguage ?? language,
-          translationLanguage: translationLanguage.trim(),
-          suggestMissing,
-        },
-        file,
-        loadPdfJs,
-        controller.signal,
-        (message) => (progress = message),
-      );
-      if (controller.signal.aborted) return;
-      total = cards.length;
-      rows = cards.map((card) => ({
-        ...card,
-        selected: false,
-        reviewedOverlap: false,
-        editing: false,
-        meanings: card.meanings.map((m) =>
-          m.translations.length ? m : { ...m, translations: [""] },
-        ),
-      }));
-      selectAll(true);
-      file = undefined;
-      void focusTitle();
-    } catch (error) {
-      if (!controller.signal.aborted) notice = aiMessage(error);
-    } finally {
-      if (request === controller) request = undefined;
-    }
+    const source = file;
+    if (!source || !topic || $request) return;
+    const options = {
+      language: topic.studyLanguage ?? language,
+      translationLanguage: translationLanguage.trim(),
+      suggestMissing,
+    };
+    const cards = await request.run((signal) =>
+      extractFile(provider, options, source, loadPdfJs, signal, (message) => (progress = message)),
+    );
+    if (!cards) return;
+    total = cards.length;
+    rows = cards.map((card) => ({
+      ...card,
+      selected: false,
+      reviewedOverlap: false,
+      editing: false,
+      meanings: card.meanings.map((m) =>
+        m.translations.length ? m : { ...m, translations: [""] },
+      ),
+    }));
+    selectEligible("initial");
+    file = undefined;
+    void focusTitle();
   }
 
   async function confirm() {
-    if (saving || !topic || !selection.length || selection.some((item) => !item.valid)) return;
+    if (!canImport || !topic) return;
     const chosen = selection;
     const result = await persist(
       topic.id,
@@ -209,7 +200,8 @@
     );
     if (!result) return;
     imported += result.added;
-    failures = result.failures.map(({ index, message }) => {
+    // Keep the editable drafts of failed rows only; a retry cannot re-save successes.
+    rows = result.failures.map(({ index, message }) => {
       const row = chosen[index].row;
       row.failure = message;
       return row;
@@ -223,15 +215,14 @@
   {#if finished}
     <h3 tabindex="-1" bind:this={title}>Import complete</h3>
     <p role="status">
-      {imported} imported · {total - imported - failures.length} skipped · {failures.length} failed
+      {imported} imported · {total - imported - rows.length} skipped · {rows.length} failed
     </p>
-    {#if failures.length}
+    {#if rows.length}
       <ul>
-        {#each failures as row}<li>{row.word}: {row.failure}</li>{/each}
+        {#each rows as row}<li>{row.word}: {row.failure}</li>{/each}
       </ul>
       <button
         onclick={() => {
-          rows = failures;
           finished = false;
           page = 0;
           void focusTitle();
@@ -258,7 +249,7 @@
       possible duplicate individually to keep a distinct meaning.
     </p>
     <div class="actions">
-      <button disabled={saving} onclick={() => selectAll()}>Select all</button>
+      <button disabled={saving} onclick={() => selectEligible("all")}>Select all</button>
       <button disabled={saving} onclick={() => rows.forEach((row) => (row.selected = false))}>
         Deselect all
       </button>
@@ -380,15 +371,11 @@
     {/if}
     <div class="actions editor-footer">
       <button disabled={saving} onclick={close}>Cancel</button>
-      <button
-        class="primary"
-        disabled={saving || !topic || !selection.length || selection.some((entry) => !entry.valid)}
-        onclick={confirm}
-      >
+      <button class="primary" disabled={!canImport} onclick={confirm}>
         {saving ? "Importing…" : `Import ${selection.length} selected`}
       </button>
     </div>
-  {:else if request}
+  {:else if $request}
     <p role="status">{progress}</p>
     <button onclick={cancel}>Cancel extraction</button>
   {:else if creating}

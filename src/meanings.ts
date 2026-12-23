@@ -4,6 +4,8 @@ export const levels = ["A1", "A2", "B1", "B2", "C1", "C2"] as const;
 export type Level = (typeof levels)[number];
 export const isLevel = (value: unknown): value is Level => levels.some((level) => level === value);
 export const meaningLimit = 32;
+export const translationLimit = 8;
+export const exampleLimit = 6;
 
 export type MeaningContent = {
   translations: string[];
@@ -20,6 +22,26 @@ export type Suggestion = MeaningContent & {
 
 export const normalizeVocabulary = (value: string) =>
   markdownPreview(value).normalize("NFC").toLowerCase();
+
+export function cleanMeaning({
+  translations,
+  examples,
+  context,
+  level,
+}: MeaningContent): MeaningContent {
+  return {
+    translations: translations.map((t) => t.trim()).filter(Boolean),
+    examples: examples.map((e) => e.trim()).filter(Boolean),
+    context: context?.trim() || undefined,
+    level,
+  };
+}
+
+// Drafts may have blank extra rows. The primary translation is required.
+export function completeMeaning({ translations }: MeaningContent) {
+  const answers = translations.map(normalizeVocabulary).filter(Boolean);
+  return !!translations[0]?.trim() && new Set(answers).size === answers.length;
+}
 
 export function sameMeaning(a: MeaningContent, b: MeaningContent) {
   const accepted = new Set(a.translations.map(normalizeVocabulary));
@@ -38,3 +60,16 @@ export function sameMeaning(a: MeaningContent, b: MeaningContent) {
 
 export const sameSuggestion = (a: Suggestion, b: Suggestion) =>
   normalizeVocabulary(a.word) === normalizeVocabulary(b.word) && sameMeaning(a, b);
+
+export function suggestionIndex(entries: readonly Suggestion[]) {
+  const byWord = new Map<string, Suggestion[]>();
+  for (const entry of entries) {
+    const key = normalizeVocabulary(entry.word);
+    const list = byWord.get(key) ?? [];
+    list.push(entry);
+    byWord.set(key, list);
+  }
+  return (entry: Suggestion) =>
+    byWord.get(normalizeVocabulary(entry.word))?.some((other) => sameMeaning(entry, other)) ??
+    false;
+}

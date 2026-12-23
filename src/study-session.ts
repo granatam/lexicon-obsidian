@@ -1,18 +1,21 @@
-import { studyItems, type Item, type StudyMode } from "./library";
-import type { Card } from "./codec";
+import { sameItem, studyItems, type Item, type StudyMode, type StudyQueue } from "./library";
+import type { Card, ReviewPresentation } from "./codec";
 import { markdownPreview } from "./card-markdown";
 
-export type StudyPresentation = "flashcards" | "type";
-export type PromptDirection = "forward" | "reverse";
-export type StudyDirection = PromptDirection | "mixed";
+type PromptDirection = ReviewPresentation["direction"];
 export const sessionSizes = [10, 25, 50, 100, "All"] as const;
 export type SessionOptions = {
-  mode: StudyPresentation;
-  direction: StudyDirection;
+  mode: ReviewPresentation["mode"];
+  direction: PromptDirection | "mixed";
   vocabulary: StudyMode;
   size: (typeof sessionSizes)[number];
 };
 export type SessionEntry = { item: Item; direction: PromptDirection };
+export type Answer = { typed: string; hinted: boolean; intervals: number[] };
+export type StudyPreferences = {
+  read(): Promise<SessionOptions>;
+  write(options: SessionOptions): Promise<void>;
+};
 
 export const defaultSessionOptions: SessionOptions = {
   mode: "flashcards",
@@ -21,15 +24,12 @@ export const defaultSessionOptions: SessionOptions = {
   size: 25,
 };
 
-export function initialWords(queue: Parameters<typeof studyItems>[0], options: SessionOptions) {
-  const eligible =
-    options.vocabulary === "all"
-      ? [...queue.due, ...queue.fresh]
-      : studyItems(queue, options.vocabulary);
+export function initialWords(queue: StudyQueue, options: SessionOptions) {
+  const eligible = studyItems(queue, options.vocabulary);
   return options.size === "All" ? eligible : eligible.slice(0, options.size);
 }
 
-export function normalizeAnswer(value: string) {
+function normalizeAnswer(value: string) {
   return value.trim().replace(/\s+/g, " ").toLowerCase().normalize("NFC");
 }
 
@@ -76,16 +76,13 @@ export function answerHint(expected: string, custom?: string) {
 
 export function snapshotEntries(
   items: readonly Item[],
-  direction: StudyDirection,
+  direction: SessionOptions["direction"],
   random = Math.random,
 ): SessionEntry[] {
-  const entries = items.map(
-    (item) =>
-      ({
-        item,
-        direction: direction === "mixed" ? (random() < 0.5 ? "forward" : "reverse") : direction,
-      }) satisfies SessionEntry,
-  );
+  const entries = items.map<SessionEntry>((item) => ({
+    item,
+    direction: direction === "mixed" ? (random() < 0.5 ? "forward" : "reverse") : direction,
+  }));
   if (
     direction === "mixed" &&
     entries.length > 1 &&
@@ -95,4 +92,25 @@ export function snapshotEntries(
     entries[index].direction = entries[index].direction === "forward" ? "reverse" : "forward";
   }
   return entries;
+}
+
+// Keep the original order and direction. Repeats must still belong to this
+// session; Sync may have changed a card or recorded a newer answer elsewhere.
+export function nextEntry(
+  session: { id: string; entries: readonly SessionEntry[] },
+  queue: StudyQueue,
+  practiced: ReadonlySet<string>,
+): SessionEntry | undefined {
+  const eligible = new Map(queue.all.map((item) => [item.card.id, item]));
+  let repeat: SessionEntry | undefined;
+  for (const { item, direction } of session.entries) {
+    const live = eligible.get(item.card.id);
+    if (!live) continue;
+    if (!practiced.has(item.card.id)) {
+      if (sameItem(item, live)) return { item: live, direction };
+    } else if (!repeat && live.reviews.at(-1)?.sessionId === session.id) {
+      repeat = { item: live, direction };
+    }
+  }
+  return repeat;
 }

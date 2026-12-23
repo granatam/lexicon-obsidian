@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { onDestroy, tick, untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { levels, type Level, type Suggestion } from "../meanings";
-  import { aiMessage } from "./chatgpt-auth";
+  import { vocabularyRequest } from "./vocabulary-request";
   import type { VocabularyProvider } from "./chatgpt-provider";
   import {
     generateTopic,
@@ -32,16 +32,16 @@
     vocabulary: readonly Suggestion[];
     saving: boolean;
     dirty?: boolean;
-    persist: (selection: Suggestion[], partial: (summary: string) => void) => void;
+    persist: (selection: Suggestion[]) => Promise<string | undefined>;
     close: () => void;
   } = $props();
 
   const defaults = untrack(() => ({
     translationLanguage: context.translationLanguage,
-    level: context.level ?? ("A1" as Level),
+    level: context.level ?? levels[0],
   }));
   let translationLanguage = $state(defaults.translationLanguage);
-  let level = $state(defaults.level);
+  let level = $state<Level>(defaults.level);
   let count = $state<number | undefined>(10);
   let examples = $state(true);
   let additionalInstructions = $state("");
@@ -53,10 +53,10 @@
     examples,
     additionalInstructions: additionalInstructions.trim(),
   });
-  let request = $state.raw<AbortController>();
   let result = $state.raw<TopicResult>();
   let available = $state(0);
   let notice = $state("");
+  const request = vocabularyRequest((message) => (notice = message));
   let saveError = $state("");
   let reviewTitle = $state<HTMLElement>();
 
@@ -71,42 +71,26 @@
   });
 
   function cancel() {
-    request?.abort();
-    request = undefined;
+    request.cancel();
     notice = "Generation cancelled.";
   }
-  onDestroy(() => request?.abort());
 
   async function generate() {
-    if (!provider || request || !validTopicOptions(options)) return;
-    const controller = new AbortController();
+    const source = provider;
+    if (!source || $request || !validTopicOptions(options)) return;
     const selected = $state.snapshot(options);
-    request = controller;
-    notice = saveError = "";
+    saveError = "";
     available = 0;
-    try {
-      const generated = await generateTopic(
-        provider,
-        selected,
-        vocabulary,
-        controller.signal,
-        (completed) => {
-          available = completed;
-        },
-      );
-      if (controller.signal.aborted) return;
-      if (generated.entries.length) {
-        result = generated;
-        await tick();
-        reviewTitle?.focus();
-      } else {
-        notice =
-          generated.issue ?? "ChatGPT returned no reviewable words. Try changing the options.";
-      }
-    } catch (error) {
-      if (!controller.signal.aborted) notice = aiMessage(error);
-    } finally {
-      if (request === controller) request = undefined;
+    const generated = await request.run((signal) =>
+      generateTopic(source, selected, vocabulary, signal, (completed) => (available = completed)),
+    );
+    if (!generated) return;
+    if (generated.entries.length) {
+      result = generated;
+      await tick();
+      reviewTitle?.focus();
+    } else {
+      notice = generated.issue ?? "ChatGPT returned no reviewable words. Try changing the options.";
     }
   }
 </script>
@@ -128,7 +112,7 @@
         Manage usage
       </a>
     </p>
-    {#if request}
+    {#if $request}
       <div class="actions">
         <p role="status">Generating… {available} of {count} words available</p>
         <button type="button" onclick={cancel}>Cancel generation</button>
@@ -143,7 +127,7 @@
       <div class="actions">
         <button
           type="button"
-          disabled={saving || !!request}
+          disabled={saving || $request}
           onclick={() => {
             result = undefined;
             notice = saveError = "";
@@ -156,13 +140,13 @@
         <SuggestionReview
           suggestions={result.entries}
           {vocabulary}
-          disabled={saving || !!request}
+          disabled={saving || $request}
           {saving}
           onRegenerate={generate}
           onCancel={close}
-          onConfirm={(entries) => {
+          onConfirm={async (entries) => {
             saveError = "";
-            persist(entries, (summary) => (saveError = summary));
+            saveError = (await persist(entries)) ?? "";
           }}
         />
       {/key}
@@ -180,13 +164,13 @@
             required
             maxlength="128"
             bind:value={translationLanguage}
-            disabled={!!request}
+            disabled={$request}
             data-dialog-focus
           />
         </label>
         <label class="field">
           CEFR level
-          <select bind:value={level} disabled={!!request}>
+          <select bind:value={level} disabled={$request}>
             {#each levels as choice (choice)}<option value={choice}>{choice}</option>{/each}
           </select>
         </label>
@@ -198,7 +182,7 @@
             max={maxTopicCount}
             required
             bind:value={count}
-            disabled={!!request}
+            disabled={$request}
           />
         </label>
         <div class="actions word-count-presets" role="group" aria-label="Word count presets">
@@ -206,7 +190,7 @@
             <button
               type="button"
               aria-pressed={count === preset}
-              disabled={!!request}
+              disabled={$request}
               onclick={() => (count = preset)}
             >
               {preset}
@@ -214,7 +198,7 @@
           {/each}
         </div>
         <label class="delete-confirmation">
-          <input type="checkbox" bind:checked={examples} disabled={!!request} />
+          <input type="checkbox" bind:checked={examples} disabled={$request} />
           <span>Generate example sentences</span>
         </label>
         <label class="field">
@@ -223,10 +207,10 @@
             rows="3"
             maxlength={maxTopicInstructions}
             bind:value={additionalInstructions}
-            disabled={!!request}
+            disabled={$request}
             placeholder="Use European Spanish and prioritize everyday vocabulary."></textarea>
         </label>
-        <button class="primary" disabled={!!request || !validTopicOptions(options)}>
+        <button class="primary" disabled={$request || !validTopicOptions(options)}>
           Generate words
         </button>
       </form>

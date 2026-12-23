@@ -5,7 +5,7 @@ import {
   parseSuggestions,
   validTopicOptions,
 } from "../../src/ai/generation";
-import { edit, markdown, note, type Card } from "../../src/codec";
+import { draftContent, editCard, markdown, note, type Card } from "../../src/codec";
 import { sameSuggestion } from "../../src/meanings";
 import { acceptedAnswers, matchesAnswer, translationPrompt } from "../../src/study-session";
 import { emptyFilters, indexVocabulary, matchVocabulary } from "../../src/vocabulary";
@@ -109,13 +109,47 @@ describe("meaning migration and study", () => {
       },
     ]);
     expect(note(path, old.raw)).toEqual(old);
-    const updated = edit(old.raw, old.front, old.back, undefined, [
-      ...old.meanings,
-      { ...bench, id },
-    ]);
+    const updated = editCard(old.raw, {
+      front: old.front,
+      back: old.back,
+      meanings: [...old.meanings, { ...bench, id }],
+    });
     expect(updated).toContain("custom: kept");
     const read = note(path, updated);
     expect(read).toMatchObject({ id: second, deck: id, front: "banco", structured: true });
+  });
+
+  it("preserves untouched legacy details but validates changes before writing", () => {
+    const hint = "a".repeat(8001);
+    const old = card({ hint, definition: "kept" });
+    const draft = { front: "  nuevo  ", meanings: old.meanings, hint, exampleTranslation: "" };
+    const updated = editCard(old.raw, draftContent(draft, old));
+    expect(note(path, updated)).toMatchObject({
+      front: draft.front,
+      hint,
+      structured: false,
+      example: old.example,
+    });
+    expect(updated).toContain("definition: kept");
+    expect(() => editCard(old.raw, draftContent({ ...draft, hint: hint + "!" }, old))).toThrow(
+      "invalid",
+    );
+  });
+
+  it("keeps explicit senses when a legacy alternate translation is removed", () => {
+    const old = card({ translation: "lender" });
+    const draft = {
+      front: old.front,
+      meanings: [{ id: old.id, translations: ["  bank ", ""], examples: [] }],
+      hint: "",
+      exampleTranslation: "",
+    };
+    const saved = note(path, editCard(old.raw, draftContent(draft, old)));
+    expect(saved).toMatchObject({
+      back: "bank",
+      structured: true,
+      meanings: [{ id: old.id, translations: ["bank"] }],
+    });
   });
 
   it("accepts every valid synonym and sense and matching reverse vocabulary", () => {
@@ -155,6 +189,19 @@ describe("bidirectional vocabulary generation", () => {
     level: "A2" as const,
   };
   const signal = new AbortController().signal;
+  it("discards a late autocomplete result and does not send an already cancelled request", async () => {
+    const request = new AbortController();
+    const generate = vi.fn(async () => {
+      request.abort();
+      return JSON.stringify({ entries: [banco] });
+    });
+    const input = { ...context, direction: "word" as const, term: "banco" };
+    for (let n = 0; n < 2; n++)
+      await expect(autocomplete({ generate }, input, request.signal)).rejects.toMatchObject({
+        name: "AbortError",
+      });
+    expect(generate).toHaveBeenCalledOnce();
+  });
   it("requests and validates multiple word meanings", async () => {
     const generate = vi.fn().mockResolvedValue(JSON.stringify({ entries: [banco, bench] }));
     const result = await autocomplete(
@@ -193,6 +240,7 @@ describe("bidirectional vocabulary generation", () => {
     JSON.stringify({ entries: [{ ...banco, translations: [] }] }),
     JSON.stringify({ entries: [{ ...banco, examples: [] }] }),
     JSON.stringify({ entries: [{ ...banco, level: "C3" }] }),
+    JSON.stringify({ entries: [{ ...banco, constructor: "unexpected" }] }),
   ])("rejects malformed or incomplete output: %.45s", (raw) => {
     expect(() => parseSuggestions(raw, 8, true)).toThrow();
   });

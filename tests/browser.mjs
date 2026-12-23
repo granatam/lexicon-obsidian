@@ -791,6 +791,12 @@ try {
   await page.getByRole("dialog", { name: "Edit word" }).waitFor();
   assert.equal(await host.locator("h1").textContent(), " Food & drinks");
   await page.getByLabel("Meaning", { exact: true }).fill("draft translation");
+  await button("Delete").click();
+  await heading("Delete word?");
+  await button("Cancel").click();
+  await heading("Edit word");
+  assert.equal(await page.getByLabel("Meaning", { exact: true }).inputValue(), "draft translation");
+  assert.deepEqual(await markdown(card.path), [card]);
   await page.keyboard.press("Escape");
   await heading("Discard changes?");
   await button("Stay").click();
@@ -1288,6 +1294,17 @@ try {
   await button("Fill with AI").click();
   await text("Generating suggestions…");
   assert(await button("Fill with AI").isDisabled());
+  await button("Cancel generation").click();
+  await page.evaluate(() => {
+    window.releaseOld = window.releaseAI;
+    window.pauseAI = new Promise((resolve) => (window.releaseAI = resolve));
+  });
+  await button("Fill with AI").click();
+  await text("Generating suggestions…");
+  await page.evaluate(() => window.releaseOld());
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert(await button("Fill with AI").isDisabled());
+  assert.equal(await page.getByRole("alert").count(), 0);
   await page.evaluate(() => window.releaseAI());
   await page.getByRole("alert").waitFor();
   await page.evaluate(() => (window.invalidAI = false));

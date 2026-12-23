@@ -1,10 +1,10 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { anchored } from "./popover";
+  import Icon from "./Icon.svelte";
   let open = $state(false);
 
-  let { label, trigger, children }: { label: string; trigger: Snippet; children: Snippet } =
-    $props();
+  let { label, children }: { label: string; children: Snippet } = $props();
   let disclosure: HTMLDetailsElement;
 
   function dismiss(event: FocusEvent) {
@@ -14,6 +14,6 @@
 </script>
 
 <details class="context-actions" bind:this={disclosure} bind:open onfocusout={dismiss}>
-  <summary aria-label={label} title={label}>{@render trigger()}</summary>
+  <summary aria-label={label} title={label}><Icon name="more" /></summary>
   {#if open}<div class="context-panel" {@attach anchored}>{@render children()}</div>{/if}
 </details>

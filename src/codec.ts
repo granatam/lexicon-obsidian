@@ -2,8 +2,20 @@ import { parseDocument, stringify } from "yaml";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { config, ratings, type Grade } from "./scheduler";
-import type { PromptDirection, StudyPresentation } from "./study-session";
-import { isLevel, meaningLimit, normalizeVocabulary, type Meaning } from "./meanings";
+import {
+  cleanMeaning,
+  exampleLimit,
+  isLevel,
+  meaningLimit,
+  normalizeVocabulary,
+  translationLimit,
+  type Meaning,
+} from "./meanings";
+
+export const noteByteLimit = 262144;
+export const profilePath = "Flashcards/Profile.md";
+export const undoFolder = "Flashcards/Reviews/Undo/";
+export const deletedWordsFolder = "Flashcards/DeletedWords/";
 
 export class Problem extends Error {
   constructor(
@@ -51,7 +63,40 @@ function parse(raw: string) {
   check(fields.pf_schema === 1);
   return { doc, fields, body: raw.slice(m[0].length) };
 }
-export type CardDetails = { hint: string; example: string; exampleTranslation: string };
+type CardDetails = { hint: string; example: string; exampleTranslation: string };
+export type CardContent = {
+  front: string;
+  details?: CardDetails;
+} & ({ back: string; meanings?: never } | { meanings: Meaning[]; back?: string });
+
+// Keep simple edits in the legacy format. Once a card has structured meanings
+// or a legacy translation, explicit senses must survive subsequent edits.
+export function draftContent(
+  draft: { front: string; meanings: Meaning[]; hint: string; exampleTranslation: string },
+  old?: Card,
+): CardContent {
+  const meanings = draft.meanings.map((m) => ({ id: m.id, ...cleanMeaning(m) }));
+  const [first] = meanings;
+  check(first?.translations.length);
+  const structured =
+    old?.structured ||
+    old?.translation ||
+    meanings.length > 1 ||
+    first.translations.length > 1 ||
+    first.examples.length > 1 ||
+    first.context ||
+    first.level;
+  const details = {
+    hint: draft.hint,
+    exampleTranslation: draft.exampleTranslation,
+    example: (old?.structured ? old.example : first.examples[0]) ?? "",
+  };
+  return {
+    front: draft.front,
+    details,
+    ...(structured ? { meanings } : { back: first.translations[0] }),
+  };
+}
 
 export function readMeanings(value: unknown): Meaning[] {
   check(Array.isArray(value) && value.length > 0 && value.length <= meaningLimit);
@@ -62,8 +107,12 @@ export function readMeanings(value: unknown): Meaning[] {
     check(!ids.has(id));
     ids.add(id);
     const { translations, examples, context, level } = entry;
-    check(Array.isArray(translations) && translations.length > 0 && translations.length <= 8);
-    check(Array.isArray(examples) && examples.length <= 6);
+    check(
+      Array.isArray(translations) &&
+        translations.length > 0 &&
+        translations.length <= translationLimit,
+    );
+    check(Array.isArray(examples) && examples.length <= exampleLimit);
     const accepted = translations.map((item) => text(item));
     check(new Set(accepted.map(normalizeVocabulary)).size === accepted.length);
     check(level === undefined || isLevel(level));
@@ -77,29 +126,55 @@ export function readMeanings(value: unknown): Meaning[] {
   });
 }
 
-export function cardDetailFields(details: CardDetails) {
+function cardDetailFields(details: CardDetails, previous?: Record<string, unknown>) {
+  // An untouched user field can predate today's length limits.
+  function optional(key: string, value: string) {
+    if (!value.trim()) return undefined;
+    return value === previous?.[key] ? value : text(value);
+  }
   return {
-    hint: details.hint.trim() ? details.hint : undefined,
-    example: details.example.trim() ? details.example : undefined,
-    example_translation: details.exampleTranslation.trim() ? details.exampleTranslation : undefined,
+    hint: optional("hint", details.hint),
+    example: optional("example", details.example),
+    example_translation: optional("example_translation", details.exampleTranslation),
   };
 }
 
-export function edit(
-  raw: string,
-  front: string,
-  back: string,
-  details?: CardDetails,
-  meanings?: Meaning[],
-) {
+function cardFields({ front, back, meanings }: CardContent) {
+  const senses = meanings && readMeanings(meanings);
+  return {
+    front: text(front),
+    // Appending generated senses preserves the original Markdown back verbatim.
+    back: text(back ?? senses?.[0].translations[0]),
+    pf_meanings: senses,
+  };
+}
+
+export function cardNote(id: string, deck: string, created: number, content: CardContent) {
+  const { front, back, pf_meanings } = cardFields(content);
+  return markdown({
+    pf_type: "flashcard",
+    id: uuid(id),
+    deck_id: uuid(deck),
+    kind: "basic",
+    front,
+    back,
+    ...(content.details && cardDetailFields(content.details)),
+    pf_meanings,
+    archived: false,
+    created_at: new Date(created).toISOString(),
+  });
+}
+
+export function editCard(raw: string, content: CardContent) {
   const { doc, fields, body } = parse(raw);
-  doc.set("front", text(front));
-  doc.set("back", text(back));
-  if (meanings) doc.set("pf_meanings", readMeanings(meanings));
-  if (details) {
-    for (const [key, value] of Object.entries(cardDetailFields(details))) {
+  const { front, back, pf_meanings } = cardFields(content);
+  doc.set("front", front);
+  doc.set("back", back);
+  if (pf_meanings) doc.set("pf_meanings", pf_meanings);
+  if (content.details) {
+    for (const [key, value] of Object.entries(cardDetailFields(content.details, fields))) {
       if (value === fields[key]) continue;
-      if (value !== undefined) doc.set(key, text(value));
+      if (value !== undefined) doc.set(key, value);
       else if (typeof fields[key] === "string" && fields[key].trim()) doc.delete(key);
     }
   }
@@ -114,34 +189,31 @@ function dailyLimit(value: unknown) {
   check(typeof value === "number" && Number.isSafeInteger(value) && value >= 0);
   return value;
 }
-export function editDeckLimits(raw: string, limits: DeckLimits) {
-  const { doc, fields, body } = parse(raw);
-  check(fields.pf_type === "deck");
+function setLimits(doc: ReturnType<typeof parse>["doc"], limits: DeckLimits, prefix = "") {
   for (const [key, value] of [
-    ["new_per_day", dailyLimit(limits.newPerDay)],
-    ["review_per_day", dailyLimit(limits.reviewPerDay)],
+    [prefix + "new_per_day", dailyLimit(limits.newPerDay)],
+    [prefix + "review_per_day", dailyLimit(limits.reviewPerDay)],
   ] as const) {
     if (value === undefined) doc.delete(key);
     else doc.set(key, value);
   }
+}
+export function editDeckLimits(raw: string, limits: DeckLimits) {
+  const { doc, fields, body } = parse(raw);
+  check(fields.pf_type === "deck");
+  setLimits(doc, limits);
   return `---\n${doc.toString({ lineWidth: 0 })}---\n${body}`;
 }
-export function languageCode(value: unknown) {
+function locale(value: unknown) {
   if (typeof value !== "string" || value.length > 128) return undefined;
   try {
-    return new Intl.Locale(value.trim()).language;
+    return new Intl.Locale(value.trim());
   } catch {
     return undefined;
   }
 }
-export function languageTag(value: unknown) {
-  if (typeof value !== "string" || value.length > 128) return undefined;
-  try {
-    return new Intl.Locale(value.trim()).baseName;
-  } catch {
-    return undefined;
-  }
-}
+export const languageCode = (value: unknown) => locale(value)?.language;
+export const languageTag = (value: unknown) => locale(value)?.baseName;
 const legacyLanguageNames = new Map([
   ["english", "en"],
   ["inglés", "en"],
@@ -166,8 +238,8 @@ function deckLanguage(name: string, frontLanguage: unknown) {
     .split(/[^\p{L}]+/u, 1)[0];
   return legacyLanguageNames.get(firstWord);
 }
-export function renameNote(raw: string, name: string, deck: Deck) {
-  const { doc, fields, body } = parse(raw);
+export function renameTopic(deck: Deck, name: string) {
+  const { doc, fields, body } = parse(deck.raw);
   doc.set("name", text(name.trim(), 160));
   if (!languageTag(fields.front_language)) doc.set("front_language", deck.language ?? "und");
   return `---\n${doc.toString({ lineWidth: 0 })}---\n${body}`;
@@ -186,16 +258,7 @@ export function editProfilePreferences(
   preferences: { limits?: DeckLimits; hiddenLanguages?: readonly string[] },
 ) {
   const { doc, body } = parse(raw);
-  if (preferences.limits) {
-    const { newPerDay, reviewPerDay } = preferences.limits;
-    for (const [key, value] of [
-      ["study_new_per_day", dailyLimit(newPerDay)],
-      ["study_review_per_day", dailyLimit(reviewPerDay)],
-    ] as const) {
-      if (value === undefined) doc.delete(key);
-      else doc.set(key, value);
-    }
-  }
+  if (preferences.limits) setLimits(doc, preferences.limits, "study_");
   if (preferences.hiddenLanguages) doc.set("hidden_languages", preferences.hiddenLanguages);
   return `---\n${doc.toString({ lineWidth: 0 })}---\n${body}`;
 }
@@ -248,6 +311,8 @@ export function profile(raw: string) {
     month: "2-digit",
     day: "2-digit",
   });
+  // This exact representation identifies all existing review files. Device
+  // time zones and mutable study preferences must never alter the fingerprint.
   const canonical = JSON.stringify([
     1,
     id,
@@ -260,7 +325,6 @@ export function profile(raw: string) {
   ]);
   return {
     id,
-    timezone,
     day,
     raw,
     newPerDay: dailyLimit(f.study_new_per_day) ?? f.new_per_day,
@@ -304,9 +368,6 @@ export function note(path: string, raw: string) {
   // shapes so older cards with other user-defined values still load and round-trip.
   const optional = (value: unknown) =>
     typeof value === "string" && value.trim() ? value : undefined;
-  const tags = Array.isArray(f.tags)
-    ? f.tags.filter((tag): tag is string => typeof tag === "string" && !!tag.trim())
-    : [];
   const back = text(f.back);
   const translation = optional(f.translation);
   const example = optional(f.example);
@@ -331,12 +392,7 @@ export function note(path: string, raw: string) {
     back,
     structured,
     meanings,
-    category: optional(f.category),
-    tags,
-    pronunciation: optional(f.pronunciation),
-    // Display explicitly structured user fields without splitting or rewriting back.
     translation,
-    definition: optional(f.definition),
     hint: optional(f.hint),
     example,
     exampleTranslation: optional(f.example_translation),
@@ -350,7 +406,16 @@ export type Card = Extract<ReturnType<typeof note>, { type: "card" }>;
 export type Deck = Extract<ReturnType<typeof note>, { type: "deck" }>;
 export type Language = Extract<ReturnType<typeof note>, { type: "language" }>;
 export type Profile = ReturnType<typeof profile>;
-export type ReviewPresentation = { mode: StudyPresentation; direction: PromptDirection };
+export type ReviewPresentation = { mode: "flashcards" | "type"; direction: "forward" | "reverse" };
+
+// Both prompt directions share the original forward schedule in stored history.
+const scheduleSuffix = ":f";
+export const scheduleId = (cardId: string) => uuid(cardId) + scheduleSuffix;
+export function scheduledCardId(directionId: unknown) {
+  check(typeof directionId === "string" && directionId.endsWith(scheduleSuffix));
+  return uuid(directionId.slice(0, -scheduleSuffix.length));
+}
+
 export function review(
   p: Profile,
   id: string,
@@ -361,8 +426,6 @@ export function review(
   sessionId: string,
   presentation?: ReviewPresentation,
 ) {
-  const metadata: { studyMode?: StudyPresentation; promptDirection?: PromptDirection } =
-    presentation ? { studyMode: presentation.mode, promptDirection: presentation.direction } : {};
   return {
     schema: 1,
     type: "review",
@@ -370,12 +433,12 @@ export function review(
     profileId: p.id,
     schedulerProfile,
     profileFingerprint: p.fingerprint,
-    directionId: uuid(card) + ":f",
+    directionId: scheduleId(card),
     ratedAt: instant(ratedAt),
     rating,
     previousEventId: previousEventId === null ? null : uuid(previousEventId),
     sessionId: uuid(sessionId),
-    ...metadata,
+    ...(presentation && { studyMode: presentation.mode, promptDirection: presentation.direction }),
   };
 }
 export type Review = ReturnType<typeof review>;
@@ -388,7 +451,7 @@ export function readEvent(raw: string, p: Profile) {
   const e: unknown = JSON.parse(match[1]);
   record(e);
   const rating = ratings.find((r) => r === e.rating);
-  check(rating && typeof e.directionId === "string" && e.directionId.endsWith(":f"));
+  check(rating);
   const { studyMode, promptDirection } = e;
   let presentation: ReviewPresentation | undefined;
   if ("studyMode" in e || "promptDirection" in e) {
@@ -399,7 +462,7 @@ export function readEvent(raw: string, p: Profile) {
   const normalized = review(
     p,
     uuid(e.id),
-    e.directionId.slice(0, -2),
+    scheduledCardId(e.directionId),
     instant(e.ratedAt),
     rating,
     e.previousEventId === null ? null : uuid(e.previousEventId),

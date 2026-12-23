@@ -1,7 +1,8 @@
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { expect, it, vi } from "vitest";
+import { assert, expect, it, vi } from "vitest";
 import {
   ChatGPTAuth,
+  isLocalState,
   issuer,
   verifyCallback,
   type LocalState,
@@ -48,6 +49,21 @@ const linked = () => ({
   ],
 });
 
+it("recognizes supported local sessions without trusting malformed nested credentials", () => {
+  const state = { ...linked(), host: "urn:uuid:00000000-0000-4000-8000-000000000001" };
+  const [{ credentials }] = state.registrations;
+  expect(isLocalState(state)).toBe(true);
+  expect(isLocalState({ ...state, registrations: [{ clientId }] })).toBe(true);
+  for (const bad of [
+    null,
+    { ...credentials, scopes: granted },
+    { ...credentials, access: [] },
+    { ...credentials, expires: "never" },
+  ]) {
+    expect(isLocalState({ ...state, registrations: [{ clientId, credentials: bad }] })).toBe(false);
+  }
+});
+
 it("checks loopback state and issued client identity and handles denied consent", () => {
   expect(
     verifyCallback(
@@ -82,7 +98,8 @@ it("exchanges PKCE authorization, verifies signed identity, and checks granted p
     const params = new URLSearchParams(String(init?.body));
     expect(params.get("redirect_uri")).toBe(uri);
     expect(params.get("client_id")).toBe(clientId);
-    const verifier = params.get("code_verifier")!;
+    const verifier = params.get("code_verifier");
+    assert(verifier);
     const challenge = Buffer.from(
       await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)),
     ).toString("base64url");
@@ -107,7 +124,9 @@ it("exchanges PKCE authorization, verifies signed identity, and checks granted p
     }),
     async (url) => {
       authorize = new URL(url);
-      nonce = authorize.searchParams.get("nonce")!;
+      const received = authorize.searchParams.get("nonce");
+      assert(received);
+      nonce = received;
       expect(authorize.origin).toBe(issuer);
       expect(authorize.searchParams.get("ext_agent_host_id")).toMatch(/^urn:uuid:/);
     },
@@ -115,6 +134,7 @@ it("exchanges PKCE authorization, verifies signed identity, and checks granted p
   expect(await auth.signIn()).toBe(true);
   expect(await auth.status()).toMatchObject({
     active: clientId,
+    connected: true,
     profiles: [{ account: "fixture@example.invalid", connected: true }],
   });
   expect(await auth.access()).toMatchObject({ token: tokens.access_token });
@@ -143,9 +163,10 @@ it("rotates refresh tokens, retains a transient failure, and reconnects after in
   await expect(auth.access()).rejects.toThrow("authorize");
   expect((await local.read())?.registrations[0].credentials?.refresh).toBe("mock-refresh");
   expect((await auth.access()).token).toBe("replacement-access");
-  const renewed = (await local.read())!;
-  expect(renewed.registrations[0].credentials?.refresh).toBe("replacement-refresh");
-  renewed.registrations[0].credentials!.expires = 0;
+  const renewed = await local.read();
+  assert(renewed?.registrations[0].credentials);
+  expect(renewed.registrations[0].credentials.refresh).toBe("replacement-refresh");
+  renewed.registrations[0].credentials.expires = 0;
   await local.write(renewed);
   await expect(auth.access()).rejects.toThrow("Reconnect");
   expect((await auth.status()).profiles[0].connected).toBe(false);
@@ -205,7 +226,9 @@ it("sends PDF and image data inline using the active account and Responses API",
   for (const mime of ["image/png", "image/jpeg", "application/pdf"] as const) {
     const dataUrl = `data:${mime};base64,AAAA`;
     await provider.generate("instructions", "options", undefined, {}, { mime, dataUrl });
-    const [url, request] = transport.mock.calls.at(-1)!;
+    const last = transport.mock.calls.at(-1);
+    assert(last);
+    const [url, request] = last;
     expect(url).toBe("https://api.openai.com/v1/responses");
     expect(JSON.parse(String(request?.body)).input[0].content).toEqual([
       { type: "input_text", text: "options" },

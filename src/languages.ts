@@ -1,4 +1,4 @@
-export const languageCatalog = [
+const languageCatalog = [
   ["ar", "Arabic", "العربية", "🇸🇦"],
   ["zh", "Chinese", "中文", "🇨🇳"],
   ["en", "English", "English", "🇬🇧"],

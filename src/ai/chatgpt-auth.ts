@@ -2,8 +2,8 @@ import { createRemoteJWKSet, customFetch, jwtVerify } from "jose";
 
 export const issuer = "https://auth.openai.com";
 export const resource = "https://api.openai.com/v1";
-const planScope = "chatgpt.tokens.use.direct";
-const scopes = `openid profile email offline_access resource.invoke ${planScope}`;
+const planScopes = ["resource.invoke", "chatgpt.tokens.use.direct"];
+const scopes = `openid profile email offline_access ${planScopes.join(" ")}`;
 const dynamicClient = "dynamic_agent_client";
 const terminalRefresh = new Set([
   "invalid_grant",
@@ -62,8 +62,43 @@ export type BrowserAuthorization = (
 export const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 const nonempty = (value: unknown): value is string => typeof value === "string" && !!value;
-const permitted = (credentials?: Credentials) =>
-  !!credentials?.scopes.includes(planScope) && credentials.scopes.includes("resource.invoke");
+const permitted = (granted?: readonly string[]) =>
+  !!granted && planScopes.every((scope) => granted.includes(scope));
+
+// Verify the shape of the local file before exposing account information or
+// using it to construct a request. Extra fields survive a read/write cycle.
+export function isLocalState(value: unknown): value is LocalState {
+  const optionalString = (v: unknown) => v === undefined || typeof v === "string";
+  if (
+    !object(value) ||
+    !nonempty(value.host) ||
+    !/^urn:uuid:[a-f0-9-]+$/.test(value.host) ||
+    !optionalString(value.active) ||
+    !optionalString(value.pending) ||
+    (value.welcomed !== undefined && typeof value.welcomed !== "boolean") ||
+    !Array.isArray(value.registrations)
+  )
+    return false;
+  return value.registrations.every((entry: unknown) => {
+    if (
+      !object(entry) ||
+      !nonempty(entry.clientId) ||
+      ![entry.subject, entry.account, entry.idToken, entry.model].every(optionalString)
+    )
+      return false;
+    const c = entry.credentials;
+    return (
+      c === undefined ||
+      (object(c) &&
+        nonempty(c.access) &&
+        optionalString(c.refresh) &&
+        typeof c.expires === "number" &&
+        Number.isFinite(c.expires) &&
+        Array.isArray(c.scopes) &&
+        c.scopes.every(nonempty))
+    );
+  });
+}
 const encode = (buffer: Uint8Array) =>
   btoa(String.fromCharCode(...buffer))
     .replaceAll("+", "-")
@@ -99,7 +134,7 @@ function credentials(
   const granted =
     typeof data.scope === "string" ? data.scope.split(/\s+/).filter(Boolean) : previous?.scopes;
   if (!granted) throw new ChatGPTError("ChatGPT did not confirm the requested permissions.");
-  if (!granted.includes(planScope) || !granted.includes("resource.invoke")) return undefined;
+  if (!permitted(granted)) return undefined;
   const { access_token, refresh_token, expires_in, token_type } = data;
   const refresh = refresh_token ?? previous?.refresh;
   const expires = typeof expires_in === "number" ? Date.now() + expires_in * 1000 : 0;
@@ -146,15 +181,17 @@ export class ChatGPTAuth {
   }
   async status() {
     const state = await this.local.read();
+    const profiles = (state?.registrations ?? []).map((entry) => ({
+      id: entry.clientId,
+      account: entry.account,
+      model: entry.model,
+      signedIn: !!entry.idToken,
+      connected: permitted(entry.credentials?.scopes),
+    }));
     return {
       active: state?.active,
-      profiles: (state?.registrations ?? []).map((entry) => ({
-        id: entry.clientId,
-        account: entry.account,
-        model: entry.model,
-        signedIn: !!entry.idToken,
-        connected: permitted(entry.credentials),
-      })),
+      profiles,
+      connected: profiles.some((profile) => profile.id === state?.active && profile.connected),
     };
   }
   async select(clientId: string) {
@@ -227,7 +264,7 @@ export class ChatGPTAuth {
             code_challenge_method: "S256",
             code_challenge: encode(new Uint8Array(digest)),
             ...(!registration ? { agent_name_hint: "Lexicon" } : {}),
-            ...(previous && !permitted(previous.credentials) ? { prompt: "consent" } : {}),
+            ...(previous && !permitted(previous.credentials?.scopes) ? { prompt: "consent" } : {}),
           }).toString();
           signal.throwIfAborted();
           await this.openBrowser(url.href);
@@ -289,7 +326,7 @@ export class ChatGPTAuth {
           ];
           if (state.pending === entry.clientId) delete state.pending;
           state.active = entry.clientId;
-          const firstPlanUse = !state.welcomed && permitted(entry.credentials);
+          const firstPlanUse = !state.welcomed && permitted(entry.credentials?.scopes);
           if (firstPlanUse) state.welcomed = true;
           await this.local.write(state);
           return firstPlanUse;
@@ -306,7 +343,7 @@ export class ChatGPTAuth {
     return this.local.exclusive(async () => {
       const state = await this.local.read();
       const entry = state?.registrations.find((profile) => profile.clientId === state.active);
-      if (!state || !entry?.credentials || !permitted(entry.credentials))
+      if (!state || !entry?.credentials || !permitted(entry.credentials.scopes))
         throw new ChatGPTError(
           "Connect an eligible ChatGPT account and allow plan usage in Lexicon settings.",
         );

@@ -2,11 +2,12 @@ import { Platform } from "obsidian";
 import {
   ChatGPTAuth,
   ChatGPTError,
+  isLocalState,
   issuer,
+  object,
   resource,
   verifyCallback,
   type BrowserAuthorization,
-  type LocalState,
   type LocalStorage,
   type Transport,
 } from "./chatgpt-auth";
@@ -24,6 +25,7 @@ export function desktopChatGPT(): { provider?: ChatGPTProvider; reason?: string 
         "AI currently requires the protected local credential storage used on macOS and Linux.",
     };
   try {
+    // Keep literal requires inside the platform gate. Static imports run on mobile.
     const http = require("node:http") as typeof import("node:http");
     const https = require("node:https") as typeof import("node:https");
     const fs = require("node:fs/promises") as typeof import("node:fs/promises");
@@ -37,7 +39,6 @@ export function desktopChatGPT(): { provider?: ChatGPTProvider; reason?: string 
     const directory = path.join(os.homedir(), ".lexicon-chatgpt");
     const file = path.join(directory, "connection.json");
     const lock = path.join(directory, "connection.lock");
-    const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
     const storageError = () =>
       new ChatGPTError(
         "Could not access protected ChatGPT storage. Check permissions on ~/.lexicon-chatgpt.",
@@ -59,12 +60,11 @@ export function desktopChatGPT(): { provider?: ChatGPTProvider; reason?: string 
             entry.size > 1_000_000
           )
             throw storageError();
-          const data = JSON.parse(await fs.readFile(file, "utf8")) as LocalState;
-          if (!/^urn:uuid:[a-f0-9-]+$/.test(data.host) || !Array.isArray(data.registrations))
-            throw storageError();
+          const data: unknown = JSON.parse(await fs.readFile(file, "utf8"));
+          if (!isLocalState(data)) throw storageError();
           return data;
         } catch (error) {
-          if (missing(error)) return undefined;
+          if (object(error) && error.code === "ENOENT") return undefined;
           throw storageError();
         }
       },
@@ -93,7 +93,7 @@ export function desktopChatGPT(): { provider?: ChatGPTProvider; reason?: string 
           await checkDirectory();
           await fs.mkdir(lock, { mode: 0o700 });
         } catch (error) {
-          if ((error as NodeJS.ErrnoException)?.code === "EEXIST")
+          if (object(error) && error.code === "EEXIST")
             throw new ChatGPTError(
               "Another Obsidian window is updating the ChatGPT connection. Try again shortly.",
             );
@@ -165,6 +165,8 @@ export function desktopChatGPT(): { provider?: ChatGPTProvider; reason?: string 
       signal.throwIfAborted();
       let uri = "";
       let settled = false;
+      // The Promise executor synchronously installs both callbacks before
+      // the listener starts. Older Obsidian runtimes lack Promise.withResolvers.
       let resolve!: (callback: ReturnType<typeof verifyCallback>) => void;
       let reject!: (error: unknown) => void;
       const result = new Promise<ReturnType<typeof verifyCallback>>((accept, fail) => {

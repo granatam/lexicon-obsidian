@@ -2,49 +2,43 @@
   import { flushSync, onMount, tick } from "svelte";
   import { setTooltip, type App as ObsidianApp } from "obsidian";
   import {
-    builtInLanguageCodes,
+    activeCards,
     languageDeletion,
-    queue,
-    same,
-    scopedQueue,
+    sameItem,
+    StudyQueues,
+    type StudyQueue,
     type Item,
     type Library,
     type LanguageDeletion,
-    type Service,
     type StudyScope,
   } from "./library";
-  import {
-    Problem,
-    languageTag,
-    type Card,
-    type CardDetails,
-    type Deck,
-    type Profile,
-    type Review,
-  } from "./codec";
+  import type { LibraryService } from "./library-service";
+  import { Problem, languageTag, type Card, type Deck, type Profile, type Review } from "./codec";
   import { catalogByCode, searchLanguages } from "./languages";
   import { ratings, type Grade } from "./scheduler";
   import ActivityHeatmap from "./ActivityHeatmap.svelte";
-  import CardMarkdown from "./CardMarkdown.svelte";
+  import Icon from "./Icon.svelte";
+  import StudySetup from "./StudySetup.svelte";
+  import StudyCard from "./StudyCard.svelte";
+  import WordEditor from "./WordEditor.svelte";
+  import { number, wordCount, duration } from "./format";
   import WordDetails from "./WordDetails.svelte";
   import ContextMenu from "./ContextMenu.svelte";
   import { anchored } from "./popover";
   import Dialog from "./Dialog.svelte";
   import ProgressMeter from "./ProgressMeter.svelte";
   import {
-    acceptedAnswers,
-    answerHint,
     defaultSessionOptions,
-    sessionSizes,
     initialWords,
-    matchesAnswer,
+    nextEntry,
     snapshotEntries,
-    translationPrompt,
+    type Answer,
+    type StudyPreferences,
     type SessionEntry,
     type SessionOptions,
   } from "./study-session";
   import { markdownPreview } from "./card-markdown";
-  import { cardsStudiedToday, localDay, studyActivityCounts, studyStreaks } from "./activity";
+  import { cardsStudiedToday, localDay, studyActivityCounts, currentStreak } from "./activity";
   import {
     emptyFilters,
     indexVocabulary,
@@ -56,30 +50,17 @@
     type VocabularyFilters,
     type VocabularySort,
   } from "./vocabulary";
-  import {
-    meaningLimit,
-    normalizeVocabulary,
-    sameMeaning,
-    type Meaning,
-    type Suggestion,
-  } from "./meanings";
-  import { autocomplete } from "./ai/generation";
-  import { aiMessage } from "./ai/chatgpt-auth";
+  import type { Suggestion } from "./meanings";
   import type { desktopChatGPT } from "./ai/desktop";
   import AiSettings from "./ai/AiSettings.svelte";
-  import MeaningFields from "./ai/MeaningFields.svelte";
-  import SuggestionReview from "./ai/SuggestionReview.svelte";
   import TopicGeneration from "./ai/TopicGeneration.svelte";
   import AiImport from "./ai/AiImport.svelte";
   import NewTopic from "./NewTopic.svelte";
   interface Props {
     app: ObsidianApp;
     chatGPT: ReturnType<typeof desktopChatGPT>;
-    service: Service;
-    studyPreferences: {
-      read: () => Promise<SessionOptions>;
-      write: (options: SessionOptions) => Promise<void>;
-    };
+    service: LibraryService;
+    studyPreferences: StudyPreferences;
     target: HTMLElement;
   }
 
@@ -113,47 +94,8 @@
   });
   const unassigned = "";
   const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
-  const labels = {
-    again: "Again",
-    hard: "Hard",
-    good: "Good",
-    easy: "Easy",
-  };
-  const modeChoices = [
-    {
-      value: "flashcards",
-      label: "Flashcards",
-      description: "Recall mentally, then reveal the answer.",
-    },
-    {
-      value: "type",
-      label: "Type answer",
-      description: "Enter your answer before revealing the card.",
-    },
-  ] as const;
-  const directionChoices = [
-    {
-      value: "forward",
-      label: "Word to meaning",
-      description: "Recall the meaning or definition.",
-    },
-    {
-      value: "reverse",
-      label: "Meaning to word",
-      description: "Recall the original word or phrase.",
-    },
-    { value: "mixed", label: "Mixed", description: "Randomly choose a direction for each card." },
-  ] as const;
-  const ratingHelp: Record<Grade, string> = {
-    again: "I didn’t remember",
-    hard: "I remembered with difficulty",
-    good: "I remembered",
-    easy: "I remembered easily",
-  };
   const locale = "en";
   const collator = new Intl.Collator(locale, { sensitivity: "base", numeric: true });
-  const number = new Intl.NumberFormat(locale);
-  const wordCount = (count: number) => `${number.format(count)} ${count === 1 ? "word" : "words"}`;
   const messages = {
     changed: "Data changed. Reopen to use the latest version.",
     missing: "Missing profile. Wait for Sync or restore a backup.",
@@ -162,7 +104,7 @@
     busy: "A save is in progress.",
   };
   const systemZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-  let lib: Library | null | undefined = $state();
+  let lib = $state.raw<Library | null>();
   let section: Section = $state("home");
   let language = $state("en");
   let sidebarCollapsed = $state(false);
@@ -179,53 +121,36 @@
   let workspaces = $state<Record<string, Workspace>>({ ":en": newWorkspace() });
   let workspace = $derived(search ?? workspaces[`:${language}`]);
   let showVocabulary = $derived(!!search || wordsExpanded);
-  let screen: "list" | "study" | "done" = $state("list");
-  let dialog:
-    | "study-options"
-    | "delete-language"
-    | "delete-vocabulary"
-    | "rename"
-    | "move"
-    | "deck"
-    | "edit"
-    | "limits"
-    | "study-discard"
-    | "ai-welcome"
-    | "generate"
-    | "import"
-    | undefined = $state();
-  let renameTarget = $state.raw<Deck>();
+  type WordDialog = { kind: "edit"; deckId: string; card?: Card };
+  // Keep the original target through rescans. Saves compare it with the live vault.
+  type DialogState =
+    | WordDialog
+    | { kind: "study-options"; scope: StudyScope; name: string }
+    | { kind: "delete-language"; plan: LanguageDeletion }
+    | {
+        kind: "delete-vocabulary";
+        target: Card | Deck;
+        words: readonly Card[];
+        editor?: WordDialog;
+      }
+    | { kind: "rename" | "move" | "limits" | "generate"; deck: Deck }
+    | { kind: "deck" | "study-discard" | "ai-welcome" | "import" };
+  let dialog = $state.raw<DialogState>();
+  let wordDraft = $derived(
+    dialog?.kind === "edit"
+      ? dialog
+      : dialog?.kind === "delete-vocabulary"
+        ? dialog.editor
+        : undefined,
+  );
   let dialogTrigger = $state.raw<HTMLElement>();
-  let deleting = $state.raw<{ target: Card | Deck; words: readonly Card[] }>();
   let name = $state(""),
-    front = $state(""),
     error = $state("");
-  let editing: Card | undefined = $state();
-  const detailsFor = (card?: Card): CardDetails => ({
-    hint: card?.hint ?? "",
-    example: card?.example ?? "",
-    exampleTranslation: card?.exampleTranslation ?? "",
-  });
-  let cardDetails = $state(detailsFor());
-  let editorMeanings = $state<Meaning[]>([]);
-  let originalMeanings = "";
-  let back = $derived(editorMeanings[0]?.translations[0] ?? "");
-  let connectPanel = $state(false);
-  let pendingRemoval = $state("");
+  let wordEditor = $state<WordEditor>();
   let aiConnected = $state(false);
-  let translationLanguage = $state("");
-  let aiRequest = $state.raw<AbortController>();
-  let aiReview = $state.raw<Suggestion[]>();
-  let aiError = $state("");
-  let aiNotice = $state("");
-  let bulkTarget = $state.raw<Deck>();
   let bulkDirty = $state(false);
   let bulkSummary = $state.raw<{ topic: string; message: string }>();
-  let editingDeckId = $state("");
-  let editingLimits: Deck | undefined = $state();
-  let deletingLanguage = $state.raw<LanguageDeletion>();
   let confirmTopicDeletion = $state(false);
-  let movingDeck: Deck | undefined = $state();
   let moveTo = $state("");
   let newPerDay = $state<number | null>(null);
   let reviewPerDay = $state<number | null>(null);
@@ -252,32 +177,23 @@
     choices: SessionOptions;
     entries: readonly SessionEntry[];
   }>();
-  let options = $state<{ scope: StudyScope; name: string }>();
   let lastChoices = $state.raw(defaultSessionOptions);
-  let choices = $state({ ...defaultSessionOptions });
-  let current: Item | undefined = $state();
-  let typedAnswer = $state("");
-  let hinted = $state(false);
-  let pending: Review | undefined = $state();
-  let intervals: number[] = $state([]);
+  let current = $state.raw<SessionEntry>();
+  const blankAnswer = (): Answer => ({ typed: "", hinted: false, intervals: [] });
+  let answer = $state(blankAnswer());
+  let pending = $state.raw<Review>();
   let busy = $state(false),
     reloading = $state(false),
     previewing = $state(false),
     blocked = $state(false),
     discard = $state(false);
-  type SavedAnswer = {
-    item: Item;
-    event: Review;
-    intervals: readonly number[];
-    typed: string;
-    hinted: boolean;
-  };
+  type SavedAnswer = SessionEntry & { event: Review; answer: Answer };
   let answers = $state.raw<readonly SavedAnswer[]>([]);
   let practiced = $derived(new Set(answers.map(({ item }) => item.card.id)));
   let introduced = $derived(answers.filter(({ event }) => event.previousEventId === null).length);
-  let endedEarly = $state(false),
-    elapsed = $state(0),
-    now = $state(0),
+  let summary = $state.raw<{ early: boolean; elapsed: number }>();
+  let screen = $derived(!session ? "list" : summary ? "done" : "study");
+  let now = $state(0),
     generation = 0,
     dirty = false,
     closed = false;
@@ -290,14 +206,8 @@
         code)
       : "Unassigned";
   let languages = $derived.by(() => {
-    const codes = new Set([
-      ...builtInLanguageCodes.filter((code) => !lib?.profile.hiddenLanguages.has(code)),
-      ...(lib?.languages.keys() ?? []),
-      ...(lib?.languageConflicts ?? []),
-      ...(lib?.deckLanguageCodes ?? []),
-      ...(lib?.decks.map((d) => d.language ?? unassigned) ?? []),
-    ]);
-    if (lib?.activity.some((entry) => entry.language === unassigned)) codes.add(unassigned);
+    if (!lib) return [];
+    const codes = lib.languageCodes;
     const enabled = [...codes].filter(Boolean);
     enabled.sort(
       (a, b) => collator.compare(languageName(a), languageName(b)) || collator.compare(a, b),
@@ -315,7 +225,7 @@
       const study = lib?.study.get(deck.id);
       if (!study) continue;
       total += study.cardCount;
-      introduced += study.items.filter((item) => item.lastId !== undefined).length;
+      introduced += study.items.filter((item) => item.state).length;
     }
     return { total, introduced };
   });
@@ -332,10 +242,10 @@
         : [],
   );
   let aiVocabulary = $derived(
-    aiReview || dialog === "generate"
-      ? (lib?.cards ?? [])
-          .filter((card) => !card.archived && languageDeckIds.has(card.deck))
-          .flatMap((card) => card.meanings.map((meaning) => ({ ...meaning, word: card.front })))
+    lib && dialog?.kind === "generate"
+      ? activeCards(lib, language).flatMap((card) =>
+          card.meanings.map((meaning) => ({ ...meaning, word: card.front })),
+        )
       : [],
   );
   let vocabularyLocale = $derived(language || locale);
@@ -367,60 +277,17 @@
   let filterCount = $derived(
     Number(workspace.filters.status !== "All") + Number(!!workspace.filters.topic),
   );
-  let deckQueueEntries = $derived.by(() => {
-    const data = lib;
-    return data?.decks.map((deck) => ({ deck, summary: queue(data, now, deck.id) })) ?? [];
-  });
-  let deckQueues = $derived(
-    new Map(deckQueueEntries.map(({ deck, summary }) => [deck.id, summary])),
-  );
+  let queues = $derived(lib ? new StudyQueues(lib, now) : undefined);
   let todayDate = $derived(lib ? localDay(lib.profile.day, now) : "");
   let homeActivity = $derived(
     lib && section === "home" ? studyActivityCounts(lib.activity, now) : new Map<string, number>(),
   );
-  let streak = $derived(todayDate ? studyStreaks(homeActivity, todayDate).current : 0);
-  let languageQueues = $derived.by(() => {
-    const data = lib;
-    return new Map(
-      data ? languages.map((code) => [code, scopedQueue(data, now, { language: code })]) : [],
-    );
-  });
-  let ready = $derived(topic ? deckQueues.get(topic.id) : undefined);
-  let sessionQueue = $derived(lib && session ? scopedQueue(lib, now, session.scope) : undefined);
+  let streak = $derived(todayDate ? currentStreak(homeActivity, todayDate) : 0);
+  let ready = $derived(topic ? queues?.get({ deckId: topic.id }) : undefined);
+  let sessionQueue = $derived(session && queues?.get(session.scope));
   let sessionTotal = $derived(session?.entries.length ?? 1);
-  let optionQueue = $derived(lib && options ? scopedQueue(lib, now, options.scope) : undefined);
-  let configuredWords = $derived(optionQueue ? initialWords(optionQueue, choices) : []);
-  const vocabularyChoices = [
-    { value: "scheduled", label: "Due for review" },
-    { value: "new", label: "New words" },
-    { value: "all", label: "Review and new words" },
-  ] as const;
   let sessionContext = $derived(session && studyContext(session.scope, session.name));
-  let currentDirection = $derived(
-    session?.entries.find(({ item }) => item.card.id === current?.card.id)?.direction ?? "forward",
-  );
-  let reversed = $derived(currentDirection === "reverse");
   let typing = $derived(session?.choices.mode === "type");
-  let accepted = $derived.by(() => {
-    if (!current) return [];
-    const card = current.card;
-    const currentLanguage = lib?.study.get(card.deck)?.deck.language;
-    const peers = reversed
-      ? (lib?.items ?? [])
-          .filter((item) => lib?.study.get(item.card.deck)?.deck.language === currentLanguage)
-          .map((item) => item.card)
-      : [];
-    return acceptedAnswers(card, currentDirection, peers);
-  });
-  let hint = $derived(answerHint(accepted[0] ?? "", reversed ? undefined : current?.card.hint));
-  let exactMatch = $derived(matchesAnswer(typedAnswer, accepted));
-  let sessionLabel = $derived(
-    session &&
-      [
-        session.choices.mode === "type" ? "Type answer" : "Flashcards",
-        reversed ? "Meaning → Word" : "Word → Meaning",
-      ].join(" · "),
-  );
   function studyContext(scope: StudyScope, fallback: string) {
     if ("language" in scope) return `${languageName(scope.language)} · All topics`;
     const source = lib?.study.get(scope.deckId)?.deck;
@@ -428,18 +295,10 @@
     return `${languageName(source.language ?? unassigned)} · ${source.name}`;
   }
   let overview = $derived.by(() =>
-    !topic && section === "language" ? languageQueues.get(language) : undefined,
+    !topic && section === "language" ? queues?.get({ language }) : undefined,
   );
   function problem(e: unknown) {
     return e instanceof Problem ? messages[e.code] + " " + e.path : "Could not access vault files.";
-  }
-  function duration(ms: number) {
-    const unit = ms < 3600000 ? 60000 : ms < 86400000 ? 3600000 : 86400000;
-    return (
-      Math.max(1, Math.round(ms / unit)) +
-      " " +
-      (unit === 60000 ? "min" : unit === 3600000 ? "hr" : "d")
-    );
   }
   function focus(selector = "h2", preventScroll = false) {
     void tick().then(() => {
@@ -451,13 +310,12 @@
     if (section === "language" && lib && !languages.includes(language)) {
       section = "home";
     }
-    screen = "list";
-    options = undefined;
+    summary = undefined;
     session = undefined;
     answers = [];
     current = undefined;
     pending = undefined;
-    intervals = [];
+    answer = blankAnswer();
     error = "";
     discard = false;
     if (scroll) {
@@ -605,16 +463,16 @@
   function toggleBrowse(panel: "filter" | "sort") {
     browsePanel = browsePanel === panel ? undefined : panel;
   }
-  function showDialog(next: NonNullable<typeof dialog>, trigger?: HTMLElement) {
-    if (!dialog) dialogTrigger = trigger?.closest("details")?.querySelector("summary") ?? trigger;
+  function showDialog(next: DialogState, trigger?: HTMLElement) {
     const menu = trigger?.closest("details");
+    if (!dialog) dialogTrigger = menu?.querySelector("summary") ?? trigger;
     if (menu) menu.open = false;
     error = "";
     dialog = next;
   }
   function newDeck(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
     name = "";
-    showDialog("deck", event.currentTarget);
+    showDialog({ kind: "deck" }, event.currentTarget);
   }
   async function createTopic(title: string, code: string) {
     const created = await save(() => service.deck(title, code));
@@ -622,232 +480,92 @@
   }
   function confirmDeleteLanguage(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
     if (!lib) return;
-    deletingLanguage = languageDeletion(lib, language);
-    if (!deletingLanguage) return;
+    const plan = languageDeletion(lib, language);
+    if (!plan) return;
     confirmTopicDeletion = false;
-    showDialog("delete-language", event.currentTarget);
+    showDialog({ kind: "delete-language", plan }, event.currentTarget);
   }
-  function rename(target: Deck, trigger: HTMLElement) {
-    renameTarget = target;
-    name = target.name;
-    showDialog("rename", trigger);
+  function rename(deck: Deck, trigger: HTMLElement) {
+    name = deck.name;
+    showDialog({ kind: "rename", deck }, trigger);
   }
   function deleteVocabulary(target: Card | Deck, trigger: HTMLElement) {
-    deleting = {
-      target,
-      words:
-        target.type === "card" ? [target] : (lib?.cards.filter((c) => c.deck === target.id) ?? []),
-    };
-    showDialog("delete-vocabulary", trigger);
+    showDialog(
+      {
+        kind: "delete-vocabulary",
+        target,
+        editor: wordDraft,
+        words:
+          target.type === "card"
+            ? [target]
+            : (lib?.cards.filter((c) => c.deck === target.id) ?? []),
+      },
+      trigger,
+    );
   }
   function cancelVocabularyDeletion() {
-    if (deleting?.target.type === "card") {
-      dialog = "edit";
-      error = "";
-    } else closeDialog();
+    if (wordDraft) showDialog(wordDraft);
+    else closeDialog();
   }
   function closeDialog() {
-    if (dialog === "study-options") options = undefined;
-    cancelAi();
-    aiReview = undefined;
     dialog = undefined;
     discard = false;
     error = "";
   }
   function requestDialogClose() {
     if (busy) return;
-    if (dialog === "study-discard") closeDialog();
-    else if (dialog === "delete-vocabulary") cancelVocabularyDeletion();
-    else if (
-      (dialog === "edit" &&
-        (front !== (editing?.front ?? "") ||
-          JSON.stringify(cardDetails) !== JSON.stringify(detailsFor(editing)) ||
-          JSON.stringify(editorMeanings) !== originalMeanings ||
-          !!aiReview)) ||
-      (dialog === "deck" && name.trim()) ||
-      (dialog === "rename" && name !== renameTarget?.name) ||
-      (dialog === "move" && moveTo) ||
-      ((dialog === "generate" || dialog === "import") && bulkDirty) ||
-      (dialog === "limits" &&
-        (newPerDay !== (editingLimits?.limits.newPerDay ?? null) ||
-          reviewPerDay !== (editingLimits?.limits.reviewPerDay ?? null)))
+    if (!dialog) return;
+    if (dialog.kind === "delete-vocabulary") return cancelVocabularyDeletion();
+    if (
+      (dialog.kind === "edit" && wordEditor?.hasChanges()) ||
+      (dialog.kind === "deck" && name.trim()) ||
+      (dialog.kind === "rename" && name !== dialog.deck.name) ||
+      (dialog.kind === "move" && moveTo) ||
+      ((dialog.kind === "generate" || dialog.kind === "import") && bulkDirty) ||
+      (dialog.kind === "limits" &&
+        (newPerDay !== (dialog.deck.limits.newPerDay ?? null) ||
+          reviewPerDay !== (dialog.deck.limits.reviewPerDay ?? null)))
     )
       discard = true;
     else closeDialog();
   }
   function moveDeck(deck: Deck, trigger: HTMLElement) {
-    movingDeck = deck;
     moveTo = "";
-    showDialog("move", trigger);
+    showDialog({ kind: "move", deck }, trigger);
   }
   function leave() {
-    if (pending) showDialog("study-discard", main?.querySelector(".retry") ?? undefined);
-    else if (screen === "study") finishReview(true);
-    else list();
+    if (pending) showDialog({ kind: "study-discard" }, main?.querySelector(".retry") ?? undefined);
+    else finishReview(true);
   }
   function editor(card: Card | undefined, trigger: HTMLElement) {
     if (!topic) return;
     rememberVocabularyScroll();
     browsePanel = undefined;
-    editing = card;
-    editingDeckId = topic.id;
-    front = card?.front ?? "";
-    cardDetails = detailsFor(card);
-    editorMeanings = card
-      ? $state.snapshot(card.meanings)
-      : [{ id: service.id(), translations: [""], examples: [] }];
-    originalMeanings = JSON.stringify(editorMeanings);
-    connectPanel = false;
-    pendingRemoval = "";
-    translationLanguage = defaultTranslation(topic);
-    aiError = aiNotice = "";
-    showDialog("edit", trigger);
+    showDialog({ kind: "edit", card, deckId: topic.id }, trigger);
   }
   function defaultTranslation(deck?: Deck) {
     return deck?.answerLanguage ?? languageTag(navigator.language) ?? "en";
   }
   function openBulk(trigger: HTMLElement) {
     if (!topic) return;
-    bulkTarget = topic;
     bulkDirty = false;
     bulkSummary = undefined;
-    showDialog("generate", trigger);
+    showDialog({ kind: "generate", deck: topic }, trigger);
   }
-  function addMeaning() {
-    editorMeanings.push({ id: service.id(), translations: [""], examples: [] });
+  async function saveTopicSuggestions(selected: Suggestion[]) {
+    if (dialog?.kind !== "generate") return;
+    const { id, language } = dialog.deck;
+    const result = await save(() => service.saveGenerated(id, language ?? unassigned, selected));
+    if (!result || blocked || closed) return;
+    const summary = `${result.added} added, ${result.updated} updated, ${result.duplicates} duplicates skipped.`;
+    if (result.incomplete)
+      return `Could not finish saving. ${summary} Retry the remaining selection.`;
+    bulkSummary = { topic: id, message: summary };
+    closeDialog();
   }
-  function validMeanings() {
-    return editorMeanings.every(({ translations }) => {
-      const accepted = translations.filter((value) => value.trim()).map(normalizeVocabulary);
-      return !!translations[0].trim() && new Set(accepted).size === accepted.length;
-    });
-  }
-  function cleanedMeanings() {
-    return editorMeanings.map((meaning) => ({
-      ...$state.snapshot(meaning),
-      translations: meaning.translations.map((value) => value.trim()).filter(Boolean),
-      examples: meaning.examples.map((value) => value.trim()).filter(Boolean),
-      context: meaning.context?.trim() || undefined,
-    }));
-  }
-  function cancelAi() {
-    aiRequest?.abort();
-    aiRequest = undefined;
-  }
-  async function generateAutocomplete(direction: "word" | "translation") {
-    if (!aiConnected || !language) {
-      connectPanel = true;
-      return;
-    }
-    const translated = translationLanguage.trim();
-    if (!topic || !language || !translated || !chatGPT.provider || aiRequest) return;
-    const controller = new AbortController();
-    aiRequest = controller;
-    aiError = aiNotice = "";
-    try {
-      const suggestions = await autocomplete(
-        chatGPT.provider,
-        {
-          direction,
-          term: direction === "word" ? front : back,
-          meaning: direction === "word" ? back.trim() || undefined : undefined,
-          language: topic.studyLanguage ?? language,
-          translationLanguage: translated,
-          topic: topic.name,
-          level: topic.level,
-        },
-        controller.signal,
-      );
-      if (!controller.signal.aborted) {
-        aiReview = suggestions;
-        await tick();
-        main?.ownerDocument.querySelector<HTMLElement>(".lexicon-dialog .ai-review-title")?.focus();
-      }
-    } catch (failure) {
-      if (!controller.signal.aborted) aiError = aiMessage(failure);
-    } finally {
-      if (aiRequest === controller) aiRequest = undefined;
-    }
-  }
-  function persistGenerated(
-    deck: string,
-    code: string,
-    selected: Suggestion[],
-    done: (summary: string) => void,
-    partial: (summary: string) => void,
-  ) {
-    let result: Awaited<ReturnType<Service["saveGenerated"]>>;
-    void save(
-      async () => {
-        result = await service.saveGenerated(deck, code, selected);
-      },
-      () => {
-        const summary = `${result.added} added, ${result.updated} updated, ${result.duplicates} duplicates skipped.`;
-        if (result.incomplete) {
-          partial(`Could not finish saving. ${summary} Retry the remaining selection.`);
-        } else done(summary);
-      },
-    );
-  }
-  function saveSuggestions(selected: Suggestion[]) {
-    const draft = $state.snapshot(editorMeanings);
-    for (const { word, translations, examples, context, level } of selected) {
-      const content = { translations, examples, context, level };
-      if (front.trim() && normalizeVocabulary(front) !== normalizeVocabulary(word)) {
-        aiError = "The word changed. Dismiss this preview and try again.";
-        return;
-      }
-      const target =
-        draft.find((m) => sameMeaning(m, content)) ??
-        draft.find((m) => !m.translations.some((t) => t.trim()));
-      if (!target) draft.push({ ...content, id: service.id() });
-      else {
-        for (const key of ["translations", "examples"] as const) {
-          const unique = new Set(target[key].map(normalizeVocabulary));
-          target[key] = target[key].filter((t) => t.trim());
-          for (const value of content[key])
-            if (!unique.has(normalizeVocabulary(value))) target[key].push(value);
-        }
-        target.context ||= content.context;
-        target.level ??= content.level;
-      }
-      if (
-        draft.length > meaningLimit ||
-        draft.some((m) => m.translations.length > 8 || m.examples.length > 6)
-      ) {
-        aiError = "Too many meanings, synonyms or examples. Select fewer suggestions.";
-        return;
-      }
-    }
-    const first = selected[0];
-    if (!front.trim()) front = first.word;
-    if (sameMeaning(draft[0], first)) {
-      if (!cardDetails.hint.trim()) cardDetails.hint = first.hint ?? "";
-      if (!cardDetails.exampleTranslation.trim() && draft[0].examples[0] === first.examples[0])
-        cardDetails.exampleTranslation = first.exampleTranslation ?? "";
-    }
-    editorMeanings = draft;
-    aiReview = undefined;
-    aiError = "";
-    aiNotice = "Suggestions applied to draft. Review before saving.";
-  }
-  function saveTopicSuggestions(selected: Suggestion[], partial: (summary: string) => void) {
-    if (!bulkTarget) return;
-    const deck = bulkTarget.id;
-    persistGenerated(
-      deck,
-      bulkTarget.language ?? unassigned,
-      selected,
-      (summary) => {
-        bulkSummary = { topic: deck, message: summary };
-        closeDialog();
-      },
-      partial,
-    );
-  }
-  function dialogTitle() {
+  function dialogTitle(dialog: DialogState) {
     if (discard) return "Discard changes?";
-    switch (dialog) {
+    switch (dialog.kind) {
       case "study-options":
         return "Study session";
       case "ai-welcome":
@@ -859,13 +577,9 @@
       case "import":
         return "Import with AI";
       case "delete-language":
-        return deletingLanguage
-          ? `Delete ${languageName(deletingLanguage.code)}?`
-          : "Delete language?";
+        return `Delete ${languageName(dialog.plan.code)}?`;
       case "delete-vocabulary":
-        return deleting?.target.type === "deck"
-          ? `Delete ${deleting.target.name}?`
-          : "Delete word?";
+        return dialog.target.type === "deck" ? `Delete ${dialog.target.name}?` : "Delete word?";
       case "rename":
         return "Rename topic";
       case "limits":
@@ -874,36 +588,19 @@
         return "Move topic";
       case "deck":
         return "New topic";
-      default:
-        return editing ? "Edit word" : "Add word";
+      case "edit":
+        return dialog.card ? "Edit word" : "Add word";
     }
   }
   function editLimits(deck: Deck, trigger: HTMLElement) {
-    editingLimits = deck;
     newPerDay = deck.limits.newPerDay ?? null;
     reviewPerDay = deck.limits.reviewPerDay ?? null;
-    showDialog("limits", trigger);
+    showDialog({ kind: "limits", deck }, trigger);
   }
   function advance() {
-    const eligible = new Map(sessionQueue?.all.map((item) => [item.card.id, item]));
-    current = undefined;
-    for (const { item } of session?.entries ?? []) {
-      if (practiced.has(item.card.id)) continue;
-      const live = eligible.get(item.card.id);
-      if (same(item, live)) {
-        current = live;
-        break;
-      }
-    }
-    current ??= session?.entries
-      .filter(({ item }) => practiced.has(item.card.id))
-      .map(({ item }) => eligible.get(item.card.id))
-      .find((item) => item?.reviews.at(-1)?.sessionId === session?.id);
-    intervals = [];
-    typedAnswer = "";
-    hinted = false;
+    current = session && sessionQueue && nextEntry(session, sessionQueue, practiced);
+    answer = blankAnswer();
     if (current) {
-      screen = "study";
       void tick().then(() => {
         const pane = main?.querySelector(".review-scroll");
         if (pane) pane.scrollTop = 0;
@@ -912,40 +609,37 @@
     } else finishReview(practiced.size < sessionTotal);
   }
   function finishReview(early: boolean, notice = "") {
-    if (!answers.length) {
+    if (!session || !answers.length) {
       list();
       error = notice;
       return;
     }
-    elapsed = Math.max(0, service.now() - (session?.started ?? service.now()));
-    endedEarly = early;
+    summary = { early, elapsed: Math.max(0, service.now() - session.started) };
     current = undefined;
     pending = undefined;
-    intervals = [];
     discard = false;
     error = notice;
-    screen = "done";
     focus("h1");
   }
   function configureStudy(scope: StudyScope, name: string, trigger: HTMLElement) {
     if (!lib) return;
     rememberVocabularyScroll();
-    options = { scope, name };
     now = service.now();
-    choices = { ...lastChoices };
-    showDialog("study-options", trigger);
+    showDialog({ kind: "study-options", scope, name }, trigger);
   }
-  async function startConfiguredStudy(event: SubmitEvent) {
-    event.preventDefault();
-    if (!options || busy) return;
-    const { scope, name } = options;
+  async function startConfiguredStudy(selected: SessionOptions) {
+    if (dialog?.kind !== "study-options" || busy) return;
+    const { scope, name } = dialog;
     busy = true;
     error = "";
     try {
       await refresh();
-      if (closed || blocked || !configuredWords.length) return;
-      const selected = $state.snapshot(choices);
-      const entries = snapshotEntries(configuredWords, selected.direction);
+      if (closed || blocked || !queues) return;
+      const entries = snapshotEntries(
+        initialWords(queues.get(scope), selected),
+        selected.direction,
+      );
+      if (!entries.length) return;
       closeDialog();
       lastChoices = selected;
       session = {
@@ -977,23 +671,20 @@
       const data = await service.scan();
       if (token !== generation) return;
       now = service.now();
-      const item = current;
+      const previous = lib;
+      lib = data;
+      const item = current?.item;
       if (
         screen === "study" &&
         session &&
         item &&
         !pending &&
         (!data ||
-          data.profile.fingerprint !== lib?.profile.fingerprint ||
-          !scopedQueue(data, now, session.scope).all.some((i) => same(item, i)))
+          data.profile.fingerprint !== previous?.profile.fingerprint ||
+          !sessionQueue?.all.some((i) => sameItem(item, i)))
       ) {
-        if (answers.length) finishReview(true, messages.changed);
-        else {
-          list();
-          error = messages.changed;
-        }
+        finishReview(true, messages.changed);
       }
-      lib = data;
       if (section === "language" && !languages.includes(language) && screen === "list") {
         navigate("home");
       }
@@ -1027,14 +718,15 @@
     try {
       const result = await action();
       await refresh(true);
-      if (blocked && dialog === "import") return result;
+      if (closed) return;
+      if (blocked && dialog?.kind === "import") return result;
       if (!blocked) after?.();
       else if (screen === "study" && answers.length && !pending) {
         finishReview(true, error);
         focus(".reload");
       } else {
         dialog = undefined;
-        screen = "list";
+        summary = undefined;
         session = undefined;
         current = undefined;
         focus(".reload");
@@ -1050,46 +742,43 @@
     }
   }
   async function reveal(keyboard: boolean) {
-    if (!current || busy || previewing || intervals.length) return;
-    const item = current;
+    if (!current || busy || previewing || answer.intervals.length) return;
+    const entry = current;
     previewing = true;
     error = "";
     try {
-      const values = await service.preview(item);
-      if (item === current) {
-        intervals = values;
+      const values = await service.preview(entry.item);
+      if (!closed && entry === current) {
+        answer.intervals = values;
         await tick();
-        const answer = main?.querySelector<HTMLElement>(".study-answer");
+        const revealed = main?.querySelector<HTMLElement>(".study-answer");
         const rating = main?.querySelector<HTMLButtonElement>(".grades button");
         const viewport = main?.querySelector(".review-scroll")?.getBoundingClientRect();
         const rect = rating?.getBoundingClientRect();
         const visible =
           rect && viewport && rect.top >= viewport.top && rect.bottom <= viewport.bottom;
-        (keyboard && visible ? rating : answer)?.focus({ preventScroll: true });
+        (keyboard && visible ? rating : revealed)?.focus({ preventScroll: true });
       }
     } catch {
-      if (item === current) error = messages.invalid;
+      if (!closed && entry === current) error = messages.invalid;
     } finally {
       previewing = false;
     }
   }
   function rate(grade: Grade) {
-    if (busy || !lib || !current || !session || !intervals.length || blocked) return;
-    const item = current;
+    if (busy || !lib || !current || !session || !answer.intervals.length || blocked) return;
+    const { item, direction } = current;
     const scope = session.scope;
     const event =
       pending ??
       service.prepare(lib, item, grade, session.id, {
         mode: session.choices.mode,
-        direction: currentDirection,
+        direction,
       });
     pending = event;
     void save(async () => {
       await service.commit(item, event, scope);
-      answers = [
-        ...answers,
-        { item, event, intervals: [...intervals], typed: typedAnswer, hinted },
-      ];
+      answers = [...answers, { item, direction, event, answer }];
       pending = undefined;
       current = undefined;
     }, advance);
@@ -1105,15 +794,15 @@
         current = undefined;
       },
       () => {
-        current = lib?.study.get(last.item.card.deck)?.items.find((item) => same(last.item, item));
-        if (!current) {
+        const live = lib?.study
+          .get(last.item.card.deck)
+          ?.items.find((item) => sameItem(last.item, item));
+        if (!live) {
           finishReview(true, messages.changed);
           return;
         }
-        intervals = [...last.intervals];
-        typedAnswer = last.typed;
-        hinted = last.hinted;
-        screen = "study";
+        current = { item: live, direction: last.direction };
+        answer = last.answer;
         focus(".study-answer");
       },
     );
@@ -1126,7 +815,7 @@
       closeSearch();
       return;
     }
-    if (e.key === "Escape" && screen === "study" && !busy && !discard && !e.isComposing) {
+    if (e.key === "Escape" && screen === "study" && !busy && !e.isComposing) {
       leave();
       e.preventDefault();
       e.stopPropagation();
@@ -1152,7 +841,6 @@
       screen !== "study" ||
       busy ||
       blocked ||
-      discard ||
       e.repeat ||
       e.altKey ||
       e.ctrlKey ||
@@ -1168,14 +856,14 @@
     if (
       e.key === " " &&
       !typing &&
-      !intervals.length &&
+      !answer.intervals.length &&
       (!(e.target instanceof Element) || !e.target.closest("button:not(.reveal)"))
     ) {
       e.preventDefault();
       e.stopPropagation();
       void reveal(true);
     }
-    if (intervals.length && /^[1-4]$/.test(e.key)) {
+    if (answer.intervals.length && /^[1-4]$/.test(e.key)) {
       e.preventDefault();
       e.stopPropagation();
       rate(ratings[Number(e.key) - 1]);
@@ -1212,21 +900,17 @@
     const clock = window.setInterval(() => {
       if (!busy) {
         now = service.now();
-        const day = lib && localDay(lib.profile.day, now);
         if (
-          day &&
-          (day !== lastDay || lib?.profile.day.resolvedOptions().timeZone !== systemZone())
+          lib &&
+          (todayDate !== lib.day || lib.profile.day.resolvedOptions().timeZone !== systemZone())
         ) {
-          lastDay = day;
           changed();
         }
       }
     }, 10000);
-    let lastDay = "";
     void chatGPT.provider?.connection.status().then(
       (status) => {
-        if (!closed)
-          aiConnected = status.profiles.some((item) => item.id === status.active && item.connected);
+        if (!closed) aiConnected = status.connected;
       },
       () => undefined,
     );
@@ -1239,7 +923,6 @@
       .then(() => refresh());
     return () => {
       closed = true;
-      cancelAi();
       generation++;
       clearInterval(clock);
       clearTimeout(timer);
@@ -1250,78 +933,6 @@
     };
   });
 </script>
-
-{#snippet icon(
-  name:
-    | Section
-    | "deck"
-    | "add"
-    | "search"
-    | "close"
-    | "back"
-    | "edit"
-    | "play"
-    | "sidebar"
-    | "more"
-    | "check"
-    | "chevron"
-    | "undo"
-    | "sparkles"
-    | "sort"
-    | "flame",
-)}
-  <svg
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="1.7"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    aria-hidden="true"
-  >
-    {#if name === "sort"}<path d="M7 20V4m-4 4 4-4 4 4m6-4v16m-4-4 4 4 4-4" />
-    {:else if name === "sparkles"}
-      <path d="M12 3 14.4 9.6 21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z" />
-      <path d="M19 3v4m-2-2h4" />
-    {:else if name === "language" || name === "home"}
-      <path d="M12 7c-3-3-6-3-9-2v14c3-1 6-1 9 2 3-3 6-3 9-2V5c-3-1-6-1-9 2v14" />
-    {:else if name === "sidebar"}
-      <rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" />
-    {:else if name === "check"}
-      <path d="m5 12 4 4 10-10" />
-    {:else if name === "undo"}
-      <path d="M9 4 4 9l5 5M4 9h10a5 5 0 0 1 0 10h-2" />
-    {:else if name === "chevron"}
-      <path d="m9 6 6 6-6 6" />
-    {:else if name === "flame"}
-      <path
-        d="M12 22c-4 0-7-3-7-7 0-4 3-7 5-10 .2 3 2 4 2 4 2-2 3-5 3-7 5 6 6 10 4 15-1 3-4 5-7 5z"
-      />
-    {:else if name === "settings"}
-      <path d="M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10M11 4v4m5 2v4M8 16v4" />
-    {:else if name === "deck"}
-      <rect x="7" y="3" width="13" height="16" rx="2" /><path d="M4 7v12a2 2 0 0 0 2 2h10" />
-    {:else if name === "add" || name === "catalog"}
-      <path d="M12 5v14M5 12h14" />
-    {:else if name === "search"}
-      <circle cx="10.5" cy="10.5" r="5.5" /><path d="m15 15 4 4" />
-    {:else if name === "close"}
-      <path d="m6 6 12 12M18 6 6 18" />
-    {:else if name === "back"}
-      <path d="m12 6-6 6 6 6M6 12h13" />
-    {:else if name === "edit"}
-      <path d="m14 6 4 4M4 20l5-1L20 8l-4-4L5 15z" />
-    {:else if name === "more"}
-      <circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle
-        cx="19"
-        cy="12"
-        r="1"
-      />
-    {:else}
-      <path d="m9 5 10 7-10 7z" />
-    {/if}
-  </svg>
-{/snippet}
 
 {#snippet browseControls()}
   <div class="actions">
@@ -1338,7 +949,7 @@
         aria-controls={browsePanel === panel ? browseOptionsId : undefined}
         onclick={() => toggleBrowse(panel)}
       >
-        {@render icon(filtering ? "settings" : "sort")}
+        <Icon name={filtering ? "settings" : "sort"} />
         <span>{label}</span>
       </button>
     {/each}
@@ -1359,7 +970,7 @@
           onclick={() => applySort(sort)}
         >
           <span>
-            {#if workspace.sort === sort}{@render icon("check")}{/if}
+            {#if workspace.sort === sort}<Icon name="check" />{/if}
           </span>{sort}
         </button>
       {/each}
@@ -1408,41 +1019,11 @@
   {/if}
 {/snippet}
 
-{#snippet meaningsDisplay(card: Card)}
-  {#each card.meanings as meaning (meaning.id)}
-    <div class="meaning-summary">
-      <strong>{meaning.translations.map(markdownPreview).join(", ")}</strong>
-      {#if meaning.context || meaning.level}
-        <p class="caption">{[meaning.context, meaning.level].filter(Boolean).join(" · ")}</p>
-      {/if}
-      {#each meaning.examples as example, index (index)}
-        <CardMarkdown source={example} />
-      {/each}
-    </div>
-  {/each}
-{/snippet}
-
-{#snippet addDeck(iconOnly = false)}
-  <button
-    class={iconOnly ? "quiet icon" : "primary"}
-    aria-label="Add topic"
-    {@attach iconTooltip}
-    onclick={newDeck}
-  >
-    {@render icon("add")}
-    {#if !iconOnly}Add topic{/if}
-  </button>
-{/snippet}
-
 {#snippet flag(code: string)}
   <span class="flag" aria-hidden="true">
-    {#if catalogByCode.has(code)}{catalogByCode.get(code)?.flag}{:else}{@render icon(
-        "language",
-      )}{/if}
+    {#if catalogByCode.has(code)}{catalogByCode.get(code)?.flag}{:else}<Icon name="language" />{/if}
   </span>
 {/snippet}
-
-{#snippet moreIcon()}{@render icon("more")}{/snippet}
 
 {#snippet reviewButton(scope: StudyScope, name: string, label = "Study", disabled = false)}
   <div class="study-launch actions">
@@ -1463,7 +1044,7 @@
       class="quiet"
       onclick={(e) => {
         bulkDirty = false;
-        showDialog("import", e.currentTarget);
+        showDialog({ kind: "import" }, e.currentTarget);
       }}
     >
       Import with AI
@@ -1472,7 +1053,7 @@
 {/snippet}
 
 {#snippet topicOptions(d: Deck)}
-  <ContextMenu label={`Topic options: ${d.name}`} trigger={moreIcon}>
+  <ContextMenu label={`Topic options: ${d.name}`}>
     <button class="quiet" onclick={(e) => rename(d, e.currentTarget)}>Rename topic</button>
     <button class="quiet" onclick={(e) => editLimits(d, e.currentTarget)}>Study limits</button>
     <button class="quiet" onclick={(e) => moveDeck(d, e.currentTarget)}>Move topic</button>
@@ -1482,7 +1063,7 @@
   </ContextMenu>
 {/snippet}
 
-{#snippet workload(summary: ReturnType<typeof queue>)}
+{#snippet workload(summary: StudyQueue)}
   {#if summary.due.length}
     <span class="due-count">{`${number.format(summary.due.length)} to practice`}</span>
   {/if}
@@ -1494,12 +1075,7 @@
   {/if}
 {/snippet}
 
-{#snippet studyCard(
-  summary: ReturnType<typeof queue>,
-  scope: StudyScope,
-  name: string,
-  label: string,
-)}
+{#snippet studyCard(summary: StudyQueue, scope: StudyScope, name: string, label: string)}
   <div class="practice-hero">
     <div>
       <h2>{number.format(summary.all.length)} available</h2>
@@ -1514,13 +1090,13 @@
 {#snippet undoButton()}
   {#if answers.length && !pending}
     <button class="quiet undo-answer" disabled={busy || previewing} onclick={undoAnswer}>
-      {@render icon("undo")} Undo last answer
+      <Icon name="undo" /> Undo last answer
     </button>
   {/if}
 {/snippet}
 
 <main class="pf" bind:this={main} inert={!!dialog} aria-hidden={dialog ? true : undefined}>
-  {#if lib && !blocked && screen === "list"}
+  {#if lib && queues && !blocked && screen === "list"}
     <div class={["pf-workspace", { "sidebar-collapsed": sidebarCollapsed }]}>
       <button
         class="quiet icon sidebar-toggle"
@@ -1530,7 +1106,7 @@
         title={sidebarLabel}
         onclick={() => (sidebarCollapsed = !sidebarCollapsed)}
       >
-        {@render icon("sidebar")}
+        <Icon name="sidebar" />
       </button>
       <div class="sidebar-clip">
         <nav
@@ -1547,7 +1123,7 @@
               aria-current={section === "home" ? "page" : undefined}
               onclick={() => navigate("home")}
             >
-              <span class="brand-mark">{@render icon("home")}</span>Lexicon
+              <span class="brand-mark"><Icon name="home" /></span>Lexicon
             </button>
           </div>
           <div class="language-nav">
@@ -1563,12 +1139,12 @@
                   focus(".catalog-search");
                 }}
               >
-                {@render icon("add")}
+                <Icon name="add" />
               </button>
             </div>
             <div class="language-nav-list">
               {#each languages as code (code)}
-                {const count = $derived(languageQueues.get(code)?.all.length ?? 0)}
+                {const count = $derived(queues.get({ language: code }).all.length)}
                 <button
                   class="nav-item"
                   aria-current={section === "language" && language === code ? "page" : undefined}
@@ -1592,7 +1168,7 @@
               aria-current={section === "settings" ? "page" : undefined}
               onclick={() => navigate("settings")}
             >
-              {@render icon("settings")} Settings
+              <Icon name="settings" /> Settings
             </button>
           </div>
         </nav>
@@ -1603,7 +1179,7 @@
           {#if search}
             <div class="searchbar" role="search">
               <div class="search-field">
-                {@render icon("search")}
+                <Icon name="search" />
                 <input
                   id={libraryTitle}
                   bind:this={searchInput}
@@ -1633,7 +1209,7 @@
                       searchInput?.focus();
                     }}
                   >
-                    {@render icon("close")}
+                    <Icon name="close" />
                   </button>
                 {/if}
               </div>
@@ -1642,12 +1218,12 @@
           {:else}
             {#if section === "catalog"}
               <button class="quiet" onclick={() => navigate("home")}>
-                {@render icon("back")} Home
+                <Icon name="back" /> Home
               </button>
             {/if}
             {#if topic}
               <button class="quiet topic-back" onclick={() => openLanguage(language)}>
-                {@render icon("back")}
+                <Icon name="back" />
                 {languageName(language)}
               </button>
             {/if}
@@ -1656,7 +1232,7 @@
                 {#if overview}
                   <span class="language-mark">{@render flag(language)}</span>
                 {:else if topic}
-                  <span class="topic-icon">{@render icon("deck")}</span>
+                  <span class="topic-icon"><Icon name="deck" /></span>
                 {/if}
                 {topic
                   ? topic.name
@@ -1672,12 +1248,12 @@
                     {@attach iconTooltip}
                     onclick={openSearch}
                   >
-                    {@render icon("search")}
+                    <Icon name="search" />
                   </button>
                   {#if topic}
                     {@render topicOptions(topic)}
                   {:else if canDeleteLanguage}
-                    <ContextMenu label="Language options" trigger={moreIcon}>
+                    <ContextMenu label="Language options">
                       <button class="quiet" onclick={confirmDeleteLanguage}>
                         Delete language
                       </button>
@@ -1686,7 +1262,7 @@
                 </div>
               {:else if section === "home"}
                 <span class="home-streak caption">
-                  {@render icon("flame")}
+                  <Icon name="flame" />
                   {number.format(streak)}-day streak
                 </span>
               {/if}
@@ -1704,7 +1280,8 @@
             <section class="panel-section study-queue">
               <h2>My languages</h2>
               <ul class="plain-list" role="list">
-                {#each languageQueues as [code, summary] (code)}
+                {#each languages as code (code)}
+                  {const summary = $derived(queues.get({ language: code }))}
                   <li class="daily-entry">
                     <button
                       class="quiet daily-language-link"
@@ -1758,9 +1335,7 @@
             </p>
             <ul class="plain-list" role="list">
               {#each catalogRows as entry (entry.code)}
-                {const added = $derived(
-                  languages.includes(entry.code) || lib.deckLanguageCodes.has(entry.code),
-                )}
+                {const added = $derived(lib.languageCodes.has(entry.code))}
                 <li>
                   <button
                     class="quiet catalog-row"
@@ -1776,7 +1351,7 @@
                       <strong>{entry.name}</strong><small>{entry.autonym}</small>
                     </span>
                     {#if added}
-                      <small class="catalog-added">{@render icon("check")} Added</small>
+                      <small class="catalog-added"><Icon name="check" /> Added</small>
                     {:else}<small>Add</small>{/if}
                   </button>
                 </li>
@@ -1809,17 +1384,26 @@
                         : `See all (${number.format(languageDecks.length)})`}
                     </button>
                   {/if}
-                  {#if language}{@render addDeck(true)}{/if}
+                  {#if language}
+                    <button
+                      class="quiet icon"
+                      aria-label="Add topic"
+                      {@attach iconTooltip}
+                      onclick={newDeck}
+                    >
+                      <Icon name="add" />
+                    </button>
+                  {/if}
                 </div>
               </div>
               {#if languageDecks.length}
                 <ul class="plain-list" role="list">
                   {#each topicsExpanded ? languageDecks : languageDecks.slice(0, 5) as d (d.id)}
                     {const count = $derived(lib.study.get(d.id)?.cardCount ?? 0)}
-                    {const available = $derived(deckQueues.get(d.id)?.all.length ?? 0)}
+                    {const available = $derived(queues.get({ deckId: d.id }).all.length)}
                     <li class="topic-row">
                       <button class="quiet topic-link" onclick={() => openDeck(d)}>
-                        <span class="topic-icon">{@render icon("deck")}</span>
+                        <span class="topic-icon"><Icon name="deck" /></span>
                         <span>
                           <strong>{d.name}</strong>
                           <small>{wordCount(count)}</small>
@@ -1832,7 +1416,7 @@
                         >
                           {available ? number.format(available) : ""}
                         </small>
-                        {@render icon("chevron")}
+                        <Icon name="chevron" />
                       </button>
                     </li>
                   {/each}
@@ -1923,7 +1507,7 @@
               provider={chatGPT.provider}
               reason={chatGPT.reason}
               changed={(connected) => (aiConnected = connected)}
-              welcome={() => showDialog("ai-welcome")}
+              welcome={() => showDialog({ kind: "ai-welcome" })}
             />
             <section class="panel-section">
               <h2>Data and maintenance</h2>
@@ -1962,7 +1546,7 @@
                     browsePanel = undefined;
                   }}
                 >
-                  {@render icon("chevron")} Words
+                  <Icon name="chevron" /> Words
                   <span class="caption">
                     {number.format(lib.study.get(topic.id)?.cardCount ?? 0)}
                   </span>
@@ -1974,11 +1558,11 @@
                   aria-label="Generate words"
                   onclick={(e) => openBulk(e.currentTarget)}
                 >
-                  {@render icon("sparkles")} Generate
+                  <Icon name="sparkles" /> Generate
                 </button>
                 {@render importAction()}
                 <button onclick={(e) => editor(undefined, e.currentTarget)}>
-                  {@render icon("add")} Add word
+                  <Icon name="add" /> Add word
                 </button>
               </div>
             </div>
@@ -2018,7 +1602,7 @@
                       {#if !topic}<small>{deckNames.get(card.deck)}</small>{/if}
                     </span>
                     <span class="dictionary-meaning">{backPreview}</span>
-                    {#if expandable}{@render icon("chevron")}{:else}<span></span>{/if}
+                    {#if expandable}<Icon name="chevron" />{:else}<span></span>{/if}
                   {/snippet}
                   <li>
                     <div class="word-item">
@@ -2043,7 +1627,7 @@
                           {@attach iconTooltip}
                           onclick={(e) => editor(card, e.currentTarget)}
                         >
-                          {@render icon("edit")}
+                          <Icon name="edit" />
                         </button>
                       {:else}
                         <button
@@ -2052,12 +1636,12 @@
                           {@attach iconTooltip}
                           onclick={() => findWord(item)}
                         >
-                          {@render icon("deck")}
+                          <Icon name="deck" />
                         </button>
                       {/if}
                     </div>
                     {#if expandable}
-                      <WordDetails {card} {expanded} meanings={meaningsDisplay} />
+                      <WordDetails {card} {expanded} />
                     {/if}
                   </li>
                 {/each}
@@ -2102,7 +1686,7 @@
             aria-label={destination === "home" ? "Lexicon — Home" : sections[destination]}
             onclick={() => navigate(destination)}
           >
-            {@render icon(destination)}
+            <Icon name={destination} />
             {destination === "home" ? "Lexicon" : sections[destination]}
           </button>
         {/each}
@@ -2111,18 +1695,12 @@
   {:else}
     <div class="single">
       {#if lib && !blocked && screen === "study"}
-        <header class={["screen-bar", { "review-bar": screen === "study" }]}>
-          {#if screen === "study"}
-            <span>{sessionContext}</span>
-          {/if}
-          <button class="quiet" disabled={busy} onclick={leave}>
-            {screen === "study" ? "End session" : "Cancel"}
-          </button>
+        <header class="review-bar">
+          <span>{sessionContext}</span>
+          <button class="quiet" disabled={busy} onclick={leave}>End session</button>
         </header>
       {/if}
-      <div
-        class={["single-scroll", { "review-scroll": screen === "study" && !discard && !blocked }]}
-      >
+      <div class={["single-scroll", { "review-scroll": screen === "study" && !blocked }]}>
         {#if error}<p class="problem pf-notice" role="alert" tabindex="-1">{error}</p>{/if}
         {#if blocked}
           <section class="sheet">
@@ -2130,7 +1708,7 @@
             <button class="reload" aria-disabled={reloading} onclick={() => !reloading && reload()}>
               Reload
             </button>
-            {#if reloading}<p class="feedback loading" role="status">Reloading…</p>{/if}
+            {#if reloading}<p class="loading" role="status">Reloading…</p>{/if}
           </section>
         {:else if lib === undefined}
           <div class="sheet">
@@ -2155,7 +1733,7 @@
             </button>
           </section>
         {:else}
-          {@render studyContent()}
+          {@render studyContent(lib)}
         {/if}
       </div>
     </div>
@@ -2163,41 +1741,45 @@
 </main>
 
 {#if dialog && lib}
+  {const endingStudy = $derived(dialog.kind === "study-discard")}
   <Dialog
     {app}
-    title={dialogTitle()}
+    title={dialogTitle(dialog)}
     dismiss={requestDialogClose}
     restoreFocus={dialogTrigger}
     fallbackFocus={() => (screen === "list" ? main?.querySelector("h1") : undefined)}
   >
-    {#if error && dialog !== "study-discard"}<p class="problem" role="alert">{error}</p>{/if}
-    {#if discard || dialog === "study-discard"}
+    {#if error && !endingStudy}<p class="problem" role="alert">{error}</p>{/if}
+    {#if discard || endingStudy}
       <div class="actions">
-        <button
-          data-dialog-focus
-          onclick={() => (dialog === "study-discard" ? closeDialog() : (discard = false))}
-        >
+        <button data-dialog-focus onclick={() => (endingStudy ? closeDialog() : (discard = false))}>
           Stay
         </button>
         <button
           class="danger"
           onclick={() => {
-            const endingStudy = dialog === "study-discard";
-            closeDialog();
             if (endingStudy) {
               finishReview(true);
               void refresh();
             }
+            closeDialog();
           }}
         >
           Leave
         </button>
       </div>
     {/if}
-    <div class="dialog-draft" hidden={discard || dialog === "study-discard"}>
-      {#if dialog === "study-options"}
-        {@render studySetup()}
-      {:else if dialog === "ai-welcome"}
+    <div class="dialog-draft" hidden={discard || endingStudy}>
+      {#if dialog.kind === "study-options" && queues}
+        <StudySetup
+          context={studyContext(dialog.scope, dialog.name)}
+          queue={queues.get(dialog.scope)}
+          initial={lastChoices}
+          {busy}
+          cancel={closeDialog}
+          start={startConfiguredStudy}
+        />
+      {:else if dialog.kind === "ai-welcome"}
         <p>
           Eligible Lexicon AI requests use your ChatGPT plan or available credits. You can review
           your usage and limits in ChatGPT settings.
@@ -2208,7 +1790,7 @@
           </a>
           <button class="primary" data-dialog-focus onclick={closeDialog}>Got it</button>
         </div>
-      {:else if dialog === "import" && chatGPT.provider}
+      {:else if dialog.kind === "import" && chatGPT.provider}
         {#if blocked}<button disabled={reloading} onclick={reload}>Reload library</button>{/if}
         <AiImport
           provider={chatGPT.provider}
@@ -2229,7 +1811,8 @@
             wordsExpanded = true;
           }}
         />
-      {:else if dialog === "generate" && bulkTarget}
+      {:else if dialog.kind === "generate"}
+        {const bulkTarget = $derived(dialog.deck)}
         <TopicGeneration
           context={{
             language: bulkTarget.studyLanguage ?? bulkTarget.language ?? "",
@@ -2249,8 +1832,8 @@
           persist={saveTopicSuggestions}
           close={closeDialog}
         />
-      {:else if dialog === "rename" && renameTarget}
-        {const source = $derived(renameTarget)}
+      {:else if dialog.kind === "rename"}
+        {const source = $derived(dialog.deck)}
         <form
           class="stack editor"
           onsubmit={(e) => {
@@ -2269,8 +1852,8 @@
           </label>
           <button class="primary" disabled={busy || !name.trim()}>Save name</button>
         </form>
-      {:else if dialog === "delete-vocabulary" && deleting}
-        {const plan = $derived(deleting)}
+      {:else if dialog.kind === "delete-vocabulary"}
+        {const plan = $derived(dialog)}
         <p>
           {plan.target.type === "deck"
             ? `Move this topic and ${wordCount(plan.words.length)} to the vault trash.`
@@ -2296,8 +1879,8 @@
             {busy ? "Deleting…" : plan.target.type === "deck" ? "Delete topic" : "Delete word"}
           </button>
         </div>
-      {:else if dialog === "delete-language" && deletingLanguage}
-        {const destination = $derived(deletingLanguage)}
+      {:else if dialog.kind === "delete-language"}
+        {const destination = $derived(dialog.plan)}
         <p>The language will be removed from your library. Study history is kept.</p>
         {#if destination.topics.length}
           <label class="delete-confirmation">
@@ -2327,8 +1910,8 @@
             {busy ? "Deleting…" : "Delete language"}
           </button>
         </div>
-      {:else if dialog === "limits" && editingLimits}
-        {const destination = $derived(editingLimits)}
+      {:else if dialog.kind === "limits"}
+        {const destination = $derived(dialog.deck)}
         <form
           class="stack editor"
           onsubmit={(e) => {
@@ -2374,8 +1957,8 @@
             {busy ? "Saving…" : "Save limits"}
           </button>
         </form>
-      {:else if dialog === "move" && movingDeck}
-        {const source = $derived(movingDeck)}
+      {:else if dialog.kind === "move"}
+        {const source = $derived(dialog.deck)}
         <form
           class="stack editor"
           onsubmit={(e) => {
@@ -2408,28 +1991,7 @@
             {busy ? "Saving…" : "Move topic"}
           </button>
         </form>
-      {:else if dialog === "edit" && aiReview}
-        <h3 class="ai-review-title" tabindex="-1" data-dialog-focus>Review suggestions</h3>
-        <p class="caption">
-          Choose {front.trim() ? "meanings" : "one word"}. Matching translations add synonyms and
-          examples. Existing values are kept. Hints and example translations apply to the first
-          meaning only.
-        </p>
-        {#if aiError}<p role="alert">{aiError}</p>{/if}
-        <SuggestionReview
-          suggestions={aiReview}
-          vocabulary={[]}
-          draft
-          chooseWord={!front.trim()}
-          disabled={busy}
-          saving={busy}
-          onCancel={() => {
-            aiReview = undefined;
-            aiError = "";
-          }}
-          onConfirm={saveSuggestions}
-        />
-      {:else if dialog === "deck"}
+      {:else if dialog.kind === "deck"}
         <NewTopic
           bind:name
           language={languageName(language)}
@@ -2444,305 +2006,32 @@
             else list();
           }}
         />
-      {:else if dialog === "edit"}
-        {#if connectPanel}
-          {#if !language}<p>Move this topic to a language to use AI.</p>
-          {:else}
-            <AiSettings
-              provider={chatGPT.provider}
-              reason={chatGPT.reason}
-              changed={(value) => (aiConnected = value)}
-              welcome={() =>
-                (aiNotice =
-                  "You’re using your ChatGPT plan or available credits. Manage usage in ChatGPT settings.")}
-            />
-          {/if}
-          <button class="quiet" onclick={() => (connectPanel = false)}>Back to draft</button>
-        {/if}
-        <form
-          class="stack editor word-editor"
-          onsubmit={(e) => {
-            e.preventDefault();
-            if (!validMeanings() || !front.trim() || aiRequest) return;
-            const meanings = cleanedMeanings();
-            const first = meanings[0];
-            const structured =
-              editing?.structured ||
-              editing?.translation ||
-              meanings.length > 1 ||
-              first.translations.length > 1 ||
-              first.examples.length > 1 ||
-              first.context ||
-              first.level;
-            void save(
-              () =>
-                service.card(
-                  editingDeckId,
-                  front,
-                  first.translations[0],
-                  editing,
-                  language,
-                  {
-                    ...cardDetails,
-                    example: editing?.structured ? cardDetails.example : (first.examples[0] ?? ""),
-                  },
-                  structured ? meanings : undefined,
-                ),
-              closeDialog,
-            );
-          }}
-        >
-          <p class="caption">{languageName(language)} · {deckNames.get(editingDeckId)}</p>
-          <label class="field">
-            Word or phrase
-            <textarea
-              bind:value={front}
-              rows="1"
-              maxlength="8000"
-              required
-              disabled={busy}
-              data-dialog-focus></textarea>
-          </label>
-          {#snippet wordActions()}
-            <div class="toolbar">
-              <button
-                type="button"
-                class="quiet"
-                disabled={busy || editorMeanings.length >= meaningLimit}
-                onclick={addMeaning}
-              >
-                {@render icon("add")}Add meaning
-              </button>
-              <button
-                type="button"
-                class="ai-fill"
-                disabled={busy ||
-                  !!aiRequest ||
-                  (!front.trim() && !back.trim()) ||
-                  !translationLanguage.trim()}
-                onclick={() => generateAutocomplete(front.trim() ? "word" : "translation")}
-              >
-                {@render icon("sparkles")}Fill with AI
-              </button>
-            </div>
-            {#if aiConnected}
-              <details>
-                <summary>Translation language: {translationLanguage}</summary>
-                <label class="field">
-                  Translation language<input
-                    bind:value={translationLanguage}
-                    maxlength="128"
-                    disabled={busy || !!aiRequest}
-                  />
-                </label>
-              </details>
-              <small>
-                Using ChatGPT plan · <a
-                  href="https://chatgpt.com/settings/usage"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  Manage usage
-                </a>
-              </small>
-            {/if}
-          {/snippet}
-          {#snippet notes()}
-            <label class="field">
-              Example translation or note<textarea
-                bind:value={cardDetails.exampleTranslation}
-                rows="1"
-                maxlength="8000"
-                disabled={busy}></textarea>
-            </label>
-            <label class="field">
-              Hint<textarea rows="1" bind:value={cardDetails.hint} maxlength="8000" disabled={busy}
-              ></textarea>
-            </label>
-          {/snippet}
-          {#each editorMeanings as meaning, index (meaning.id)}
-            <fieldset class={["meaning-fields", { "single-meaning": editorMeanings.length === 1 }]}>
-              {#if editorMeanings.length > 1}<legend>Meaning {index + 1}</legend>{/if}
-              <MeaningFields
-                editor
-                bind:meaning={editorMeanings[index]}
-                disabled={busy}
-                actions={editorMeanings.length === 1 ? wordActions : undefined}
-                extra={index === 0 ? notes : undefined}
-                populated={!index && !!(cardDetails.hint || cardDetails.exampleTranslation)}
-              />
-              {#if editorMeanings.length > 1}
-                {#if pendingRemoval === meaning.id}
-                  <div class="actions">
-                    <button type="button" onclick={() => (pendingRemoval = "")}>
-                      Keep meaning
-                    </button>
-                    <button
-                      type="button"
-                      class="delete-link"
-                      onclick={() => {
-                        editorMeanings.splice(index, 1);
-                        pendingRemoval = "";
-                      }}
-                    >
-                      Confirm removal
-                    </button>
-                  </div>
-                {:else}
-                  <button
-                    type="button"
-                    class="quiet"
-                    disabled={busy}
-                    onclick={() => (pendingRemoval = meaning.id)}
-                  >
-                    Remove meaning
-                  </button>
-                {/if}
-              {/if}
-            </fieldset>
-          {/each}
-          {#if editorMeanings.length > 1}{@render wordActions()}{/if}
-          {#if aiRequest}
-            <div class="actions">
-              <span role="status">Generating suggestions…</span><button
-                type="button"
-                onclick={cancelAi}
-              >
-                Cancel generation
-              </button>
-            </div>
-          {/if}
-          {#if aiError}<p role="alert">{aiError}</p>{/if}
-          {#if aiNotice}<p role="status">{aiNotice}</p>{/if}
-          <div class="actions editor-footer">
-            {#if editing}
-              {const card = $derived(editing)}
-              <button
-                type="button"
-                class="quiet delete-link"
-                disabled={busy}
-                onclick={(e) => deleteVocabulary(card, e.currentTarget)}
-              >
-                Delete
-              </button>
-            {/if}
-            <button type="button" disabled={busy} onclick={requestDialogClose}>Cancel</button>
-            <button
-              class="primary"
-              disabled={busy ||
-                !!aiRequest ||
-                !languageDeckIds.has(editingDeckId) ||
-                !front.trim() ||
-                !validMeanings()}
-            >
-              {busy ? "Saving…" : editing ? "Save changes" : "Add word"}
-            </button>
-          </div>
-        </form>
+      {/if}
+      {#if wordDraft}
+        {const { card, deckId } = $derived(wordDraft)}
+        <WordEditor
+          bind:this={wordEditor}
+          editing={card}
+          topic={languageDecks.find((d) => d.id === deckId)}
+          {language}
+          languageName={languageName(language)}
+          initialTranslation={defaultTranslation(topic)}
+          {chatGPT}
+          bind:aiConnected
+          {busy}
+          id={service.id}
+          persist={(content) =>
+            save(() => service.card(deckId, content, card, language), closeDialog)}
+          cancel={requestDialogClose}
+          remove={deleteVocabulary}
+          deleting={dialog.kind === "delete-vocabulary"}
+        />
       {/if}
     </div>
   </Dialog>
 {/if}
 
-{#snippet studySetup()}
-  {#if options && optionQueue}
-    <form class="study-setup" onsubmit={startConfiguredStudy}>
-      <div>
-        <p>{studyContext(options.scope, options.name)}</p>
-        <p class="caption">
-          {number.format(optionQueue.due.length)} to practice · {number.format(
-            optionQueue.fresh.length,
-          )} new
-        </p>
-      </div>
-      <fieldset class="study-mode-choices" disabled={busy}>
-        <legend>Mode</legend>
-        <div class="setup-choices segments">
-          {#each modeChoices as { value, label, description } (value)}
-            <label class="mode-choice" title={description}>
-              <span>{label}</span>
-              <input
-                type="radio"
-                name={`${libraryTitle}-mode`}
-                {value}
-                aria-label={label}
-                bind:group={choices.mode}
-              />
-            </label>
-          {/each}
-        </div>
-      </fieldset>
-      <fieldset class="study-mode-choices" disabled={busy}>
-        <legend>Direction</legend>
-        <div class="setup-choices">
-          {#each directionChoices as { value, label, description } (value)}
-            <label class="mode-choice" title={description}>
-              <span>{label}</span>
-              {#if choices.direction === value}{@render icon("check")}{/if}
-              <input
-                type="radio"
-                name={`${libraryTitle}-direction`}
-                {value}
-                aria-label={label}
-                bind:group={choices.direction}
-              />
-            </label>
-          {/each}
-        </div>
-      </fieldset>
-      <fieldset class="study-mode-choices" disabled={busy}>
-        <legend>Vocabulary</legend>
-        <div class="setup-choices">
-          {#each vocabularyChoices as { value, label }}
-            <label class="mode-choice">
-              <span>{label}</span>
-              <small>
-                {number.format(
-                  (value === "all"
-                    ? optionQueue.all
-                    : value === "scheduled"
-                      ? optionQueue.due
-                      : optionQueue.fresh
-                  ).length,
-                )}
-              </small>
-              {#if choices.vocabulary === value}{@render icon("check")}{/if}
-              <input
-                type="radio"
-                name={`${libraryTitle}-vocabulary`}
-                {value}
-                aria-label={label}
-                bind:group={choices.vocabulary}
-              />
-            </label>
-          {/each}
-        </div>
-      </fieldset>
-      <fieldset class="study-mode-choices" disabled={busy}>
-        <legend>Session size</legend>
-        <div class="setup-choices segments">
-          {#each sessionSizes as value}
-            <label class="mode-choice">
-              <span>{value}</span><input
-                type="radio"
-                name={`${libraryTitle}-size`}
-                {value}
-                bind:group={choices.size}
-              />
-            </label>
-          {/each}
-        </div>
-      </fieldset>
-      <div class="actions editor-footer">
-        <button type="button" disabled={busy} onclick={closeDialog}>Cancel</button>
-        <button class="primary setup-start" disabled={busy || !configuredWords.length}>
-          Study {wordCount(configuredWords.length)}
-        </button>
-      </div>
-    </form>
-  {/if}
-{/snippet}
-{#snippet studyContent()}
+{#snippet studyContent(lib: Library)}
   {#if screen === "study" && current}
     <section class="practice">
       <div class="session-progress">
@@ -2750,162 +2039,30 @@
         <p class="progress">
           <span>{number.format(practiced.size)} of {number.format(sessionTotal)} answered</span>
           <span>
-            {practiced.has(current.card.id)
+            {practiced.has(current.item.card.id)
               ? "Repeat practice"
               : `${number.format(sessionTotal - practiced.size)} remaining`}
           </span>
         </p>
       </div>
-      <p class="caption study-label">{sessionLabel}</p>
-      <div class="study-body">
-        {#key current.card.id}
-          <div class="study">
-            <p class="study-instruction caption">
-              {reversed ? "Recall the word" : "Recall the meaning"}
-            </p>
-            <div class="study-prompt" role="heading" aria-level="1" tabindex="-1">
-              <CardMarkdown
-                source={reversed ? translationPrompt(current.card) : current.card.front}
-              />
-            </div>
-            {#if typing && !intervals.length}
-              <form
-                id={`${libraryTitle}-typed-answer`}
-                class="study-input"
-                onsubmit={(e) => {
-                  e.preventDefault();
-                  void reveal(true);
-                }}
-              >
-                <input
-                  class="typed-answer"
-                  aria-label="Your answer"
-                  placeholder="Type your answer…"
-                  autocomplete="off"
-                  spellcheck={false}
-                  bind:value={typedAnswer}
-                />
-              </form>
-            {/if}
-            {#if hint && !intervals.length}
-              <div class="hint-area">
-                <p class="hint-box">{hinted ? `Hint: ${hint}` : ""}</p>
-                <button
-                  class="quiet"
-                  type="button"
-                  aria-expanded={hinted}
-                  onclick={(event) => {
-                    hinted = !hinted;
-                    if (typing) focus(".typed-answer", true);
-                    else event.currentTarget.focus({ preventScroll: true });
-                  }}
-                >
-                  {hinted ? "Hide hint" : "Show hint"}
-                </button>
-              </div>
-            {/if}
-            {#if intervals.length}
-              <div class="study-answer" role="group" aria-label="Answer" tabindex="-1">
-                {#if typing}
-                  <p class="caption your-answer">Your answer: {typedAnswer.trim() || "—"}</p>
-                  {#if typedAnswer.trim()}
-                    <p class={exactMatch ? "exact-match" : "mismatch"} role="status">
-                      {exactMatch ? "Exact match" : "No exact match · Rate your answer"}
-                    </p>
-                  {/if}
-                  <p class="caption">Expected answer</p>
-                {/if}
-                <div class="expected-answer">
-                  {#if !reversed && current.card.structured}
-                    {current.card.meanings
-                      .map((meaning) => meaning.translations.map(markdownPreview).join(", "))
-                      .join(" · ")}
-                  {:else}
-                    <CardMarkdown source={reversed ? current.card.front : current.card.back} />
-                  {/if}
-                </div>
-                {#if reversed && new Set(accepted).size > 1}
-                  <p class="caption">
-                    Also accepted: {[...new Set(accepted.slice(1))]
-                      .filter((value) => value !== accepted[0])
-                      .join(", ")}
-                  </p>
-                {/if}
-                {#if hinted && hint}<p class="caption">Hint: {hint}</p>{/if}
-                {#if current.card.structured}
-                  <div class="entry-example">{@render meaningsDisplay(current.card)}</div>
-                {/if}
-                {#if (!current.card.structured && current.card.example) || current.card.exampleTranslation}
-                  <div class="entry-example">
-                    {#if !current.card.structured && current.card.example}<CardMarkdown
-                        source={current.card.example}
-                      />{/if}
-                    {#if current.card.exampleTranslation}<CardMarkdown
-                        source={current.card.exampleTranslation}
-                      />{/if}
-                  </div>
-                {/if}
-              </div>
-            {/if}
-          </div>
-        {/key}
-        <div class="review-controls">
-          {#if pending}
-            <button
-              class="primary retry"
-              disabled={busy}
-              onclick={() => pending && rate(pending.rating)}
-            >
-              {busy ? "Saving…" : "Retry"} · {labels[pending.rating]}
-            </button>
-          {:else if intervals.length}
-            <div class="grades">
-              {#each ratings as grade, i}
-                <button
-                  disabled={busy}
-                  data-grade={grade}
-                  aria-keyshortcuts={`${i + 1}`}
-                  title={ratingHelp[grade]}
-                  onclick={() => rate(grade)}
-                >
-                  <span class="grade-label">{labels[grade]}</span>
-                  <small>≈ {duration(intervals[i])}</small>
-                  <kbd aria-hidden="true">{i + 1}</kbd>
-                </button>
-              {/each}
-            </div>
-          {:else}
-            <div class="answer-tools">
-              {#if typing}
-                <button
-                  class="primary reveal"
-                  type="submit"
-                  form={`${libraryTitle}-typed-answer`}
-                  disabled={previewing || busy}
-                >
-                  Check answer <kbd aria-hidden="true">↵</kbd>
-                </button>
-              {:else}
-                <button
-                  class="primary reveal"
-                  disabled={previewing || busy}
-                  aria-keyshortcuts="Space"
-                  onclick={(event) => reveal(event.detail === 0)}
-                >
-                  {previewing ? "Preparing answer…" : "Reveal answer"}
-                  <kbd aria-hidden="true">␣</kbd>
-                </button>
-              {/if}
-            </div>
-          {/if}
-        </div>
-      </div>
+      <StudyCard
+        entry={current}
+        {lib}
+        {typing}
+        bind:answer
+        {pending}
+        {busy}
+        {previewing}
+        {reveal}
+        {rate}
+      />
       <div class="study-footer">{@render undoButton()}</div>
     </section>
-  {:else if screen === "done" && session}
+  {:else if summary}
+    {const { early: endedEarly, elapsed } = $derived(summary)}
     <section class="sheet session-summary">
       <div class={["complete-symbol", { early: endedEarly }]}>
-        {@render icon(endedEarly ? "deck" : "check")}
+        <Icon name={endedEarly ? "deck" : "check"} />
       </div>
       <div>
         <h1 tabindex="-1">

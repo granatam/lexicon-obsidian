@@ -1,18 +1,11 @@
 export type ActivityReview = {
   readonly ratedAt: number;
   readonly date: string;
-  readonly deckId?: string;
-};
-export type LanguageActivityReview = ActivityReview & {
   readonly language: string;
   readonly cardId: string;
 };
 
-export function cardsStudiedToday(
-  reviews: readonly LanguageActivityReview[],
-  today: string,
-  at: number,
-) {
+export function cardsStudiedToday(reviews: readonly ActivityReview[], today: string, at: number) {
   const cards = new Set<string>();
   for (const review of reviews) {
     if (review.date === today && review.ratedAt <= at) cards.add(review.cardId);
@@ -42,55 +35,33 @@ export function activityStart(today: string) {
   return dateKey(date);
 }
 
-export function dailyReviews(
+export function studyActivityCounts(
   reviews: readonly ActivityReview[],
   at: number,
-  start?: string,
-  deckId?: string,
+  language?: string,
 ) {
   const counts = new Map<string, number>();
   for (const review of reviews) {
-    if (
-      review.ratedAt > at ||
-      (start !== undefined && review.date < start) ||
-      (deckId !== undefined && review.deckId !== deckId)
-    )
-      continue;
+    if (review.ratedAt > at || (language !== undefined && review.language !== language)) continue;
     counts.set(review.date, (counts.get(review.date) ?? 0) + 1);
   }
   return counts;
 }
 
-export function studyActivityCounts(
-  reviews: readonly LanguageActivityReview[],
-  at: number,
-  language?: string,
-) {
-  const scoped =
-    language === undefined ? reviews : reviews.filter((entry) => entry.language === language);
-  return dailyReviews(scoped, at);
-}
-
-export function offsetDay(date: string, days: number) {
+function yesterday(date: string) {
   const day = new Date(date);
-  day.setUTCDate(day.getUTCDate() + days);
+  day.setUTCDate(day.getUTCDate() - 1);
   return dateKey(day);
 }
 
-export function studyStreaks(counts: ReadonlyMap<string, number>, today: string) {
-  const activeDays = [...counts.keys()].sort();
-  let latest = "";
+export function currentStreak(counts: ReadonlyMap<string, number>, today: string) {
+  let date = counts.get(today) ? today : yesterday(today);
   let run = 0;
-  let longest = 0;
-  for (const date of activeDays) {
-    if (date > today) break;
-    if (!counts.get(date)) continue;
-    run = latest === offsetDay(date, -1) ? run + 1 : 1;
-    longest = Math.max(longest, run);
-    latest = date;
+  while (counts.get(date)) {
+    run++;
+    date = yesterday(date);
   }
-  const current = latest === today || latest === offsetDay(today, -1) ? run : 0;
-  return { current, longest };
+  return run;
 }
 
 export const activityLevelMaximums = [0, 4, 9, 19, Infinity] as const;
