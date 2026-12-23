@@ -65,12 +65,17 @@ const schema = {
   },
 };
 
-const validText = (value: unknown, length: number, optional = false): value is string =>
+export const validText = (value: unknown, length: number, optional = false): value is string =>
   typeof value === "string" &&
   value.length <= length &&
   !value.includes("\0") &&
   (optional || !!value.trim());
-const validList = (value: unknown, min: number, max: number, length: number): value is string[] =>
+export const validList = (
+  value: unknown,
+  min: number,
+  max: number,
+  length: number,
+): value is string[] =>
   Array.isArray(value) &&
   value.length >= min &&
   value.length <= max &&
