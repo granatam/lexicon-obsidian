@@ -265,7 +265,14 @@
     </div>
     <ul class="suggestion-list">
       {#each reviewed.slice(current * pageSize, (current + 1) * pageSize) as { row, exact, duplicate, valid, selected, libraryMatch } (row)}
-        <li class="meaning-fields">
+        <li
+          class="meaning-fields"
+          oninput={(event) => {
+            if (event.target instanceof HTMLInputElement && event.target.type === "checkbox")
+              return;
+            row.reviewedOverlap = false;
+          }}
+        >
           <label class="delete-confirmation">
             <input
               type="checkbox"

@@ -70,6 +70,8 @@
   import MeaningFields from "./ai/MeaningFields.svelte";
   import SuggestionReview from "./ai/SuggestionReview.svelte";
   import TopicGeneration from "./ai/TopicGeneration.svelte";
+  import AiImport from "./ai/AiImport.svelte";
+  import NewTopic from "./NewTopic.svelte";
   interface Props {
     app: ObsidianApp;
     chatGPT: ReturnType<typeof desktopChatGPT>;
@@ -190,6 +192,7 @@
     | "study-discard"
     | "ai-welcome"
     | "generate"
+    | "import"
     | undefined = $state();
   let renameTarget = $state.raw<Deck>();
   let dialogTrigger = $state.raw<HTMLElement>();
@@ -613,6 +616,10 @@
     name = "";
     showDialog("deck", event.currentTarget);
   }
+  async function createTopic(title: string, code: string) {
+    const created = await save(() => service.deck(title, code));
+    return blocked ? undefined : created;
+  }
   function confirmDeleteLanguage(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
     if (!lib) return;
     deletingLanguage = languageDeletion(lib, language);
@@ -660,7 +667,7 @@
       (dialog === "deck" && name.trim()) ||
       (dialog === "rename" && name !== renameTarget?.name) ||
       (dialog === "move" && moveTo) ||
-      (dialog === "generate" && bulkDirty) ||
+      ((dialog === "generate" || dialog === "import") && bulkDirty) ||
       (dialog === "limits" &&
         (newPerDay !== (editingLimits?.limits.newPerDay ?? null) ||
           reviewPerDay !== (editingLimits?.limits.reviewPerDay ?? null)))
@@ -696,8 +703,8 @@
     aiError = aiNotice = "";
     showDialog("edit", trigger);
   }
-  function defaultTranslation(deck: Deck) {
-    return deck.answerLanguage ?? languageTag(navigator.language) ?? "en";
+  function defaultTranslation(deck?: Deck) {
+    return deck?.answerLanguage ?? languageTag(navigator.language) ?? "en";
   }
   function openBulk(trigger: HTMLElement) {
     if (!topic) return;
@@ -849,6 +856,8 @@
         return "Leave without confirming this answer?";
       case "generate":
         return "Generate topic vocabulary";
+      case "import":
+        return "Import with AI";
       case "delete-language":
         return deletingLanguage
           ? `Delete ${languageName(deletingLanguage.code)}?`
@@ -1010,15 +1019,16 @@
     reloading = false;
     if (recovering || blocked) focus(blocked ? ".reload" : "h1");
   }
-  async function save(action: () => Promise<void>, after: () => void) {
+  async function save<T>(action: () => Promise<T>, after?: () => void) {
     if (busy) return;
     busy = true;
     generation++;
     error = "";
     try {
-      await action();
+      const result = await action();
       await refresh(true);
-      if (!blocked) after();
+      if (blocked && dialog === "import") return result;
+      if (!blocked) after?.();
       else if (screen === "study" && answers.length && !pending) {
         finishReview(true, error);
         focus(".reload");
@@ -1029,6 +1039,7 @@
         current = undefined;
         focus(".reload");
       }
+      return result;
     } catch (e) {
       error = problem(e);
       if (pending) focus(".retry");
@@ -1446,6 +1457,20 @@
   </div>
 {/snippet}
 
+{#snippet importAction()}
+  {#if aiConnected && chatGPT.provider && language}
+    <button
+      class="quiet"
+      onclick={(e) => {
+        bulkDirty = false;
+        showDialog("import", e.currentTarget);
+      }}
+    >
+      Import with AI
+    </button>
+  {/if}
+{/snippet}
+
 {#snippet topicOptions(d: Deck)}
   <ContextMenu label={`Topic options: ${d.name}`} trigger={moreIcon}>
     <button class="quiet" onclick={(e) => rename(d, e.currentTarget)}>Rename topic</button>
@@ -1772,6 +1797,7 @@
               <div class="toolbar">
                 <h2>Topics</h2>
                 <div class="actions">
+                  {@render importAction()}
                   {#if languageDecks.length > 5}
                     <button
                       class="quiet topic-see-all"
@@ -1950,6 +1976,7 @@
                 >
                   {@render icon("sparkles")} Generate
                 </button>
+                {@render importAction()}
                 <button onclick={(e) => editor(undefined, e.currentTarget)}>
                   {@render icon("add")} Add word
                 </button>
@@ -2181,6 +2208,27 @@
           </a>
           <button class="primary" data-dialog-focus onclick={closeDialog}>Got it</button>
         </div>
+      {:else if dialog === "import" && chatGPT.provider}
+        {#if blocked}<button disabled={reloading} onclick={reload}>Reload library</button>{/if}
+        <AiImport
+          provider={chatGPT.provider}
+          {lib}
+          languages={languages.filter(Boolean)}
+          {languageName}
+          initialLanguage={language}
+          initialTopic={topic}
+          {defaultTranslation}
+          {createTopic}
+          persist={(deck, code, cards) => save(() => service.importCards(deck, code, cards))}
+          saving={busy || blocked}
+          bind:dirty={bulkDirty}
+          close={requestDialogClose}
+          open={(destination) => {
+            closeDialog();
+            openDeck(destination);
+            wordsExpanded = true;
+          }}
+        />
       {:else if dialog === "generate" && bulkTarget}
         <TopicGeneration
           context={{
@@ -2381,8 +2429,23 @@
           }}
           onConfirm={saveSuggestions}
         />
-      {:else if dialog === "deck" || dialog === "edit"}
-        {#if dialog === "edit" && connectPanel}
+      {:else if dialog === "deck"}
+        <NewTopic
+          bind:name
+          language={languageName(language)}
+          saving={busy}
+          cancel={requestDialogClose}
+          create={async () => {
+            const created = await createTopic(name, language);
+            if (!created) return;
+            closeDialog();
+            const createdDeck = lib?.decks.find((d) => d.id === created);
+            if (createdDeck) openDeck(createdDeck);
+            else list();
+          }}
+        />
+      {:else if dialog === "edit"}
+        {#if connectPanel}
           {#if !language}<p>Move this topic to a language to use AI.</p>
           {:else}
             <AiSettings
@@ -2397,192 +2460,162 @@
           <button class="quiet" onclick={() => (connectPanel = false)}>Back to draft</button>
         {/if}
         <form
-          class={["stack editor", { "word-editor": dialog === "edit" }]}
+          class="stack editor word-editor"
           onsubmit={(e) => {
             e.preventDefault();
-            if (dialog === "deck") {
-              let created: string | undefined;
-              void save(
-                async () => {
-                  created = await service.deck(name, language);
-                },
-                () => {
-                  closeDialog();
-                  const createdDeck = lib?.decks.find((d) => d.id === created);
-                  if (createdDeck) openDeck(createdDeck);
-                  else list();
-                },
-              );
-            } else {
-              if (!validMeanings() || !front.trim() || aiRequest) return;
-              const meanings = cleanedMeanings();
-              const first = meanings[0];
-              const structured =
-                editing?.structured ||
-                editing?.translation ||
-                meanings.length > 1 ||
-                first.translations.length > 1 ||
-                first.examples.length > 1 ||
-                first.context ||
-                first.level;
-              void save(
-                () =>
-                  service.card(
-                    editingDeckId,
-                    front,
-                    first.translations[0],
-                    editing,
-                    language,
-                    {
-                      ...cardDetails,
-                      example: editing?.structured
-                        ? cardDetails.example
-                        : (first.examples[0] ?? ""),
-                    },
-                    structured ? meanings : undefined,
-                  ),
-                closeDialog,
-              );
-            }
+            if (!validMeanings() || !front.trim() || aiRequest) return;
+            const meanings = cleanedMeanings();
+            const first = meanings[0];
+            const structured =
+              editing?.structured ||
+              editing?.translation ||
+              meanings.length > 1 ||
+              first.translations.length > 1 ||
+              first.examples.length > 1 ||
+              first.context ||
+              first.level;
+            void save(
+              () =>
+                service.card(
+                  editingDeckId,
+                  front,
+                  first.translations[0],
+                  editing,
+                  language,
+                  {
+                    ...cardDetails,
+                    example: editing?.structured ? cardDetails.example : (first.examples[0] ?? ""),
+                  },
+                  structured ? meanings : undefined,
+                ),
+              closeDialog,
+            );
           }}
         >
-          {#if dialog === "deck"}
-            <p>{languageName(language)}</p>
+          <p class="caption">{languageName(language)} · {deckNames.get(editingDeckId)}</p>
+          <label class="field">
+            Word or phrase
+            <textarea
+              bind:value={front}
+              rows="1"
+              maxlength="8000"
+              required
+              disabled={busy}
+              data-dialog-focus></textarea>
+          </label>
+          {#snippet wordActions()}
+            <div class="toolbar">
+              <button
+                type="button"
+                class="quiet"
+                disabled={busy || editorMeanings.length >= meaningLimit}
+                onclick={addMeaning}
+              >
+                {@render icon("add")}Add meaning
+              </button>
+              <button
+                type="button"
+                class="ai-fill"
+                disabled={busy ||
+                  !!aiRequest ||
+                  (!front.trim() && !back.trim()) ||
+                  !translationLanguage.trim()}
+                onclick={() => generateAutocomplete(front.trim() ? "word" : "translation")}
+              >
+                {@render icon("sparkles")}Fill with AI
+              </button>
+            </div>
+            {#if aiConnected}
+              <details>
+                <summary>Translation language: {translationLanguage}</summary>
+                <label class="field">
+                  Translation language<input
+                    bind:value={translationLanguage}
+                    maxlength="128"
+                    disabled={busy || !!aiRequest}
+                  />
+                </label>
+              </details>
+              <small>
+                Using ChatGPT plan · <a
+                  href="https://chatgpt.com/settings/usage"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Manage usage
+                </a>
+              </small>
+            {/if}
+          {/snippet}
+          {#snippet notes()}
             <label class="field">
-              Topic name
-              <input bind:value={name} maxlength="160" required disabled={busy} data-dialog-focus />
-            </label>
-          {:else}
-            <p class="caption">{languageName(language)} · {deckNames.get(editingDeckId)}</p>
-            <label class="field">
-              Word or phrase
-              <textarea
-                bind:value={front}
+              Example translation or note<textarea
+                bind:value={cardDetails.exampleTranslation}
                 rows="1"
                 maxlength="8000"
-                required
-                disabled={busy}
-                data-dialog-focus></textarea>
+                disabled={busy}></textarea>
             </label>
-            {#snippet wordActions()}
-              <div class="toolbar">
-                <button
-                  type="button"
-                  class="quiet"
-                  disabled={busy || editorMeanings.length >= meaningLimit}
-                  onclick={addMeaning}
-                >
-                  {@render icon("add")}Add meaning
-                </button>
-                <button
-                  type="button"
-                  class="ai-fill"
-                  disabled={busy ||
-                    !!aiRequest ||
-                    (!front.trim() && !back.trim()) ||
-                    !translationLanguage.trim()}
-                  onclick={() => generateAutocomplete(front.trim() ? "word" : "translation")}
-                >
-                  {@render icon("sparkles")}Fill with AI
-                </button>
-              </div>
-              {#if aiConnected}
-                <details>
-                  <summary>Translation language: {translationLanguage}</summary>
-                  <label class="field">
-                    Translation language<input
-                      bind:value={translationLanguage}
-                      maxlength="128"
-                      disabled={busy || !!aiRequest}
-                    />
-                  </label>
-                </details>
-                <small>
-                  Using ChatGPT plan · <a
-                    href="https://chatgpt.com/settings/usage"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    Manage usage
-                  </a>
-                </small>
-              {/if}
-            {/snippet}
-            {#snippet notes()}
-              <label class="field">
-                Example translation or note<textarea
-                  bind:value={cardDetails.exampleTranslation}
-                  rows="1"
-                  maxlength="8000"
-                  disabled={busy}></textarea>
-              </label>
-              <label class="field">
-                Hint<textarea
-                  rows="1"
-                  bind:value={cardDetails.hint}
-                  maxlength="8000"
-                  disabled={busy}></textarea>
-              </label>
-            {/snippet}
-            {#each editorMeanings as meaning, index (meaning.id)}
-              <fieldset
-                class={["meaning-fields", { "single-meaning": editorMeanings.length === 1 }]}
-              >
-                {#if editorMeanings.length > 1}<legend>Meaning {index + 1}</legend>{/if}
-                <MeaningFields
-                  editor
-                  bind:meaning={editorMeanings[index]}
-                  disabled={busy}
-                  actions={editorMeanings.length === 1 ? wordActions : undefined}
-                  extra={index === 0 ? notes : undefined}
-                  populated={!index && !!(cardDetails.hint || cardDetails.exampleTranslation)}
-                />
-                {#if editorMeanings.length > 1}
-                  {#if pendingRemoval === meaning.id}
-                    <div class="actions">
-                      <button type="button" onclick={() => (pendingRemoval = "")}>
-                        Keep meaning
-                      </button>
-                      <button
-                        type="button"
-                        class="delete-link"
-                        onclick={() => {
-                          editorMeanings.splice(index, 1);
-                          pendingRemoval = "";
-                        }}
-                      >
-                        Confirm removal
-                      </button>
-                    </div>
-                  {:else}
+            <label class="field">
+              Hint<textarea rows="1" bind:value={cardDetails.hint} maxlength="8000" disabled={busy}
+              ></textarea>
+            </label>
+          {/snippet}
+          {#each editorMeanings as meaning, index (meaning.id)}
+            <fieldset class={["meaning-fields", { "single-meaning": editorMeanings.length === 1 }]}>
+              {#if editorMeanings.length > 1}<legend>Meaning {index + 1}</legend>{/if}
+              <MeaningFields
+                editor
+                bind:meaning={editorMeanings[index]}
+                disabled={busy}
+                actions={editorMeanings.length === 1 ? wordActions : undefined}
+                extra={index === 0 ? notes : undefined}
+                populated={!index && !!(cardDetails.hint || cardDetails.exampleTranslation)}
+              />
+              {#if editorMeanings.length > 1}
+                {#if pendingRemoval === meaning.id}
+                  <div class="actions">
+                    <button type="button" onclick={() => (pendingRemoval = "")}>
+                      Keep meaning
+                    </button>
                     <button
                       type="button"
-                      class="quiet"
-                      disabled={busy}
-                      onclick={() => (pendingRemoval = meaning.id)}
+                      class="delete-link"
+                      onclick={() => {
+                        editorMeanings.splice(index, 1);
+                        pendingRemoval = "";
+                      }}
                     >
-                      Remove meaning
+                      Confirm removal
                     </button>
-                  {/if}
+                  </div>
+                {:else}
+                  <button
+                    type="button"
+                    class="quiet"
+                    disabled={busy}
+                    onclick={() => (pendingRemoval = meaning.id)}
+                  >
+                    Remove meaning
+                  </button>
                 {/if}
-              </fieldset>
-            {/each}
-            {#if editorMeanings.length > 1}{@render wordActions()}{/if}
-            {#if aiRequest}
-              <div class="actions">
-                <span role="status">Generating suggestions…</span><button
-                  type="button"
-                  onclick={cancelAi}
-                >
-                  Cancel generation
-                </button>
-              </div>
-            {/if}
-            {#if aiError}<p role="alert">{aiError}</p>{/if}
-            {#if aiNotice}<p role="status">{aiNotice}</p>{/if}
+              {/if}
+            </fieldset>
+          {/each}
+          {#if editorMeanings.length > 1}{@render wordActions()}{/if}
+          {#if aiRequest}
+            <div class="actions">
+              <span role="status">Generating suggestions…</span><button
+                type="button"
+                onclick={cancelAi}
+              >
+                Cancel generation
+              </button>
+            </div>
           {/if}
+          {#if aiError}<p role="alert">{aiError}</p>{/if}
+          {#if aiNotice}<p role="status">{aiNotice}</p>{/if}
           <div class="actions editor-footer">
-            {#if dialog === "edit" && editing}
+            {#if editing}
               {const card = $derived(editing)}
               <button
                 type="button"
@@ -2598,17 +2631,11 @@
               class="primary"
               disabled={busy ||
                 !!aiRequest ||
-                (dialog === "deck"
-                  ? !name.trim()
-                  : !languageDeckIds.has(editingDeckId) || !front.trim() || !validMeanings())}
+                !languageDeckIds.has(editingDeckId) ||
+                !front.trim() ||
+                !validMeanings()}
             >
-              {busy
-                ? "Saving…"
-                : dialog === "deck"
-                  ? "Create topic"
-                  : editing
-                    ? "Save changes"
-                    : "Add word"}
+              {busy ? "Saving…" : editing ? "Save changes" : "Add word"}
             </button>
           </div>
         </form>

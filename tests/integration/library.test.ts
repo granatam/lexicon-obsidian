@@ -66,6 +66,116 @@ async function setup() {
   const event = service.prepare(lib, item, "again", service.id());
   return { data, store, service, deck, lib, item, event, advance: (ms: number) => (time += ms) };
 }
+function imported(word: string, ...translations: string[]) {
+  return {
+    word,
+    reviewedOverlap: false,
+    meanings: [{ translations, examples: [] as string[] }],
+  };
+}
+
+it("writes confirmed edits as new Markdown cards with independent senses and no study history", async () => {
+  const { service, store, data, deck, item } = await setup();
+  const scan = vi.spyOn(service, "scan");
+  const edited = {
+    ...imported("  banco  "),
+    meanings: [
+      {
+        translations: ["bank", "financial institution"],
+        examples: ["Voy al banco.", "Otro banco."],
+      },
+      { translations: ["bench"], examples: ["Un banco de madera."], context: "Seat" },
+    ],
+  };
+  expect(
+    await service.importCards(deck, "es", [edited, imported("café con leche", "milky coffee")]),
+  ).toEqual({ added: 2, skipped: 0, failures: [] });
+  expect(scan).toHaveBeenCalledOnce();
+  const lib = (await load(store, service.now()))!;
+  const saved = lib.cards.find((card) => card.front === "banco")!;
+  expect(saved).toMatchObject({ deck, back: "bank", structured: true, meanings: edited.meanings });
+  expect(saved.meanings[0].id).not.toBe(saved.meanings[1].id);
+  expect(saved.path).toBe(`Flashcards/Cards/${deck}/${saved.id}.md`);
+  expect(saved.raw).toContain("pf_schema: 1");
+  expect(data.get(item.card.path)).toBe(item.card.raw);
+  expect(lib.activity).toEqual([]);
+  expect(lib.study.get(deck)).toMatchObject({ cardCount: 3, newToday: 0, reviewedToday: 0 });
+  expect(queue(lib, service.now(), deck).fresh).toHaveLength(3);
+  expect(lib.items.every((i) => !i.state && !i.lastId && !i.reviews.length)).toBe(true);
+  expect([...data.keys()].some((p) => p.startsWith("Flashcards/Reviews/"))).toBe(false);
+});
+
+it("checks existing and batch duplicates across the destination language without merging homonyms", async () => {
+  const { service, deck, item, data } = await setup();
+  const target = await service.deck("From notes", "es");
+  const other = await service.deck("Different language", "en");
+  await service.card(other, "banco", "bank");
+  const cards = [
+    imported("**¿QUÉ?** ñ", "что"),
+    imported("banco", "bank"),
+    imported("BANCO", "bank"),
+    imported("banco", "bench"),
+    imported("café", "coffee", "cafe"),
+    imported("cafe\u0301", "cafe", "Coffee"),
+    imported("banco", "bank", "lender"),
+  ];
+  const result = await service.importCards(target, "es", cards);
+  expect(result).toMatchObject({ added: 3, skipped: 3, failures: [{ index: 6 }] });
+  expect(data.get(item.card.path)).toBe(item.card.raw);
+  expect((await service.scan())!.study.get(deck)?.cardCount).toBe(1);
+  expect(await service.importCards(target, "es", [{ ...cards[6], reviewedOverlap: true }])).toEqual(
+    { added: 1, skipped: 0, failures: [] },
+  );
+  expect((await service.scan())!.study.get(target)?.cardCount).toBe(4);
+});
+
+it("continues after bad cards and write failures, verifies late success and safely retries", async () => {
+  const { service, deck, store } = await setup();
+  const create = store.create;
+  const cards = [
+    imported("sol", "sun"),
+    imported("mar", "sea"),
+    imported("luz", "light"),
+    imported("vacío", ""),
+    imported("casa", "home", "HOME"),
+    imported("nube", "cloud"),
+  ];
+  store.create = async (path, raw) => {
+    if (raw.includes("front: mar")) throw Error("not written");
+    await create(path, raw);
+    if (raw.includes("front: luz")) throw Error("already written");
+  };
+  expect(await service.importCards(deck, "es", cards)).toMatchObject({
+    added: 3,
+    skipped: 0,
+    failures: [{ index: 1 }, { index: 3 }, { index: 4 }],
+  });
+  store.create = create;
+  cards[3] = imported("vacío", "empty");
+  cards[4] = imported("casa", "house");
+  expect(await service.importCards(deck, "es", cards)).toEqual({
+    added: 3,
+    skipped: 3,
+    failures: [],
+  });
+  expect(await service.importCards(deck, "es", cards)).toEqual({
+    added: 0,
+    skipped: 6,
+    failures: [],
+  });
+  expect((await service.scan())!.cards).toHaveLength(7);
+});
+
+it("rejects a stale destination and concurrent batches", async () => {
+  const { service, deck, lib } = await setup();
+  const batch = [imported("día", "day")];
+  await service.moveDeck(lib.decks[0], "en");
+  await expect(service.importCards(deck, "es", batch)).rejects.toMatchObject({ code: "changed" });
+  const first = service.importCards(deck, "en", batch);
+  await expect(service.importCards(deck, "en", batch)).rejects.toMatchObject({ code: "busy" });
+  expect((await first).added).toBe(1);
+});
+
 it("filters by actual review eligibility and coverage without changing study order", async () => {
   const { service, item, event, advance, deck } = await setup();
   await service.commit(item, event);

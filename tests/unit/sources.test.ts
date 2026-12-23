@@ -83,3 +83,49 @@ it("renders scanned pages in order, releases them and reports actual page number
   expect(progress).toHaveBeenLastCalledWith("Extracting page 2 of 2…");
   expect(generate.mock.calls[0][4].mime).toBe("image/jpeg");
 });
+
+it("closes oversized PDFs without rendering or sending any pages", async () => {
+  const file = new File(["%PDF-1.7"], "large.pdf");
+  const destroy = vi.fn(async () => {});
+  const generate = vi.fn();
+  const getPage = vi.fn();
+  const loadPdf = async () => ({
+    getDocument: () => ({ destroy, promise: Promise.resolve({ numPages: 26, getPage }) }),
+  });
+  await expect(extractFile({ generate }, options, file, loadPdf, signal, vi.fn())).rejects.toThrow(
+    "25 pages",
+  );
+  expect(getPage).not.toHaveBeenCalled();
+  expect(generate).not.toHaveBeenCalled();
+  expect(destroy).toHaveBeenCalledOnce();
+});
+
+it("cancels an active PDF render before sending any image", async () => {
+  const controller = new AbortController();
+  const generate = vi.fn();
+  const destroy = vi.fn(async () => {});
+  const cleanup = vi.fn();
+  let cancel!: () => void;
+  const promise = new Promise<void>((_, reject) => {
+    cancel = () => reject(new Error("render stopped"));
+  });
+  const getPage = async () => ({
+    cleanup,
+    getViewport: () => ({ width: 100, height: 100 }),
+    render() {
+      queueMicrotask(() => controller.abort());
+      return { promise, cancel };
+    },
+  });
+  vi.stubGlobal("document", { createElement: () => ({ getContext: vi.fn() }) });
+  const loadPdf = async () => ({
+    getDocument: () => ({ destroy, promise: Promise.resolve({ numPages: 2, getPage }) }),
+  });
+  const file = new File(["%PDF-1.7"], "notes.pdf");
+  await expect(
+    extractFile({ generate }, options, file, loadPdf, controller.signal, vi.fn()),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  expect(generate).not.toHaveBeenCalled();
+  expect(cleanup).toHaveBeenCalledOnce();
+  expect(destroy).toHaveBeenCalledOnce();
+});

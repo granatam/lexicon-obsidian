@@ -85,17 +85,27 @@ function inline(file: File, mime: Attachment["mime"], signal: AbortSignal): Prom
 async function checkImage(file: File, signal: AbortSignal) {
   const image = new Image();
   const url = URL.createObjectURL(file);
-  const cancel = () => image.removeAttribute("src");
-  signal.addEventListener("abort", cancel, { once: true });
+  let cancel: (() => void) | undefined;
+  const loaded = new Promise<void>((resolve, reject) => {
+    image.onload = () => resolve();
+    image.onerror = () =>
+      reject(new ChatGPTError("Could not open this image. Try exporting it again."));
+    cancel = () => {
+      image.removeAttribute("src");
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", cancel, { once: true });
+  });
   try {
     image.src = url;
-    await image.decode();
+    await loaded;
     if (image.naturalWidth * image.naturalHeight > 25_000_000)
       throw new ChatGPTError("Resize this photo to 25 megapixels or less.");
+    await image.decode();
   } finally {
-    signal.removeEventListener("abort", cancel);
+    if (cancel) signal.removeEventListener("abort", cancel);
+    image.removeAttribute("src");
     URL.revokeObjectURL(url);
-    cancel();
   }
 }
 

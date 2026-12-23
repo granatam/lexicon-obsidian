@@ -40,6 +40,13 @@ import {
 import { apply, engine, ratings, type Grade, type State } from "./scheduler";
 import { localDay, type LanguageActivityReview } from "./activity";
 import { catalogByCode } from "./languages";
+import {
+  cleanCard,
+  completeCard,
+  ImportIndex,
+  type ConfirmedCard,
+  type ImportResult,
+} from "./import";
 
 export interface Store {
   paths(): string[];
@@ -316,7 +323,7 @@ export class Service {
   private saving = false;
   private deleting = false;
   private libraryWrites = 0;
-  private generating = false;
+  private writingBatch = false;
   private addingLanguages = new Set<string>();
   constructor(
     private store: Store,
@@ -331,7 +338,7 @@ export class Service {
     await this.store.create(settings, profileNote(this.id(), zone));
   }
   private async writeLibrary<T>(write: () => Promise<T>) {
-    if (this.deleting || this.generating) throw new Problem("busy");
+    if (this.deleting || this.writingBatch) throw new Problem("busy");
     this.libraryWrites++;
     try {
       return await write();
@@ -562,16 +569,65 @@ export class Service {
       created_at: new Date(this.now()).toISOString(),
     });
     check(new TextEncoder().encode(raw).length <= 262144);
-    return this.store.create(`Flashcards/Cards/${uuid(deck)}/${id}.md`, raw);
+    const path = `Flashcards/Cards/${uuid(deck)}/${id}.md`;
+    return this.store.create(path, raw).catch(async (error) => {
+      // The vault can report an error after creating the file.
+      if ((await this.store.read(path).catch(() => undefined)) !== raw) throw error;
+    });
   }
-  async saveGenerated(deck: string, language: string, suggestions: readonly Suggestion[]) {
-    if (this.deleting || this.generating || this.libraryWrites) throw new Problem("busy");
-    this.generating = true;
+  private async writeBatch<T>(deck: string, language: string, write: (lib: Library) => Promise<T>) {
+    if (this.deleting || this.writingBatch || this.libraryWrites) throw new Problem("busy");
+    this.writingBatch = true;
     this.libraryWrites++;
     try {
       const lib = await this.scan();
       const topic = lib?.decks.find((candidate) => candidate.id === deck);
       if (!lib || !topic || (topic.language ?? "") !== language) throw new Problem("changed");
+      return await write(lib);
+    } finally {
+      this.libraryWrites--;
+      this.writingBatch = false;
+    }
+  }
+  async importCards(deck: string, language: string, confirmed: readonly ConfirmedCard[]) {
+    check(language && confirmed.length > 0 && confirmed.length <= 1000);
+    return this.writeBatch(deck, language, async (lib) => {
+      const seen = new ImportIndex(lib, language);
+      const result: ImportResult = { added: 0, skipped: 0, failures: [] };
+      for (const [index, input] of confirmed.entries()) {
+        let message = "Check the word, translations and examples.";
+        try {
+          check(completeCard(input));
+          const card = cleanCard(input);
+          const front = text(card.word, 300);
+          const meanings = readMeanings(
+            card.meanings.map((meaning) => ({ ...meaning, id: this.id() })),
+          );
+          const match = seen.match(card);
+          if (match === "exact") {
+            result.skipped++;
+            continue;
+          }
+          if (match && input.reviewedOverlap !== true) {
+            result.failures.push({
+              index,
+              message: "Review the possible duplicate before importing.",
+            });
+            continue;
+          }
+          message = "Could not create the card. Check vault access and try again.";
+          await this.createCard(deck, front, meanings[0].translations[0], undefined, meanings);
+          seen.add(card);
+          result.added++;
+        } catch {
+          result.failures.push({ index, message });
+        }
+      }
+      return result;
+    });
+  }
+  async saveGenerated(deck: string, language: string, suggestions: readonly Suggestion[]) {
+    return this.writeBatch(deck, language, async (lib) => {
       const languageDecks = new Set(
         lib.decks.filter((d) => (d.language ?? "") === language).map((d) => d.id),
       );
@@ -630,10 +686,7 @@ export class Service {
         }
       }
       return { added, updated, duplicates, incomplete: false };
-    } finally {
-      this.libraryWrites--;
-      this.generating = false;
-    }
+    });
   }
   async preview(item: Item) {
     const fsrs = await engine,

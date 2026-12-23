@@ -72,6 +72,10 @@ try {
       getAbstractFileByPath: (p) => files.get(p),
       createFolder: (p) => files.set(p, new TFolder()),
       create(p, raw) {
+        if (window.failImport && p.startsWith("Flashcards/Cards/") && raw.includes("edited fare")) {
+          window.failImport = false;
+          throw Error("Injected card write failure");
+        }
         if (window.failReviewWrite && p.startsWith("Flashcards/Reviews/")) {
           window.failReviewWrite = false;
           throw Error("Injected review write failure");
@@ -200,7 +204,27 @@ try {
                     models: [{ slug: "test-model", display_name: "Test", visibility: "list" }],
                   })
                 : (() => {
-                    const input = JSON.parse(JSON.parse(body).input[0].content);
+                    const content = JSON.parse(body).input[0].content;
+                    const input = JSON.parse(Array.isArray(content) ? content[0].text : content);
+                    if ("suggestMissing" in input) {
+                      const card = (word, answer, uncertain = false, generated = false) => ({
+                        word,
+                        uncertain,
+                        meanings: [
+                          { translations: answer ? [answer] : [], examples: [], generated },
+                        ],
+                      });
+                      const cards = [
+                        card("cab", "taxi"),
+                        card("fare", "tarifa"),
+                        card("fare", "tarifa"),
+                        card("platform", "andén", true),
+                        card("return", "vuelta", false, input.suggestMissing),
+                        card("lost", ""),
+                        ...Array.from({ length: 6 }, (_, index) => card(`stop ${index}`, "parada")),
+                      ];
+                      return `data: ${JSON.stringify({ type: "response.output_text.delta", delta: window.invalidAI ? "{}" : JSON.stringify({ cards }) })}\n\ndata: {"type":"response.completed"}\n\n`;
+                    }
                     if (input.direction) {
                       const entries = (
                         input.direction === "word" ? [input.term] : ["train", "railway"]
@@ -1283,6 +1307,95 @@ try {
   assert.equal(await page.getByLabel("Hint", { exact: true }).inputValue(), "My own clue");
   await button("Save changes").click();
   await button("Edit train").waitFor();
+  const beforeImport = await markdown("Flashcards/Cards/");
+  await button("Import with AI").click();
+  await heading("Import with AI");
+  assert.equal(await page.getByLabel("Target language").inputValue(), "en");
+  assert.equal(
+    await page.getByLabel("Target topic").locator("option:checked").innerText(),
+    "Travel phrases",
+  );
+  const chooseFile = page.locator(".ai-import input[type=file]");
+  await chooseFile.setInputFiles({
+    name: "notes.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from(
+      "cab taxi\nfare tarifa\nplatform andén\nreturn\nlost\nstop 0 stop 1 stop 2 stop 3 stop 4 stop 5 parada",
+    ),
+  });
+  await page.getByLabel("Suggest missing translations with AI").check();
+  await narrowDialog("import-source");
+  await page.evaluate(() => {
+    window.pauseAI = new Promise((resolve) => (window.releaseAI = resolve));
+  });
+  await button("Extract vocabulary").click();
+  await button("Cancel extraction").click();
+  await page.evaluate(() => window.releaseAI());
+  await text("Extraction cancelled.");
+  await button("Extract vocabulary").click();
+  await heading("Review extracted cards");
+  await text("12 extracted · 7 selected");
+  await text("Possible duplicate · In vocabulary");
+  await text("Uncertain recognition");
+  await text("AI-generated translation");
+  await button("Select all").click();
+  await text("12 extracted · 9 selected");
+  await button("Deselect all").click();
+  await button("Next").click();
+  await page.getByRole("checkbox", { name: "stop 5" }).check();
+  await button("Previous").click();
+  const importedFare = page.locator(".ai-import li").filter({ hasText: "fare" }).first();
+  await importedFare.getByRole("checkbox").check();
+  await importedFare.getByRole("button", { name: "Edit card" }).click();
+  await importedFare.getByLabel("Word or phrase").fill("edited fare");
+  await importedFare.getByLabel("Translation", { exact: true }).fill("precio");
+  await importedFare.getByLabel("Example", { exact: true }).fill("A lower fare.");
+  await button("Add meaning").click();
+  await importedFare.getByLabel("Translation", { exact: true }).last().fill("tarifa");
+  await narrowDialog("import-review");
+  assert.deepEqual(await markdown("Flashcards/Cards/"), beforeImport);
+  await page.evaluate(() => (window.failImport = true));
+  await button("Import 2 selected").click();
+  await text("1 imported · 10 skipped · 1 failed");
+  await button("Review failed cards").click();
+  assert.equal(await page.getByLabel("Word or phrase").inputValue(), "edited fare");
+  await button("Import 1 selected").click();
+  await text("2 imported · 10 skipped · 0 failed");
+  await button("Open destination topic").click();
+  await button("Edit edited fare").waitFor();
+  const afterImport = await markdown("Flashcards/Cards/");
+  assert.equal(afterImport.length, beforeImport.length + 2);
+  assert(
+    afterImport.some(({ raw }) =>
+      ["edited fare", "precio", "tarifa", "A lower fare."].every((v) => raw.includes(v)),
+    ),
+  );
+  await button("Import with AI").click();
+  await button("+ Add topic").click();
+  await page.getByLabel("Topic name").fill("Imported on the road");
+  await button("Create topic").click();
+  assert.equal(
+    await page.getByLabel("Target topic").locator("option:checked").innerText(),
+    "Imported on the road",
+  );
+  await page.evaluate(async () => {
+    window.invalidAI = true;
+    const canvas = document.createElement("canvas");
+    const image = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([image], "notes.png", { type: "image/png" }));
+    document
+      .querySelector(".import-source")
+      .dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true }));
+  });
+  await button("Extract vocabulary").click();
+  await text("ChatGPT returned incomplete or invalid vocabulary. Try a smaller source.");
+  await page.evaluate(() => (window.invalidAI = false));
+  await button("Extract vocabulary").click();
+  await heading("Review extracted cards");
+  await button("Cancel").click();
+  await button("Leave").click();
+  assert.deepEqual(await markdown("Flashcards/Cards/"), afterImport);
   await page.getByLabel("Topic options: Travel phrases").click();
   await capture("context");
   await button("Rename topic").click();
@@ -1311,7 +1424,7 @@ try {
   await fit();
   assert.deepEqual(errors, []);
   console.log(
-    "WebKit: catalog, study, activity, recovery, responsive dialogs, and mocked topic generation passed",
+    "WebKit: catalog, study, activity, recovery, responsive dialogs, mocked generation and AI import passed",
   );
 } finally {
   await browser.close();
