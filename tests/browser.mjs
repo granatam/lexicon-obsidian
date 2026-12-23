@@ -863,6 +863,26 @@ try {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   const expandedToggle = await button("Hide sidebar").boundingBox();
   const titleY = (await page.locator(".page-title").boundingBox()).y;
+  const reversed = await host.evaluate(async (host) => {
+    const clip = host.querySelector(".sidebar-clip");
+    const toggle = host.querySelector(".sidebar-toggle");
+    const title = host.querySelector(".page-title");
+    const frame = () => new Promise(requestAnimationFrame);
+    toggle.click();
+    await frame();
+    const [motion] = clip.getAnimations();
+    motion.pause();
+    motion.currentTime = 50;
+    const width = clip.getBoundingClientRect().width;
+    const top = title.getBoundingClientRect().top;
+    toggle.click();
+    await frame();
+    await Promise.all(clip.getAnimations().map((a) => a.finished));
+    return { width, top, restored: clip.offsetWidth };
+  });
+  assert(reversed.width > 0 && reversed.width < 220);
+  assert.equal(reversed.top, titleY);
+  assert.equal(reversed.restored, 220);
   await button("Hide sidebar").filter({ visible: true }).press("Enter");
   assert(await page.locator(".sidebar").evaluate((el) => el.inert));
   await page.waitForFunction(
