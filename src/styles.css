@@ -583,15 +583,18 @@
   padding: 0 var(--gutter);
   margin-block: 0;
 }
-.pf .dictionary-list li + li:not(:has(.word-details))::before {
+.pf .dictionary-list li + li::before {
   content: "";
   display: block;
   margin-inline: 16px;
   border-top: 1px solid var(--line);
 }
-.pf .dictionary-list li:has(.word-details) {
-  background: var(--sidebar);
+.pf .dictionary-list li {
   border-radius: var(--group-radius);
+  transition: background-color var(--dock-motion);
+}
+.pf .dictionary-list li:has(.word-row[aria-expanded="true"]) {
+  background: var(--sidebar);
 }
 .pf .word-item {
   position: relative;
@@ -620,12 +623,25 @@
 .pf .word-row svg {
   grid-column: -2;
   grid-row: 1;
+  transition: transform var(--dock-motion);
 }
 .pf .word-item button.word-row:focus:not(:focus-visible) {
   outline: none;
 }
 .pf .word-row[aria-expanded="true"] svg {
   transform: rotate(90deg);
+}
+.pf .word-disclosure {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--dock-motion);
+}
+.pf .word-disclosure[inert] {
+  grid-template-rows: 0fr;
+}
+.pf .word-disclosure > div {
+  min-height: 0;
+  overflow: clip;
 }
 .pf .word-details {
   display: grid;
@@ -1863,7 +1879,10 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .pf :is(button, input, textarea, select, .sidebar-clip) {
+  .pf .pf-workspace {
+    --dock-motion: 0s;
+  }
+  .pf :is(button, input, textarea, select) {
     transition: none;
   }
 }

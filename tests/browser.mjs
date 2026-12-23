@@ -558,6 +558,32 @@ try {
   await page.locator(".search-result").filter({ hasText: "Food & drinks" }).click();
   await heading("Food & drinks");
   await text("Un café, por favor.");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const disclosure = page.locator(".word-disclosure:not([inert])");
+  const row = page.locator(".word-row[aria-expanded]").first();
+  const fullHeight = (await disclosure.boundingBox()).height;
+  assert(fullHeight > 0);
+  await row.press("Enter");
+  await page.waitForFunction(() => document.querySelector(".word-disclosure").offsetHeight === 0);
+  assert(
+    await page
+      .locator(".word-disclosure")
+      .first()
+      .evaluate((el) => el.inert),
+  );
+  await row.evaluate(async (el) => {
+    el.click();
+    await new Promise(requestAnimationFrame);
+    el.click();
+    await new Promise(requestAnimationFrame);
+    el.click();
+  });
+  await page.waitForFunction(
+    (height) =>
+      document.querySelector(".word-disclosure").getBoundingClientRect().height === height,
+    fullHeight,
+  );
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await measure("expanded");
   await capture("narrow");
   for (const width of [320, 390, 480, 768, 1024, 1440]) {

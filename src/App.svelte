@@ -26,6 +26,7 @@
   import { ratings, type Grade } from "./scheduler";
   import ActivityHeatmap from "./ActivityHeatmap.svelte";
   import CardMarkdown from "./CardMarkdown.svelte";
+  import WordDetails from "./WordDetails.svelte";
   import ContextMenu from "./ContextMenu.svelte";
   import { anchored } from "./popover";
   import Dialog from "./Dialog.svelte";
@@ -2112,20 +2113,8 @@
                         {@render icon("edit")}
                       </button>
                     </div>
-                    {#if expanded}
-                      <div class="word-details">
-                        {#if card.structured}{@render meaningsDisplay(card)}{/if}
-                        {#if (!card.structured && card.example) || card.exampleTranslation}
-                          <p class="caption">Example</p>
-                          {#if !card.structured && card.example}<CardMarkdown
-                              source={card.example}
-                            />{/if}
-                          {#if card.exampleTranslation}<div class="caption">
-                              <CardMarkdown source={card.exampleTranslation} />
-                            </div>{/if}
-                        {/if}
-                        {#if card.hint}<p class="caption">Hint: {card.hint}</p>{/if}
-                      </div>
+                    {#if expandable}
+                      <WordDetails {card} {expanded} meanings={meaningsDisplay} />
                     {/if}
                   </li>
                 {/each}
