@@ -1441,6 +1441,18 @@
   padding: 0;
   list-style: none;
 }
+.pf .ai-import .import-source {
+  border: 1px dashed var(--accent);
+  background: var(--accent-tint);
+  min-height: 76px;
+  white-space: normal;
+}
+.pf .ai-import .import-warning {
+  color: var(--caution);
+}
+.pf .ai-import .actions.editor-footer {
+  justify-content: flex-end;
+}
 .pf .meaning-summary + .meaning-summary {
   margin-top: var(--space-8);
   padding-top: var(--space-8);
