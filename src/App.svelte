@@ -46,16 +46,15 @@
   import { markdownPreview } from "./card-markdown";
   import { localDay, studyActivityCounts, studyStreaks } from "./activity";
   import {
-    dueStatuses,
     emptyFilters,
     indexVocabulary,
-    learningStates,
-    learningState,
+    vocabularyStatuses,
     matchVocabulary,
     sortVocabulary,
     vocabularyPageSize,
     vocabularySorts,
     type VocabularyFilters,
+    type VocabularySort,
   } from "./vocabulary";
   import {
     meaningLimit,
@@ -100,7 +99,7 @@
     query: string;
     search: string;
     filters: VocabularyFilters;
-    sort: string;
+    sort: VocabularySort;
     page: number;
     scroll: number;
   };
@@ -108,7 +107,7 @@
     query: "",
     search: "",
     filters: { ...emptyFilters },
-    sort: "front",
+    sort: "Default",
     page: 0,
     scroll: 0,
   });
@@ -155,20 +154,6 @@
   const collator = new Intl.Collator(locale, { sensitivity: "base", numeric: true });
   const number = new Intl.NumberFormat(locale);
   const wordCount = (count: number) => `${number.format(count)} ${count === 1 ? "word" : "words"}`;
-  const phases = ["New", "Learning", "Review", "Relearning"];
-  const dueLabels = {
-    unscheduled: "Not scheduled",
-    due: "Ready to practice",
-    scheduled: "Scheduled",
-  };
-  const sorts = {
-    default: "Study order",
-    front: "Alphabetical",
-    back: "Meaning",
-    created: "Date added",
-    last: "Last practiced",
-    due: "Next review",
-  };
   const messages = {
     changed: "Data changed. Reopen to use the latest version.",
     missing: "Missing profile. Wait for Sync or restore a backup.",
@@ -188,6 +173,7 @@
   let languageQuery = $state("");
   let topicsExpanded = $state(false);
   let wordsExpanded = $state(false);
+  const browsePanels = ["filter", "sort"] as const;
   let browsePanel = $state<"filter" | "sort">();
   let workspaces = $state<Record<string, Workspace>>({ ":en": newWorkspace() });
   let workspace = $derived(workspaces[`:${language}`]);
@@ -337,7 +323,13 @@
     section === "language" ? languageDecks.find((d) => d.id === workspace.topic) : undefined,
   );
   let deckNames = $derived(new Map(lib?.decks.map((d) => [d.id, d.name])));
-  let pool = $derived(topic ? (lib?.study.get(topic.id)?.items ?? []) : []);
+  let pool = $derived(
+    topic
+      ? (lib?.study.get(topic.id)?.items ?? [])
+      : languageSearchOpen
+        ? (lib?.items.filter(({ card }) => languageDeckIds.has(card.deck)) ?? [])
+        : [],
+  );
   let aiVocabulary = $derived(
     aiReview || dialog === "generate"
       ? (lib?.cards ?? [])
@@ -345,60 +337,37 @@
           .flatMap((card) => card.meanings.map((meaning) => ({ ...meaning, word: card.front })))
       : [],
   );
-  let languageIndex = $derived(
-    languageSearchOpen && lib
-      ? indexVocabulary(
-          languageDecks.flatMap((deck) => lib?.study.get(deck.id)?.items ?? []),
-          locale,
-          false,
-        )
-      : [],
-  );
-  let languageMatches = $derived(
-    languageQuery.trim()
-      ? matchVocabulary(languageIndex, languageQuery, emptyFilters, locale, now)
-      : [],
-  );
   let vocabulary = $derived(indexVocabulary(pool, locale));
-  let categories = $derived(
-    [...new Set(pool.flatMap(({ card }) => (card.category ? [card.category] : [])))].sort(
-      collator.compare,
-    ),
+  let practiceIds = $derived.by(
+    () =>
+      new Set(
+        workspace.filters.status === "To practice"
+          ? (ready ?? overview)?.due.map(({ card }) => card.id)
+          : [],
+      ),
   );
-  let tags = $derived([...new Set(pool.flatMap(({ card }) => card.tags))].sort(collator.compare));
   let filtered = $derived(
     matchVocabulary(
       vocabulary,
-      workspace.search,
+      languageSearchOpen ? languageQuery : workspace.search,
       workspace.filters,
       locale,
-      workspace.filters.due ? now : 0,
+      practiceIds,
     ),
   );
   let matches = $derived(sortVocabulary(filtered, workspace.sort, collator));
   let pageCount = $derived(Math.max(1, Math.ceil(matches.length / vocabularyPageSize)));
   let page = $derived(Math.min(workspace.page, pageCount - 1));
   let rows = $derived(matches.slice(page * vocabularyPageSize, (page + 1) * vocabularyPageSize));
-  let sortField = $derived(workspace.sort.split("-")[0]);
-  let directions = $derived(
-    sortField === "created"
-      ? ["Oldest first", "Newest first"]
-      : sortField === "last"
-        ? ["Least recent first", "Most recent first"]
-        : sortField === "due"
-          ? ["Earliest first", "Latest first"]
-          : ["A–Z", "Z–A"],
-  );
-  function applySort(value: string) {
+  function applySort(value: VocabularySort) {
     workspace.sort = value;
     resetResults();
     browsePanel = undefined;
     focus('[data-browse="sort"]');
   }
-  let filterCount = $derived.by(() => {
-    const { learning, due, category, tag } = workspace.filters;
-    return learning.length + [due, category, tag].filter(Boolean).length;
-  });
+  let filterCount = $derived(
+    Number(workspace.filters.status !== "All") + Number(!!workspace.filters.topic),
+  );
   let deckQueueEntries = $derived.by(() => {
     const data = lib;
     return data?.decks.map((deck) => ({ deck, summary: queue(data, now, deck.id) })) ?? [];
@@ -484,7 +453,6 @@
     if (section === "language" && lib && !languages.includes(language)) {
       section = "home";
     }
-    if (topic) validateFilters();
     screen = "list";
     options = undefined;
     session = undefined;
@@ -572,10 +540,10 @@
     languageQuery = "";
     topicsExpanded = false;
     wordsExpanded = false;
+    workspace.filters = { ...emptyFilters };
     if (deckId) {
       workspace.topic = deckId;
       workspace.query = workspace.search = "";
-      workspace.filters = { ...emptyFilters };
       resetResults();
     } else workspace.topic = undefined;
     list();
@@ -584,6 +552,7 @@
     openLanguage(deck.language ?? unassigned, deck.id);
   }
   function toggleLanguageSearch() {
+    browsePanel = undefined;
     languageSearchOpen = !languageSearchOpen;
     if (!languageSearchOpen) languageQuery = "";
     focus(languageSearchOpen ? ".language-search-input" : ".language-search-button");
@@ -608,12 +577,9 @@
   }
   function clearFilters() {
     workspace.filters = { ...emptyFilters };
+    workspace.sort = "Default";
     resetResults();
     if (!browsePanel) focus('[data-browse="filter"]');
-  }
-  function validateFilters() {
-    if (!categories.includes(workspace.filters.category)) workspace.filters.category = "";
-    if (!tags.includes(workspace.filters.tag)) workspace.filters.tag = "";
   }
   function searchCards(value: string) {
     const view = workspace;
@@ -1027,7 +993,8 @@
       if (section === "language" && !languages.includes(language) && screen === "list") {
         navigate("home");
       }
-      if (topic && screen === "list") validateFilters();
+      if (workspace.filters.topic && !languageDeckIds.has(workspace.filters.topic))
+        workspace.filters.topic = "";
       if (blocked) error = "";
       blocked = false;
     } catch (e) {
@@ -1147,7 +1114,7 @@
   }
   function keyboard(e: KeyboardEvent) {
     if (dialog) return;
-    if (e.key === "Escape" && screen === "list" && languageSearchOpen) {
+    if (e.key === "Escape" && screen === "list" && languageSearchOpen && !browsePanel) {
       e.preventDefault();
       e.stopPropagation();
       toggleLanguageSearch();
@@ -1227,7 +1194,7 @@
       if (!(event.target instanceof Element)) return;
       if (
         browsePanel &&
-        !main?.querySelector(".dictionary-tools .context-panel")?.contains(event.target) &&
+        !main?.querySelector(".searchbar .context-panel")?.contains(event.target) &&
         !event.target.closest("[data-browse]")
       )
         browsePanel = undefined;
@@ -1349,6 +1316,91 @@
       <path d="m9 5 10 7-10 7z" />
     {/if}
   </svg>
+{/snippet}
+
+{#snippet browseControls()}
+  <div class="actions">
+    {#each browsePanels as panel}
+      {const filtering = $derived(panel === "filter")}
+      {const label = $derived(
+        filtering ? (filterCount ? `Filter (${filterCount})` : "Filter") : "Sort",
+      )}
+      <button
+        class={["quiet", { active: filtering ? filterCount > 0 : workspace.sort !== "Default" }]}
+        data-browse={panel}
+        aria-label={label}
+        aria-expanded={browsePanel === panel}
+        aria-controls={browsePanel === panel ? browseOptionsId : undefined}
+        onclick={() => toggleBrowse(panel)}
+      >
+        {@render icon(filtering ? "settings" : "sort")}
+        <span>{label}</span>
+      </button>
+    {/each}
+  </div>
+  {#if browsePanel === "sort"}
+    <div
+      id={browseOptionsId}
+      class="context-panel sort-panel"
+      {@attach anchored}
+      role="group"
+      aria-label="Sort by"
+    >
+      <small>Sort by</small>
+      {#each vocabularySorts as sort (sort)}
+        <button
+          class="quiet"
+          aria-pressed={workspace.sort === sort}
+          onclick={() => applySort(sort)}
+        >
+          <span>
+            {#if workspace.sort === sort}{@render icon("check")}{/if}
+          </span>{sort}
+        </button>
+      {/each}
+    </div>
+  {:else if browsePanel === "filter"}
+    <div
+      id={browseOptionsId}
+      class="context-panel vocabulary-controls"
+      {@attach anchored}
+      role="group"
+      aria-label="Filter words"
+    >
+      <div class="toolbar">
+        <h3>Filter</h3>
+        <button class="quiet reset" onclick={clearFilters}>Reset</button>
+      </div>
+      <label class="field">
+        Status
+        <select bind:value={workspace.filters.status} onchange={resetResults}>
+          {#each vocabularyStatuses as status (status)}
+            <option>{status}</option>
+          {/each}
+        </select>
+      </label>
+      {#if !topic}
+        <label class="field">
+          Topic
+          <select bind:value={workspace.filters.topic} onchange={resetResults}>
+            <option value="">All topics</option>
+            {#each languageDecks as deck (deck.id)}
+              <option value={deck.id}>{deck.name}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
+      <button
+        class="primary"
+        onclick={() => {
+          browsePanel = undefined;
+          focus('[data-browse="filter"]');
+        }}
+      >
+        Done
+      </button>
+    </div>
+  {/if}
 {/snippet}
 
 {#snippet meaningsDisplay(card: Card)}
@@ -1687,14 +1739,15 @@
                 <button class="quiet icon" aria-label="Close search" onclick={toggleLanguageSearch}>
                   {@render icon("close")}
                 </button>
+                {@render browseControls()}
               </div>
             {/if}
             {@render studyCard(overview, { language }, languageName(language), "Study all")}
-            {#if languageSearchOpen && languageQuery.trim()}
+            {#if languageSearchOpen && (languageQuery.trim() || filterCount)}
               <section class="panel-section" aria-label="Matching words">
                 <h2>Matching words</h2>
                 <ul class="plain-list" role="list">
-                  {#each languageMatches as { item, front: word, back: meaning } (item.card.id)}
+                  {#each matches as { item, front: word, back: meaning } (item.card.id)}
                     <li>
                       <button class="quiet search-result" onclick={() => findWord(item)}>
                         <span><strong>{word}</strong><small>{meaning}</small></span>
@@ -1917,151 +1970,7 @@
                       oninput={(e) => searchCards(e.currentTarget.value)}
                     />
                   </label>
-                  <div class="actions">
-                    <button
-                      class={["quiet", { active: filterCount > 0 }]}
-                      data-browse="filter"
-                      aria-label={filterCount ? `Filter (${filterCount})` : "Filter"}
-                      aria-expanded={browsePanel === "filter"}
-                      aria-controls={browsePanel === "filter" ? browseOptionsId : undefined}
-                      onclick={() => toggleBrowse("filter")}
-                    >
-                      {@render icon("settings")}
-                      <span>Filter</span>{filterCount ? ` (${filterCount})` : ""}
-                    </button>
-                    <button
-                      class="quiet"
-                      data-browse="sort"
-                      aria-label="Sort"
-                      aria-expanded={browsePanel === "sort"}
-                      aria-controls={browsePanel === "sort" ? browseOptionsId : undefined}
-                      onclick={() => toggleBrowse("sort")}
-                    >
-                      {@render icon("sort")}<span>Sort</span>
-                    </button>
-                  </div>
-                  {#if browsePanel === "sort"}
-                    <div
-                      id={browseOptionsId}
-                      class="context-panel sort-panel"
-                      {@attach anchored}
-                      role="group"
-                      aria-label="Sort by"
-                    >
-                      <small>Sort by</small>
-                      {#each vocabularySorts as key (key)}
-                        <button
-                          class="quiet"
-                          aria-pressed={sortField === key}
-                          onclick={() =>
-                            applySort(key === "last" || key === "created" ? key + "-desc" : key)}
-                        >
-                          <span>
-                            {#if sortField === key}{@render icon("check")}{/if}
-                          </span>{sorts[key]}
-                        </button>
-                      {/each}
-                      {#if sortField !== "default"}
-                        <hr />
-                        {#each directions as label, i}
-                          {const value = $derived(sortField + (i ? "-desc" : ""))}
-                          <button
-                            class="quiet"
-                            aria-pressed={workspace.sort === value}
-                            onclick={() => applySort(value)}
-                          >
-                            <span>
-                              {#if workspace.sort === value}{@render icon("check")}{/if}
-                            </span>{label}
-                          </button>
-                        {/each}
-                      {/if}
-                    </div>
-                  {:else if browsePanel === "filter"}
-                    <div
-                      id={browseOptionsId}
-                      class="context-panel vocabulary-controls"
-                      {@attach anchored}
-                      role="group"
-                      aria-label="Filter words"
-                    >
-                      <div class="toolbar">
-                        <h3>Filter</h3>
-                        <button class="quiet reset" onclick={clearFilters}>Reset</button>
-                      </div>
-                      <small>Learning status</small>
-                      {#each learningStates as phase (phase)}
-                        <label class="status-option">
-                          <input
-                            type="checkbox"
-                            value={phase}
-                            bind:group={workspace.filters.learning}
-                            onchange={resetResults}
-                          />
-                          <i data-phase={phase}></i>{phases[phase]}
-                          <small>
-                            {number.format(
-                              pool.filter((item) => learningState(item) === phase).length,
-                            )}
-                          </small>
-                        </label>
-                      {/each}
-                      <hr />
-                      <label class="status-option">
-                        <input
-                          type="checkbox"
-                          checked={workspace.filters.due === "due"}
-                          onchange={(e) => {
-                            workspace.filters.due = e.currentTarget.checked ? "due" : "";
-                            resetResults();
-                          }}
-                        />Due for review only
-                      </label>
-                      <details open={!!workspace.filters.due && workspace.filters.due !== "due"}>
-                        <summary>More filters</summary>
-                        <label class="field caption">
-                          Due status
-                          <select bind:value={workspace.filters.due} onchange={resetResults}>
-                            <option value="">Any due status</option>
-                            {#each dueStatuses as key (key)}
-                              <option value={key}>{dueLabels[key]}</option>
-                            {/each}
-                          </select>
-                        </label>
-                        {#if categories.length}
-                          <label class="field caption">
-                            Category
-                            <select bind:value={workspace.filters.category} onchange={resetResults}>
-                              <option value="">All categories</option>
-                              {#each categories as category (category)}
-                                <option value={category}>{category}</option>
-                              {/each}
-                            </select>
-                          </label>
-                        {/if}
-                        {#if tags.length}
-                          <label class="field caption">
-                            Tag
-                            <select bind:value={workspace.filters.tag} onchange={resetResults}>
-                              <option value="">All tags</option>
-                              {#each tags as tag (tag)}
-                                <option value={tag}>{tag}</option>
-                              {/each}
-                            </select>
-                          </label>
-                        {/if}
-                      </details>
-                      <button
-                        class="primary"
-                        onclick={() => {
-                          browsePanel = undefined;
-                          focus('[data-browse="filter"]');
-                        }}
-                      >
-                        Done
-                      </button>
-                    </div>
-                  {/if}
+                  {@render browseControls()}
                 </div>
                 {#if workspace.search.trim() || filterCount}
                   <div class="dictionary-results toolbar caption">

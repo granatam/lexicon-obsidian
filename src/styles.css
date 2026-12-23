@@ -508,47 +508,9 @@
 .pf .vocabulary-controls {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
+  gap: var(--space-12);
   width: 260px;
   padding: var(--space-12);
-}
-.pf .status-option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: var(--control);
-}
-.pf .status-option i {
-  width: 8px;
-  height: 8px;
-  background: #969696;
-  border-radius: 50%;
-}
-.pf .status-option :is([data-phase="1"], [data-phase="3"]) {
-  background: #dc9a42;
-}
-.pf .status-option [data-phase="2"] {
-  background: var(--accent);
-}
-.pf .status-option small {
-  margin-inline-start: auto;
-}
-.pf .status-option input[type="checkbox"] {
-  appearance: auto;
-  accent-color: var(--primary-fill);
-}
-.pf .vocabulary-controls .toolbar {
-  position: sticky;
-  top: 0;
-  background: var(--surface);
-}
-.pf .vocabulary-controls .primary {
-  position: sticky;
-  bottom: 0;
-}
-.pf .vocabulary-controls summary {
-  padding-block: 8px;
-  cursor: pointer;
 }
 .pf .vocabulary-controls button.reset {
   width: auto;
@@ -1834,10 +1796,10 @@
   }
 }
 @container library (max-width: 520px) {
-  .pf .dictionary-tools [data-browse] span {
+  .pf .searchbar [data-browse] span {
     display: none;
   }
-  .pf .dictionary-tools [data-browse] {
+  .pf .searchbar [data-browse] {
     min-width: var(--control);
     padding-inline: 6px;
     gap: 2px;

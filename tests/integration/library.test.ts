@@ -11,6 +11,12 @@ import {
 import { Problem, eventNote } from "../../src/codec";
 import { dailyReviews, localDay, studyActivityCounts, studyStreaks } from "../../src/activity";
 import { snapshotEntries, initialWords, defaultSessionOptions } from "../../src/study-session";
+import {
+  indexVocabulary,
+  matchVocabulary,
+  sortVocabulary,
+  type VocabularyFilters,
+} from "../../src/vocabulary";
 
 beforeEach(() => {
   vi.stubEnv("TZ", "America/New_York");
@@ -54,6 +60,24 @@ async function setup() {
   const event = service.prepare(lib, item, "again", service.id());
   return { data, store, service, deck, lib, item, event, advance: (ms: number) => (time += ms) };
 }
+it("filters by actual review eligibility and coverage without changing study order", async () => {
+  const { service, item, event, advance, deck } = await setup();
+  await service.commit(item, event);
+  advance(60000);
+  const other = await service.deck("Food", "es");
+  await service.card(other, "agua", "water");
+  const lib = (await service.scan())!;
+  const rows = indexVocabulary(lib.items, "es");
+  const due = new Set(queue(lib, service.now(), deck).due.map(({ card }) => card.id));
+  const filter = (status: VocabularyFilters["status"], topic = "") =>
+    matchVocabulary(rows, "", { status, topic }, "es", due).map((row) => row.front);
+  expect(filter("New")).toEqual(["agua"]);
+  expect(filter("Introduced")).toEqual(["¿Qué? ñ"]);
+  expect(filter("To practice")).toEqual(filter("Introduced"));
+  expect(filter("To practice", other)).toEqual([]);
+  expect(sortVocabulary(rows, "Recently added", new Intl.Collator("es"))[0].front).toBe("agua");
+  expect(filter("All")).toEqual(["¿Qué? ñ", "agua"]);
+});
 it("uses device midnight with a legacy profile and keeps the review chain intact", async () => {
   const { service, item, event, deck, data, advance } = await setup();
   await service.commit(item, event);
