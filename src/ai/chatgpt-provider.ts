@@ -1,17 +1,29 @@
 import { ChatGPTAuth, ChatGPTError, object, resource, type Transport } from "./chatgpt-auth";
 
+export type Attachment = {
+  mime: "image/png" | "image/jpeg" | "application/pdf";
+  dataUrl: string;
+};
+
 export type VocabularyProvider = {
   generate(
     instructions: string,
     input: string,
     signal: AbortSignal,
     schema?: object,
+    attachment?: Attachment,
   ): Promise<string>;
 };
 
 function requestError(status: number, body: unknown) {
   const error = object(body) && object(body.error) ? body.error : body;
   const code = object(error) && typeof error.code === "string" ? error.code : undefined;
+  if (status === 413 || code === "context_length_exceeded")
+    return new ChatGPTError(
+      "This source exceeds the model limit. Try a smaller file or fewer entries.",
+      status,
+      code,
+    );
   if (status === 429 || code === "subscription_sharing_usage_limit_exceeded")
     return new ChatGPTError(
       "ChatGPT usage limit reached. Review your app or plan limit in Manage usage.",
@@ -130,10 +142,24 @@ export class ChatGPTProvider implements VocabularyProvider {
     return { id, model, models: await this.catalog(token, this.connection.signal(20_000)) };
   }
 
-  async generate(instructions: string, input: string, signal?: AbortSignal, schema?: object) {
+  async generate(
+    instructions: string,
+    input: string,
+    signal?: AbortSignal,
+    schema?: object,
+    attachment?: Attachment,
+  ) {
     const requestSignal = this.connection.signal(120_000, signal);
     const { token, model } = await this.connection.access();
     const selected = model ?? (await this.catalog(token, requestSignal))[0].id;
+    const content = attachment
+      ? [
+          { type: "input_text", text: input },
+          attachment.mime === "application/pdf"
+            ? { type: "input_file", filename: "source.pdf", file_data: attachment.dataUrl }
+            : { type: "input_image", image_url: attachment.dataUrl, detail: "high" },
+        ]
+      : input;
     const request = (format?: object) =>
       this.transport(`${resource}/responses`, {
         method: "POST",
@@ -141,7 +167,7 @@ export class ChatGPTProvider implements VocabularyProvider {
         body: JSON.stringify({
           model: selected,
           instructions,
-          input: [{ role: "user", content: input }],
+          input: [{ role: "user", content }],
           stream: true,
           store: false,
           ...(format ? { text: { format } } : {}),

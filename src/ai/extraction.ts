@@ -1,6 +1,6 @@
 import { meaningLimit, normalizeVocabulary, type MeaningContent } from "../meanings";
 import { ChatGPTError, object } from "./chatgpt-auth";
-import type { VocabularyProvider } from "./chatgpt-provider";
+import type { Attachment, VocabularyProvider } from "./chatgpt-provider";
 import { validList, validText, type VocabularyContext } from "./generation";
 
 export type ExtractionOptions = Pick<VocabularyContext, "language" | "translationLanguage"> & {
@@ -44,7 +44,7 @@ function invalid(): never {
 
 function parse(
   raw: string,
-  source: string,
+  source: string | undefined,
   options: ExtractionOptions,
   page?: number,
 ): Candidate[] {
@@ -61,7 +61,7 @@ function parse(
     data.cards.length > 500
   )
     invalid();
-  const contains = (text: string) => source.includes(text);
+  const contains = (text: string) => source === undefined || source.includes(text);
   return data.cards.map((entry: unknown) => {
     if (
       !object(entry) ||
@@ -102,7 +102,9 @@ function parse(
 export async function extractVocabulary(
   provider: VocabularyProvider,
   options: ExtractionOptions,
-  source: { text: string; page?: number },
+  source: { page?: number } & (
+    { text: string; attachment?: never } | { text?: never; attachment: Attachment }
+  ),
   signal: AbortSignal,
 ) {
   signal.throwIfAborted();
@@ -111,7 +113,7 @@ export async function extractVocabulary(
     !validText(language, 128) ||
     !validText(translationLanguage, 128) ||
     typeof suggestMissing !== "boolean" ||
-    !validText(source.text, 12000)
+    (!source.attachment && !validText(source.text, 12000))
   )
     throw new ChatGPTError("Check the source and language choices before extracting vocabulary.");
   const raw = await provider.generate(
@@ -119,6 +121,7 @@ export async function extractVocabulary(
     JSON.stringify({ language, translationLanguage, suggestMissing, source: source.text }),
     signal,
     schema,
+    source.attachment,
   );
   signal.throwIfAborted();
   return parse(raw, source.text, options, source.page);

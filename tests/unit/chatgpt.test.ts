@@ -190,6 +190,32 @@ it("uses the official catalog and streaming endpoint and falls back only on unsu
   expect(JSON.parse(String(transport.mock.calls[2][1]?.body))).not.toHaveProperty("text");
 });
 
+it("sends PDF and image data inline using the active account and Responses API", async () => {
+  const transport = vi
+    .fn<Transport>()
+    .mockImplementation(async (url) =>
+      url.endsWith("/models")
+        ? Response.json({ models: [{ slug: "model", display_name: "Mock", visibility: "list" }] })
+        : sse({ type: "response.output_text.delta", delta: "{}" }, { type: "response.completed" }),
+    );
+  const provider = new ChatGPTProvider(
+    new ChatGPTAuth(session(linked()), transport, vi.fn(), vi.fn()),
+    transport,
+  );
+  for (const mime of ["image/png", "image/jpeg", "application/pdf"] as const) {
+    const dataUrl = `data:${mime};base64,AAAA`;
+    await provider.generate("instructions", "options", undefined, {}, { mime, dataUrl });
+    const [url, request] = transport.mock.calls.at(-1)!;
+    expect(url).toBe("https://api.openai.com/v1/responses");
+    expect(JSON.parse(String(request?.body)).input[0].content).toEqual([
+      { type: "input_text", text: "options" },
+      mime === "application/pdf"
+        ? { type: "input_file", filename: "source.pdf", file_data: dataUrl }
+        : { type: "input_image", image_url: dataUrl, detail: "high" },
+    ]);
+  }
+});
+
 it("rejects truncated streams and reports plan usage failures without exposing provider payloads", async () => {
   const signal = new AbortController().signal;
   await expect(
