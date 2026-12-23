@@ -459,11 +459,23 @@ try {
   const weeks = () => activityGrid.evaluate((el) => Number(el.style.getPropertyValue("--weeks")));
   const gridFits = () =>
     activityGrid.evaluate((el) => {
-      const { left, right } = el.getBoundingClientRect();
+      const { width } = el.getBoundingClientRect();
+      const viewport = el.parentElement.getBoundingClientRect();
       const cell = el.querySelector(".activity-cell").getBoundingClientRect();
+      const latest = el.querySelector('[data-date="2026-01-15"]').getBoundingClientRect();
+      const monday = el.querySelector('[data-date="2026-01-12"]').getBoundingClientRect();
+      const label = el.querySelector(".activity-weekday").getBoundingClientRect();
+      const january = [...el.querySelectorAll(".activity-month")].at(-1).getBoundingClientRect();
+      const first = el.querySelector('[data-date="2026-01-01"]').getBoundingClientRect();
       return (
-        right - left <= el.parentElement.scrollWidth + 1 &&
-        cell.width <= 12 &&
+        width >= viewport.width - 1 &&
+        Math.abs(latest.right - viewport.right) < 1 &&
+        Math.abs(monday.top + monday.height / 2 - label.top - label.height / 2) < 1 &&
+        Math.abs(label.left - viewport.left) < 1 &&
+        Math.abs(first.left - january.left) < 1 &&
+        cell.width >= 12.9 &&
+        cell.width <= 28.1 &&
+        (viewport.width < 700 || cell.width > 20) &&
         Math.abs(cell.width - cell.height) < 1
       );
     });

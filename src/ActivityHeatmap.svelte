@@ -21,8 +21,6 @@
   const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" });
   const monthFormat = new Intl.DateTimeFormat(locale, { month: "short", timeZone: "UTC" });
   const numberFormat = new Intl.NumberFormat(locale);
-  const weekdayWidth = 33;
-  const cellGap = 3;
   let language = $derived(scope === "global" ? undefined : scope.language);
   let counts = $derived(studyActivityCounts(reviews, now, language));
   let start = $derived(activityStart(today));
@@ -44,7 +42,6 @@
     if (!grid) return;
     focusedDate = today;
     touched = "";
-    if (grid.parentElement) grid.parentElement.scrollLeft = grid.scrollWidth;
   });
 
   const description = (date: string, count: number) =>
@@ -77,14 +74,9 @@
       {counts.get(today) === 1 ? "answer" : "answers"} today
     </p>{/if}
   {#key language}
-    <div class="activity-scroll">
-      <div
-        class="activity-grid"
-        style:--weeks={weekCount}
-        style:--weekday-width={`${weekdayWidth}px`}
-        style:--cell-gap={`${cellGap}px`}
-        bind:this={grid}
-      >
+    <!-- Start at the most recent edge, even when a wide pane becomes scrollable. -->
+    <div class="activity-scroll" dir="rtl">
+      <div class="activity-grid" dir="ltr" style:--weeks={weekCount} bind:this={grid}>
         {#each ["Mon", "Wed", "Fri"] as label, i (label)}
           <span class="activity-weekday" style:grid-row={i * 2 + 2} aria-hidden="true">
             {label}
@@ -93,7 +85,7 @@
         {#each months as { date, week }, i (date)}
           {const nextWeek = $derived(months[i + 1]?.week ?? weekCount + 1)}
           <span
-            class="activity-month"
+            class={["activity-month", { "final-column": week === weekCount }]}
             style:grid-column={`${week + 1} / span ${Math.min(3, nextWeek - week)}`}
             aria-hidden="true"
           >

@@ -1009,21 +1009,34 @@
   font-variant-numeric: tabular-nums;
 }
 .pf .activity-scroll {
+  --weekday-width: 2.6em;
+  --cell-gap: clamp(3px, 0.5cqi, 4px);
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-padding-left: calc(var(--weekday-width) + var(--cell-gap));
 }
 .pf .activity-grid {
   display: grid;
-  grid-template-columns: var(--weekday-width) repeat(var(--weeks), clamp(9px, 2.4cqi, 12px));
+  grid-template-columns: var(--weekday-width) repeat(var(--weeks), minmax(0, 1fr));
   grid-template-rows: 1.3em repeat(7, auto);
   align-items: center;
-  width: max-content;
-  margin-inline: auto;
-  padding-inline-end: 16px;
+  min-width: calc(var(--weekday-width) + var(--weeks) * (13px + var(--cell-gap)));
+  max-width: calc(var(--weekday-width) + var(--weeks) * (28px + var(--cell-gap)));
   gap: var(--cell-gap);
+}
+.pf .activity-grid::before {
+  content: "";
+  grid-area: 1 / 1 / -1 / 2;
+  align-self: stretch;
+  position: sticky;
+  left: 0;
+  background: var(--surface);
+  z-index: 1;
 }
 .pf :is(.activity-month, .activity-weekday) {
   color: var(--muted);
   font-size: var(--type-caption);
+  line-height: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1033,8 +1046,14 @@
   overflow: visible;
   font-size: 0.85em;
 }
+.pf .activity-month.final-column {
+  justify-self: end;
+}
 .pf .activity-weekday {
   grid-column: 1;
+  position: sticky;
+  left: 0;
+  z-index: 2;
 }
 .pf .activity-cell,
 .pf .activity-future,
@@ -1049,7 +1068,8 @@
   background: var(--activity-color, var(--chart-track));
 }
 .pf .activity-future {
-  opacity: 0.35;
+  background: transparent;
+  border: 1px dashed var(--line);
 }
 @media (hover: hover) {
   .pf .activity-cell:hover {
@@ -1060,7 +1080,6 @@
 .pf .activity-cell:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: -2px;
-  z-index: 1;
 }
 .pf .activity-legend {
   display: flex;
@@ -1084,7 +1103,7 @@
 }
 .pf .activity-legend i {
   flex: none;
-  width: 11px;
+  width: clamp(12px, 1.6cqi, 16px);
 }
 .pf .progress-track {
   display: block;
