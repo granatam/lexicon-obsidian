@@ -483,6 +483,7 @@ try {
     () => Number(document.querySelector(".activity-grid").style.getPropertyValue("--weeks")) > 1,
   );
   const mobileWeeks = await weeks();
+  await text("0 cards studied today");
   assert(await gridFits());
   assert.equal(await day("2026-01-16").count(), 0);
   await activity.getByText("Last 6 months").waitFor();
@@ -804,6 +805,7 @@ try {
   await answerCount(1);
   await home();
   await answerCount(4);
+  await text("3 cards studied today");
   assert.equal(await activity.getByText("Find a date").count(), 0);
   const legend = activity.getByRole("group", { name: "Answers per day" });
   assert.deepEqual(await legend.locator("span").allTextContents(), ["Less", "More"]);
@@ -841,6 +843,7 @@ try {
   await reload();
   await heading("Home");
   await answerCount(4);
+  await text("3 cards studied today");
 
   await openLanguage("French");
   await addTopic("Phrases");
@@ -880,11 +883,13 @@ try {
   await capture("early");
   await button("Done").click();
   await answerCount(5);
+  await text("4 cards studied today");
   await start("Study: French");
   await button("Study 1 word").click();
   await button("End session").click();
   await heading("Home");
   await answerCount(5);
+  await text("4 cards studied today");
   await reload();
   await openLanguage("French");
   await openTopic("Phrases");
@@ -964,6 +969,7 @@ try {
   await home();
   await page.clock.fastForward(12 * 60 * 60 * 1000);
   await day("2026-01-16").waitFor();
+  await text("0 cards studied today");
   assert.equal(await day("2026-01-16").getAttribute("aria-label"), "January 16, 2026 · 0 answers");
 
   // Keep the large-topic and legacy Markdown regressions on the inline word list.

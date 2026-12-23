@@ -221,6 +221,7 @@ export async function load(store: Store, at: number): Promise<Library | null> {
       const ratedAt = Date.parse(event.ratedAt);
       const date = localDay(p.day, ratedAt);
       activity.push({
+        cardId: id,
         ratedAt,
         date,
         deckId: card?.deck,

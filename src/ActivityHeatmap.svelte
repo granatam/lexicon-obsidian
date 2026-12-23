@@ -1,28 +1,20 @@
 <script lang="ts">
   import ProgressMeter from "./ProgressMeter.svelte";
-  import {
-    activityCalendar,
-    activityLevelMaximums,
-    activityStart,
-    studyActivityCounts,
-    type LanguageActivityReview,
-  } from "./activity";
+  import { activityCalendar, activityLevelMaximums, activityStart } from "./activity";
 
   interface Props {
     today: string;
-    reviews: readonly LanguageActivityReview[];
-    now: number;
-    scope: "global" | { language: string; introduced: number; total: number };
+    counts: ReadonlyMap<string, number>;
+    scope: { studiedToday: number } | { language: string; introduced: number; total: number };
   }
 
-  let { today, reviews, now, scope }: Props = $props();
+  let { today, counts, scope }: Props = $props();
   const heading = $props.id();
   const locale = "en";
   const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" });
   const monthFormat = new Intl.DateTimeFormat(locale, { month: "short", timeZone: "UTC" });
   const numberFormat = new Intl.NumberFormat(locale);
-  let language = $derived(scope === "global" ? undefined : scope.language);
-  let counts = $derived(studyActivityCounts(reviews, now, language));
+  let language = $derived("language" in scope ? scope.language : undefined);
   let start = $derived(activityStart(today));
   let touched = $state("");
   let days = $derived(activityCalendar(start, today, counts));
@@ -69,9 +61,9 @@
     <h2 id={heading}>Study activity</h2>
     <span>Last 6 months</span>
   </div>
-  {#if scope === "global"}<p class="activity-summary">
-      <strong>{numberFormat.format(counts.get(today) ?? 0)}</strong>
-      {counts.get(today) === 1 ? "answer" : "answers"} today
+  {#if "studiedToday" in scope}<p class="activity-summary">
+      <strong>{numberFormat.format(scope.studiedToday)}</strong>
+      {scope.studiedToday === 1 ? "card" : "cards"} studied today
     </p>{/if}
   {#key language}
     <!-- Start at the most recent edge, even when a wide pane becomes scrollable. -->
@@ -128,7 +120,7 @@
     {/each}
     <span>More</span>
   </div>
-  {#if scope !== "global"}
+  {#if "language" in scope}
     <h3>Introduced words</h3>
     <div class="introduced">
       <ProgressMeter

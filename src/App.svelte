@@ -44,7 +44,7 @@
     type SessionOptions,
   } from "./study-session";
   import { markdownPreview } from "./card-markdown";
-  import { localDay, studyActivityCounts, studyStreaks } from "./activity";
+  import { cardsStudiedToday, localDay, studyActivityCounts, studyStreaks } from "./activity";
   import {
     emptyFilters,
     indexVocabulary,
@@ -1710,7 +1710,11 @@
                 {/each}
               </ul>
             </section>
-            <ActivityHeatmap today={todayDate} reviews={lib.activity} {now} scope="global" />
+            <ActivityHeatmap
+              today={todayDate}
+              counts={homeActivity}
+              scope={{ studiedToday: cardsStudiedToday(lib.activity, todayDate, now) }}
+            />
           </div>
         {:else if section === "catalog"}
           <div class="catalog page-grid">
@@ -1811,8 +1815,7 @@
             </section>
             <ActivityHeatmap
               today={todayDate}
-              reviews={lib.activity}
-              {now}
+              counts={studyActivityCounts(lib.activity, now, language)}
               scope={{ language, ...languageWords }}
             />
           </div>

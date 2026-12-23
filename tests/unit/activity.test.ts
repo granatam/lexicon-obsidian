@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import {
   activityCalendar,
   activityStart,
+  cardsStudiedToday,
   dailyReviews,
   localDay,
   studyStreaks,
@@ -89,6 +90,22 @@ it("counts each completed rating by local day and filters by current deck", () =
     ["2026-03-09", 1],
   ]);
   expect(dailyReviews(reviews, now, "2026-03-08", "empty").size).toBe(0);
+});
+
+it("counts repeated ratings in both fall-back hours only once and ignores future ratings", () => {
+  const formatDay = format("America/New_York");
+  const review = (cardId: string, time: string) => {
+    const ratedAt = Date.parse(time);
+    return { cardId, language: "es", ratedAt, date: localDay(formatDay, ratedAt) };
+  };
+  const reviews = [
+    review("yesterday", "2026-11-01T03:59:59Z"),
+    review("expression", "2026-11-01T05:30:00Z"),
+    review("expression", "2026-11-01T06:30:00Z"),
+    review("later", "2026-11-01T06:30:01Z"),
+  ];
+  expect(cardsStudiedToday(reviews, "2026-11-01", reviews[2].ratedAt)).toBe(1);
+  expect(cardsStudiedToday(reviews, "2026-11-01", reviews[3].ratedAt)).toBe(2);
 });
 
 it("handles the repeated fall-back hour and a profile date ahead of UTC", () => {

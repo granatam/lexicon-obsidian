@@ -9,7 +9,13 @@ import {
   type Store,
 } from "../../src/library";
 import { Problem, eventNote } from "../../src/codec";
-import { dailyReviews, localDay, studyActivityCounts, studyStreaks } from "../../src/activity";
+import {
+  cardsStudiedToday,
+  dailyReviews,
+  localDay,
+  studyActivityCounts,
+  studyStreaks,
+} from "../../src/activity";
 import { snapshotEntries, initialWords, defaultSessionOptions } from "../../src/study-session";
 import {
   indexVocabulary,
@@ -158,6 +164,52 @@ it("deduplicates across a language and resumes a partial topic save without dupl
   expect(lib.study.get(deck)?.items.find(({ card }) => card.front === "banco")?.card.back).toBe(
     "bank",
   );
+});
+it("counts each rated card once across modes and mixed directions, including after replay and undo", async () => {
+  const { service, item, advance } = await setup();
+  const english = await service.deck("Expressions", "en");
+  await service.card(english, "How are you?", "¿Qué tal?");
+  const today = async () => {
+    const lib = (await service.scan())!;
+    const now = service.now();
+    const date = localDay(lib.profile.day, now);
+    return {
+      cards: cardsStudiedToday(lib.activity, date, now),
+      answers: studyActivityCounts(lib.activity, now).get(date) ?? 0,
+    };
+  };
+  await service.preview(item);
+  expect(await today()).toEqual({ cards: 0, answers: 0 });
+  const lib = (await service.scan())!;
+  const entries = snapshotEntries(lib.items, "mixed", () => 0);
+  expect(new Set(entries.map((entry) => entry.direction)).size).toBe(2);
+  for (const { item, direction } of entries) {
+    const event = service.prepare(lib, item, "again", service.id(), {
+      mode: "flashcards",
+      direction,
+    });
+    await service.commit(item, event);
+  }
+  advance(60000);
+  const next = (await service.scan())!;
+  const repeated = next.items.find((entry) => entry.card.id === item.card.id)!;
+  const retry = service.prepare(next, repeated, "good", service.id(), {
+    mode: "type",
+    direction: repeated.reviews[0].promptDirection === "forward" ? "reverse" : "forward",
+  });
+  await service.commit(repeated, retry);
+  expect(await today()).toEqual({ cards: 2, answers: 3 });
+  await service.undo(repeated, retry, { deckId: repeated.card.deck });
+  expect(await today()).toEqual({ cards: 2, answers: 2 });
+  advance(21 * 60 * 60 * 1000 - 30000); // Midnight after the DST jump.
+  expect(await today()).toEqual({ cards: 0, answers: 0 });
+  const tomorrow = (await service.scan())!;
+  const [phrase] = tomorrow.study.get(english)!.items;
+  const rating = service.prepare(tomorrow, phrase, "good", service.id());
+  await service.commit(phrase, rating);
+  expect(await today()).toEqual({ cards: 1, answers: 1 });
+  await service.undo(phrase, rating, { deckId: english });
+  expect(await today()).toEqual({ cards: 0, answers: 0 });
 });
 it("replays overlapping activity by language across local midnight and excludes undone answers", async () => {
   const { store, service, item, event, advance, data } = await setup();

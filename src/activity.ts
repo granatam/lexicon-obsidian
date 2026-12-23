@@ -3,7 +3,22 @@ export type ActivityReview = {
   readonly date: string;
   readonly deckId?: string;
 };
-export type LanguageActivityReview = ActivityReview & { readonly language: string };
+export type LanguageActivityReview = ActivityReview & {
+  readonly language: string;
+  readonly cardId: string;
+};
+
+export function cardsStudiedToday(
+  reviews: readonly LanguageActivityReview[],
+  today: string,
+  at: number,
+) {
+  const cards = new Set<string>();
+  for (const review of reviews) {
+    if (review.date === today && review.ratedAt <= at) cards.add(review.cardId);
+  }
+  return cards.size;
+}
 
 export function localDay(format: Intl.DateTimeFormat, at: number) {
   const parts = format.formatToParts(at);
