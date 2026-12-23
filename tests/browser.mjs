@@ -549,8 +549,14 @@ try {
   assert.equal(await page.locator(".topic-link").count(), 5);
   await button("Search words").click();
   const scopedSearch = page.getByRole("searchbox", { name: "Search words in Spanish" });
+  assert(await scopedSearch.evaluate((el) => el === document.activeElement));
+  assert.equal(await page.locator(".practice-hero, .activity, .topic-link").count(), 0);
+  await text("2 cards");
   await scopedSearch.fill("opening");
   await text("No matching words.");
+  await button("Clear search").click();
+  assert.equal(await scopedSearch.inputValue(), "");
+  await text("2 cards");
   await scopedSearch.press("Escape");
   assert.equal(await scopedSearch.count(), 0);
   await button("Search words").click();
@@ -561,7 +567,14 @@ try {
   await text("No matching words.");
   await button("Reset").click();
   await button("Done").click();
-  await page.locator(".search-result").filter({ hasText: "Food & drinks" }).click();
+  await text("1 card");
+  await capture("search");
+  await fit();
+  await page.locator(".word-row").click();
+  await text("Un café, por favor.");
+  await page.locator(".word-row").click();
+  assert.equal(await scopedSearch.inputValue(), "CAFE\u0301 CON LECHE");
+  await button("Open el café in Food & drinks").click();
   await heading("Food & drinks");
   await text("Un café, por favor.");
   await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -600,7 +613,7 @@ try {
         ".library-header .toolbar",
         ".practice-hero",
         ".topic-study .toolbar",
-        ".dictionary-tools input",
+        ".dictionary-tools",
         ".dictionary-list",
       ].map((s) => el.querySelector(s).getBoundingClientRect());
       return rects.slice(1).map((r, i) => r.top - rects[i].bottom);
@@ -630,11 +643,14 @@ try {
   await text("2 of 2 words");
   await capture("filter");
   await button("Done").click();
-  await page.getByLabel("Search vocabulary").fill("queso");
-  await text("1 of 2 words");
+  await button("Search words").click();
+  const topicSearch = page.getByRole("searchbox", { name: "Search words in Food & drinks" });
+  await topicSearch.fill("queso");
+  await text("1 card");
   await button("Clear filters").click();
-  await text("1 of 2 words");
-  await page.getByLabel("Search vocabulary").fill("");
+  await text("1 card");
+  await button("Cancel").click();
+  await button("Clear filters").click();
   await text("el café");
   await resizePane(375);
   assert.equal(await page.getByText("Café con leche", { exact: true }).count(), 1);
@@ -993,12 +1009,16 @@ try {
   assert.notEqual(await words.locator(".dictionary-word").first().innerText(), firstWord);
   assert.equal(await words.getByRole("listitem").count(), 50);
   await resizePane(390);
-  const topicSearch = page.getByRole("searchbox", { name: "Search vocabulary" });
+  const scroll = await page.locator(".library").evaluate((el) => (el.scrollTop = 90));
+  await button("Search words").evaluate((el) => el.click());
+  await topicSearch.fill("morning");
+  await text("No matching words.");
+  await topicSearch.press("Escape");
+  assert.equal(await page.locator(".library").evaluate((el) => el.scrollTop), scroll);
+  await button("Search words").click();
   await topicSearch.fill("CAFE\u0301 HELADO");
-  await text("1 of 2,003 words");
-  await wordsToggle().click();
-  assert.equal(await topicSearch.count(), 0);
-  await expandWords();
+  await text("1 card");
+  assert.equal(await wordsToggle().count(), 0);
   assert.equal(await topicSearch.inputValue(), "CAFE\u0301 HELADO");
   await words.locator(".word-row").click();
   await words.locator(".word-details strong").getByText("café helado", { exact: true }).waitFor();
@@ -1008,6 +1028,7 @@ try {
   await page.getByLabel("Meaning", { exact: true }).fill("cold coffee");
   await button("Save changes").click();
   await text("cold coffee");
+  await button("Cancel").click();
   const [{ raw }] = await markdown(legacy);
   assert.match(raw, /Unknown field 🌱/);
   assert.match(raw, /morning ☀️/);

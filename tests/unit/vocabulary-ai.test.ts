@@ -8,6 +8,7 @@ import {
 import { edit, markdown, note, type Card } from "../../src/codec";
 import { sameSuggestion } from "../../src/meanings";
 import { acceptedAnswers, matchesAnswer, translationPrompt } from "../../src/study-session";
+import { emptyFilters, indexVocabulary, matchVocabulary } from "../../src/vocabulary";
 
 const id = "00000000-0000-4000-8000-000000000001";
 const second = "00000000-0000-4000-8000-000000000002";
@@ -54,6 +55,47 @@ function card(fields: object = {}): Card {
   if (parsed.type !== "card") throw Error("not a card");
   return parsed;
 }
+
+describe("vocabulary search", () => {
+  const search = (cards: Card[], query: string, locale = "es") => {
+    const rows = indexVocabulary(
+      cards.map((card) => ({ card, reviews: [] })),
+      locale,
+    );
+    return matchVocabulary(rows, query, emptyFilters, locale, new Set());
+  };
+  it("ranks exact and prefix matches across senses ahead of substrings", () => {
+    const cards = [
+      card({ front: "park bench" }),
+      card({ front: "bench press" }),
+      card({
+        pf_meanings: [
+          { ...banco, id },
+          { ...bench, id: second },
+        ],
+      }),
+    ];
+    expect(search(cards, " BENCH ").map((row) => row.front)).toEqual([
+      "banco",
+      "bench press",
+      "park bench",
+    ]);
+    expect(search(cards, "financial   institution")[0].back).toContain("financial institution");
+  });
+  it("normalizes whitespace and Unicode while respecting language-specific casing", () => {
+    expect(
+      search([card({ front: "**Café** con leche" })], " cafe\u0301   CON leche "),
+    ).toHaveLength(1);
+    expect(search([card({ front: "IŞIK" })], "ışık", "tr")).toHaveLength(1);
+  });
+  it("shows all searchable legacy translations and excludes metadata", () => {
+    const cards = [
+      card({ translation: "lender", definition: "finance", tags: ["money"], hint: "river" }),
+    ];
+    expect(search(cards, "bank")[0].back).toBe("bank, lender");
+    for (const q of ["finance", "money", "river", "Voy al"]) expect(search(cards, q)).toEqual([]);
+  });
+});
 
 describe("meaning migration and study", () => {
   it("reads legacy data as one stable meaning and preserves Markdown, IDs, and topics", () => {

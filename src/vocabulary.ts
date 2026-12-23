@@ -20,18 +20,9 @@ export function indexVocabulary(items: readonly Item[], locale: string) {
   return items.map((item) => {
     const { card } = item;
     const front = markdownPreview(card.front);
-    const back = card.structured
-      ? card.meanings
-          .map((meaning) => meaning.translations.map(markdownPreview).join(", "))
-          .join(" · ")
-      : markdownPreview(card.translation ?? card.back);
-    const search = [
-      front,
-      back,
-      ...card.meanings.flatMap(({ translations }) => translations.map(markdownPreview)),
-      ...(card.translation ? [markdownPreview(card.back)] : []),
-      ...(card.definition ? [markdownPreview(card.definition)] : []),
-    ].map((text) => normalize(text, locale));
+    const meanings = card.meanings.map(({ translations }) => translations.map(markdownPreview));
+    const back = meanings.map((translations) => translations.join(", ")).join(" · ");
+    const search = [front, ...meanings.flat()].map((text) => normalize(text, locale));
     return { item, front, back, search };
   });
 }
@@ -46,15 +37,25 @@ export function matchVocabulary(
   due: ReadonlySet<string>,
 ) {
   const term = normalize(query, locale);
-  return rows.filter(
-    ({ item, search }) =>
-      (!term || search.some((text) => text.includes(term))) &&
+  const filtered = rows.filter(
+    ({ item }) =>
       (!filters.topic || item.card.deck === filters.topic) &&
       (filters.status === "All" ||
         (filters.status === "New" && !item.state) ||
         (filters.status === "Introduced" && !!item.state) ||
         (filters.status === "To practice" && due.has(item.card.id))),
   );
+  if (!term) return filtered;
+  // Keep the selected order within each relevance group, with one result per card.
+  const exact: VocabularyRow[] = [],
+    prefix: VocabularyRow[] = [],
+    partial: VocabularyRow[] = [];
+  for (const row of filtered) {
+    if (row.search.includes(term)) exact.push(row);
+    else if (row.search.some((text) => text.startsWith(term))) prefix.push(row);
+    else if (row.search.some((text) => text.includes(term))) partial.push(row);
+  }
+  return exact.concat(prefix, partial);
 }
 
 export function sortVocabulary(

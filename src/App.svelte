@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { flushSync, onMount, tick } from "svelte";
   import { setTooltip, type App as ObsidianApp } from "obsidian";
   import {
     builtInLanguageCodes,
@@ -97,7 +97,6 @@
     topic?: string;
     inspected?: string;
     query: string;
-    search: string;
     filters: VocabularyFilters;
     sort: VocabularySort;
     page: number;
@@ -105,7 +104,6 @@
   };
   const newWorkspace = (): Workspace => ({
     query: "",
-    search: "",
     filters: { ...emptyFilters },
     sort: "Default",
     page: 0,
@@ -169,14 +167,16 @@
   let sidebarLabel = $derived(sidebarCollapsed ? "Show sidebar" : "Hide sidebar");
   let catalogQuery = $state("");
   let catalogRows = $derived(searchLanguages(catalogQuery));
-  let languageSearchOpen = $state(false);
-  let languageQuery = $state("");
+  let search = $state<Workspace>();
+  let previousScroll = 0;
+  let searchInput = $state<HTMLInputElement>();
   let topicsExpanded = $state(false);
   let wordsExpanded = $state(false);
   const browsePanels = ["filter", "sort"] as const;
   let browsePanel = $state<"filter" | "sort">();
   let workspaces = $state<Record<string, Workspace>>({ ":en": newWorkspace() });
-  let workspace = $derived(workspaces[`:${language}`]);
+  let workspace = $derived(search ?? workspaces[`:${language}`]);
+  let showVocabulary = $derived(!!search || wordsExpanded);
   let screen: "list" | "study" | "done" = $state("list");
   let dialog:
     | "study-options"
@@ -194,7 +194,6 @@
   let renameTarget = $state.raw<Deck>();
   let dialogTrigger = $state.raw<HTMLElement>();
   let deleting = $state.raw<{ target: Card | Deck; words: readonly Card[] }>();
-  let searchTimer: number;
   let name = $state(""),
     front = $state(""),
     error = $state("");
@@ -280,7 +279,6 @@
     dirty = false,
     closed = false;
   let main = $state<HTMLElement>();
-  let flushSearch: (() => void) | undefined;
   const languageName = (code: string) =>
     code
       ? (lib?.languages.get(code)?.name ??
@@ -326,7 +324,7 @@
   let pool = $derived(
     topic
       ? (lib?.study.get(topic.id)?.items ?? [])
-      : languageSearchOpen
+      : search
         ? (lib?.items.filter(({ card }) => languageDeckIds.has(card.deck)) ?? [])
         : [],
   );
@@ -337,7 +335,12 @@
           .flatMap((card) => card.meanings.map((meaning) => ({ ...meaning, word: card.front })))
       : [],
   );
-  let vocabulary = $derived(indexVocabulary(pool, locale));
+  let vocabularyLocale = $derived(language || locale);
+  let vocabularyCollator = $derived(
+    new Intl.Collator(vocabularyLocale, { sensitivity: "base", numeric: true }),
+  );
+  let vocabulary = $derived(indexVocabulary(pool, vocabularyLocale));
+  let ordered = $derived(sortVocabulary(vocabulary, workspace.sort, vocabularyCollator));
   let practiceIds = $derived.by(
     () =>
       new Set(
@@ -346,16 +349,9 @@
           : [],
       ),
   );
-  let filtered = $derived(
-    matchVocabulary(
-      vocabulary,
-      languageSearchOpen ? languageQuery : workspace.search,
-      workspace.filters,
-      locale,
-      practiceIds,
-    ),
+  let matches = $derived(
+    matchVocabulary(ordered, workspace.query, workspace.filters, vocabularyLocale, practiceIds),
   );
-  let matches = $derived(sortVocabulary(filtered, workspace.sort, collator));
   let pageCount = $derived(Math.max(1, Math.ceil(matches.length / vocabularyPageSize)));
   let page = $derived(Math.min(workspace.page, pageCount - 1));
   let rows = $derived(matches.slice(page * vocabularyPageSize, (page + 1) * vocabularyPageSize));
@@ -449,7 +445,6 @@
   }
   function list() {
     const scroll = session?.originScroll ?? (topic ? workspace.scroll : 0);
-    finishSearch();
     if (section === "language" && lib && !languages.includes(language)) {
       section = "home";
     }
@@ -477,8 +472,7 @@
     rememberVocabularyScroll();
     browsePanel = undefined;
     workspace.inspected = undefined;
-    languageSearchOpen = false;
-    languageQuery = "";
+    search = undefined;
     section = destination;
     if (destination === "catalog") catalogQuery = "";
     if (destination === "settings") readStudyDefaults();
@@ -536,14 +530,12 @@
     if (!workspaces[key]) workspaces[key] = newWorkspace();
     language = code;
     section = "language";
-    languageSearchOpen = false;
-    languageQuery = "";
+    search = undefined;
     topicsExpanded = false;
     wordsExpanded = false;
     workspace.filters = { ...emptyFilters };
     if (deckId) {
       workspace.topic = deckId;
-      workspace.query = workspace.search = "";
       resetResults();
     } else workspace.topic = undefined;
     list();
@@ -551,11 +543,29 @@
   function openDeck(deck: Deck) {
     openLanguage(deck.language ?? unassigned, deck.id);
   }
-  function toggleLanguageSearch() {
+  function openSearch() {
+    previousScroll = main?.querySelector(".library")?.scrollTop ?? 0;
     browsePanel = undefined;
-    languageSearchOpen = !languageSearchOpen;
-    if (!languageSearchOpen) languageQuery = "";
-    focus(languageSearchOpen ? ".language-search-input" : ".language-search-button");
+    // Focus within the tap handler so iOS can present the software keyboard.
+    flushSync(() => {
+      search = {
+        ...newWorkspace(),
+        topic: topic?.id,
+        filters: { ...workspace.filters },
+        sort: workspace.sort,
+      };
+    });
+    main?.querySelector(".library")?.scrollTo(0, 0);
+    searchInput?.focus({ preventScroll: true });
+  }
+  function closeSearch() {
+    browsePanel = undefined;
+    search = undefined;
+    void tick().then(() => {
+      const library = main?.querySelector(".library");
+      library?.querySelector<HTMLElement>(".search-button")?.focus({ preventScroll: true });
+      library?.scrollTo(0, previousScroll);
+    });
   }
   function findWord(item: Item) {
     const destination = lib?.study.get(item.card.deck)?.deck;
@@ -574,28 +584,13 @@
     workspace.inspected = undefined;
     workspace.page = 0;
     workspace.scroll = 0;
+    if (search) main?.querySelector(".library")?.scrollTo(0, 0);
   }
   function clearFilters() {
     workspace.filters = { ...emptyFilters };
     workspace.sort = "Default";
     resetResults();
     if (!browsePanel) focus('[data-browse="filter"]');
-  }
-  function searchCards(value: string) {
-    const view = workspace;
-    view.query = value;
-    resetResults();
-    window.clearTimeout(searchTimer);
-    flushSearch = () => {
-      view.search = view.query;
-      view.page = 0;
-    };
-    searchTimer = window.setTimeout(finishSearch, 140);
-  }
-  function finishSearch() {
-    window.clearTimeout(searchTimer);
-    flushSearch?.();
-    flushSearch = undefined;
   }
   function changePage(next: number) {
     if (next < 0 || next >= pageCount) return;
@@ -1114,10 +1109,10 @@
   }
   function keyboard(e: KeyboardEvent) {
     if (dialog) return;
-    if (e.key === "Escape" && screen === "list" && languageSearchOpen && !browsePanel) {
+    if (e.key === "Escape" && screen === "list" && search && !browsePanel && !e.isComposing) {
       e.preventDefault();
       e.stopPropagation();
-      toggleLanguageSearch();
+      closeSearch();
       return;
     }
     if (e.key === "Escape" && screen === "study" && !busy && !discard && !e.isComposing) {
@@ -1194,7 +1189,7 @@
       if (!(event.target instanceof Element)) return;
       if (
         browsePanel &&
-        !main?.querySelector(".searchbar .context-panel")?.contains(event.target) &&
+        !main?.querySelector(".dictionary-tools .context-panel")?.contains(event.target) &&
         !event.target.closest("[data-browse]")
       )
         browsePanel = undefined;
@@ -1237,7 +1232,6 @@
       generation++;
       clearInterval(clock);
       clearTimeout(timer);
-      clearTimeout(searchTimer);
       target.removeEventListener("pf-refresh", changed);
       target.removeEventListener("keydown", keyboard);
       target.ownerDocument.removeEventListener("pointerdown", dismissOutside);
@@ -1581,56 +1575,98 @@
 
       <section class="library" aria-labelledby={libraryTitle}>
         <header class="library-header">
-          {#if section === "catalog"}
-            <button class="quiet" onclick={() => navigate("home")}>
-              {@render icon("back")} Home
-            </button>
-          {/if}
-          {#if topic}
-            <button class="quiet topic-back" onclick={() => openLanguage(language)}>
-              {@render icon("back")}
-              {languageName(language)}
-            </button>
-          {/if}
-          <div class="toolbar">
-            <h1 class="page-title" id={libraryTitle} tabindex="-1">
-              {#if overview}
-                <span class="language-mark">{@render flag(language)}</span>
-              {:else if topic}
-                <span class="topic-icon">{@render icon("deck")}</span>
-              {/if}
-              {topic
-                ? topic.name
-                : section === "language"
-                  ? languageName(language)
-                  : sections[section]}
-            </h1>
-            {#if topic}
-              {@render topicOptions(topic)}
-            {:else if overview}
-              <div class="actions">
-                {#if canDeleteLanguage}
-                  <ContextMenu label="Language options" trigger={moreIcon}>
-                    <button class="quiet" onclick={confirmDeleteLanguage}> Delete language </button>
-                  </ContextMenu>
+          {#if search}
+            <div class="searchbar" role="search">
+              <div class="search-field">
+                {@render icon("search")}
+                <input
+                  id={libraryTitle}
+                  bind:this={searchInput}
+                  type="search"
+                  enterkeyhint="search"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  aria-label={`Search words in ${topic?.name ?? languageName(language)}`}
+                  placeholder="Word or translation"
+                  bind:value={workspace.query}
+                  oninput={resetResults}
+                  onkeydown={(e) => {
+                    if (e.key === "Enter" && !e.isComposing)
+                      main
+                        ?.querySelector<HTMLElement>(".cancel-search")
+                        ?.focus({ preventScroll: true });
+                  }}
+                />
+                {#if workspace.query}
+                  <button
+                    class="quiet icon clear-search"
+                    aria-label="Clear search"
+                    onclick={() => {
+                      workspace.query = "";
+                      resetResults();
+                      searchInput?.focus();
+                    }}
+                  >
+                    {@render icon("close")}
+                  </button>
                 {/if}
-                <button
-                  class="icon language-search-button"
-                  aria-label="Search words"
-                  aria-expanded={languageSearchOpen}
-                  {@attach iconTooltip}
-                  onclick={toggleLanguageSearch}
-                >
-                  {@render icon("search")}
-                </button>
               </div>
-            {:else if section === "home"}
-              <span class="home-streak caption">
-                {@render icon("flame")}
-                {number.format(streak)}-day streak
-              </span>
+              <button class="quiet cancel-search" onclick={closeSearch}>Cancel</button>
+            </div>
+          {:else}
+            {#if section === "catalog"}
+              <button class="quiet" onclick={() => navigate("home")}>
+                {@render icon("back")} Home
+              </button>
             {/if}
-          </div>
+            {#if topic}
+              <button class="quiet topic-back" onclick={() => openLanguage(language)}>
+                {@render icon("back")}
+                {languageName(language)}
+              </button>
+            {/if}
+            <div class="toolbar">
+              <h1 class="page-title" id={libraryTitle} tabindex="-1">
+                {#if overview}
+                  <span class="language-mark">{@render flag(language)}</span>
+                {:else if topic}
+                  <span class="topic-icon">{@render icon("deck")}</span>
+                {/if}
+                {topic
+                  ? topic.name
+                  : section === "language"
+                    ? languageName(language)
+                    : sections[section]}
+              </h1>
+              {#if topic || overview}
+                <div class="actions">
+                  <button
+                    class="icon search-button"
+                    aria-label="Search words"
+                    {@attach iconTooltip}
+                    onclick={openSearch}
+                  >
+                    {@render icon("search")}
+                  </button>
+                  {#if topic}
+                    {@render topicOptions(topic)}
+                  {:else if canDeleteLanguage}
+                    <ContextMenu label="Language options" trigger={moreIcon}>
+                      <button class="quiet" onclick={confirmDeleteLanguage}>
+                        Delete language
+                      </button>
+                    </ContextMenu>
+                  {/if}
+                </div>
+              {:else if section === "home"}
+                <span class="home-streak caption">
+                  {@render icon("flame")}
+                  {number.format(streak)}-day streak
+                </span>
+              {/if}
+            </div>
+          {/if}
         </header>
         {#if error && !dialog}<p class="problem pf-notice" role="alert">{error}</p>{/if}
         {#if lib.warnings}
@@ -1720,99 +1756,65 @@
               {/each}
             </ul>
           </div>
-        {:else if overview}
+        {:else if overview && !search}
           <div class="language-overview page-grid">
             {#if lib.languageConflicts.has(language)}
               <p class="pf-notice warning">
                 {`More than one note in Flashcards/Languages/ uses the code ${language}.`}
               </p>
             {/if}
-            {#if languageSearchOpen}
-              <div class="searchbar scoped-search">
-                <input
-                  class="language-search-input"
-                  type="search"
-                  aria-label={`Search words in ${languageName(language)}`}
-                  placeholder={`Find a word in ${languageName(language)}…`}
-                  bind:value={languageQuery}
-                />
-                <button class="quiet icon" aria-label="Close search" onclick={toggleLanguageSearch}>
-                  {@render icon("close")}
-                </button>
-                {@render browseControls()}
-              </div>
-            {/if}
             {@render studyCard(overview, { language }, languageName(language), "Study all")}
-            {#if languageSearchOpen && (languageQuery.trim() || filterCount)}
-              <section class="panel-section" aria-label="Matching words">
-                <h2>Matching words</h2>
+            <section class="panel-section" aria-label="Topics">
+              <div class="toolbar">
+                <h2>Topics</h2>
+                <div class="actions">
+                  {#if languageDecks.length > 5}
+                    <button
+                      class="quiet topic-see-all"
+                      aria-expanded={topicsExpanded}
+                      onclick={() => (topicsExpanded = !topicsExpanded)}
+                    >
+                      {topicsExpanded
+                        ? "Show less"
+                        : `See all (${number.format(languageDecks.length)})`}
+                    </button>
+                  {/if}
+                  {#if language}{@render addDeck(true)}{/if}
+                </div>
+              </div>
+              {#if languageDecks.length}
                 <ul class="plain-list" role="list">
-                  {#each matches as { item, front: word, back: meaning } (item.card.id)}
-                    <li>
-                      <button class="quiet search-result" onclick={() => findWord(item)}>
-                        <span><strong>{word}</strong><small>{meaning}</small></span>
-                        <small>{deckNames.get(item.card.deck)}</small>
+                  {#each topicsExpanded ? languageDecks : languageDecks.slice(0, 5) as d (d.id)}
+                    {const count = $derived(lib.study.get(d.id)?.cardCount ?? 0)}
+                    {const available = $derived(deckQueues.get(d.id)?.all.length ?? 0)}
+                    <li class="topic-row">
+                      <button class="quiet topic-link" onclick={() => openDeck(d)}>
+                        <span class="topic-icon">{@render icon("deck")}</span>
+                        <span>
+                          <strong>{d.name}</strong>
+                          <small>{wordCount(count)}</small>
+                        </span>
+                        <small
+                          class="topic-available"
+                          title={available
+                            ? `${number.format(available)} available to study`
+                            : undefined}
+                        >
+                          {available ? number.format(available) : ""}
+                        </small>
                         {@render icon("chevron")}
                       </button>
                     </li>
-                  {:else}
-                    <li class="empty">No matching words.</li>
                   {/each}
                 </ul>
-              </section>
-            {:else}
-              <section class="panel-section" aria-label="Topics">
-                <div class="toolbar">
-                  <h2>Topics</h2>
-                  <div class="actions">
-                    {#if languageDecks.length > 5}
-                      <button
-                        class="quiet topic-see-all"
-                        aria-expanded={topicsExpanded}
-                        onclick={() => (topicsExpanded = !topicsExpanded)}
-                      >
-                        {topicsExpanded
-                          ? "Show less"
-                          : `See all (${number.format(languageDecks.length)})`}
-                      </button>
-                    {/if}
-                    {#if language}{@render addDeck(true)}{/if}
-                  </div>
-                </div>
-                {#if languageDecks.length}
-                  <ul class="plain-list" role="list">
-                    {#each topicsExpanded ? languageDecks : languageDecks.slice(0, 5) as d (d.id)}
-                      {const count = $derived(lib.study.get(d.id)?.cardCount ?? 0)}
-                      {const available = $derived(deckQueues.get(d.id)?.all.length ?? 0)}
-                      <li class="topic-row">
-                        <button class="quiet topic-link" onclick={() => openDeck(d)}>
-                          <span class="topic-icon">{@render icon("deck")}</span>
-                          <span>
-                            <strong>{d.name}</strong>
-                            <small>{wordCount(count)}</small>
-                          </span>
-                          <small
-                            class="topic-available"
-                            title={available
-                              ? `${number.format(available)} available to study`
-                              : undefined}
-                          >
-                            {available ? number.format(available) : ""}
-                          </small>
-                          {@render icon("chevron")}
-                        </button>
-                      </li>
-                    {/each}
-                  </ul>
-                {/if}
-              </section>
-              <ActivityHeatmap
-                today={todayDate}
-                reviews={lib.activity}
-                {now}
-                scope={{ language, ...languageWords }}
-              />
-            {/if}
+              {/if}
+            </section>
+            <ActivityHeatmap
+              today={todayDate}
+              reviews={lib.activity}
+              {now}
+              scope={{ language, ...languageWords }}
+            />
           </div>
         {:else if section === "settings"}
           <div class="page-grid preferences">
@@ -1916,7 +1918,7 @@
             </section>
           </div>
         {/if}
-        {#if topic && ready}
+        {#if topic && ready && !search}
           <div class="page-grid topic-study">
             {@render studyCard(ready, { deckId: topic.id }, topic.name, "Study topic")}
             <div class="toolbar">
@@ -1955,36 +1957,24 @@
             {/if}
           </div>
         {/if}
-        {#if topic}
-          <div class="topic-vocabulary" id={topicWordsId} hidden={!wordsExpanded}>
-            {#if wordsExpanded && pool.length}
-              <div class="dictionary-tools">
-                <div class="searchbar">
-                  <label>
-                    {@render icon("search")}
-                    <input
-                      type="search"
-                      aria-label="Search vocabulary"
-                      placeholder="Find a word…"
-                      value={workspace.query}
-                      oninput={(e) => searchCards(e.currentTarget.value)}
-                    />
-                  </label>
-                  {@render browseControls()}
-                </div>
-                {#if workspace.search.trim() || filterCount}
-                  <div class="dictionary-results toolbar caption">
-                    <span role="status">
-                      {number.format(matches.length)} of {wordCount(pool.length)}
-                    </span>
-                    {#if filterCount}<button class="quiet" onclick={clearFilters}>
-                        Clear filters
-                      </button>{/if}
-                  </div>
-                {/if}
+        {#if topic || search}
+          <div class="topic-vocabulary" id={topicWordsId} hidden={!showVocabulary}>
+            {#if showVocabulary && (pool.length || search)}
+              <div class="dictionary-tools toolbar">
+                <span class="caption" role="status">
+                  {#if search}
+                    {number.format(matches.length)} {matches.length === 1 ? "card" : "cards"}
+                  {:else if filterCount}
+                    {number.format(matches.length)} of {wordCount(pool.length)}
+                  {/if}
+                </span>
+                {#if filterCount}<button class="quiet" onclick={clearFilters}>
+                    Clear filters
+                  </button>{/if}
+                {@render browseControls()}
               </div>
             {/if}
-            {#if wordsExpanded && matches.length}
+            {#if showVocabulary && matches.length}
               <ul class="dictionary-list" role="list" aria-label="Words">
                 {#each rows as { item, front: frontPreview, back: backPreview } (item.card.id)}
                   {const card = $derived(item.card)}
@@ -1993,7 +1983,10 @@
                   )}
                   {const expanded = $derived(expandable && card.id === workspace.inspected)}
                   {#snippet wordColumns()}
-                    <span class="dictionary-word">{frontPreview}</span>
+                    <span class="dictionary-word">
+                      {frontPreview}
+                      {#if !topic}<small>{deckNames.get(card.deck)}</small>{/if}
+                    </span>
                     <span class="dictionary-meaning">{backPreview}</span>
                     {#if expandable}{@render icon("chevron")}{:else}<span></span>{/if}
                   {/snippet}
@@ -2013,14 +2006,25 @@
                           {@render wordColumns()}
                         </div>
                       {/if}
-                      <button
-                        class="quiet icon word-edit"
-                        aria-label={`Edit ${frontPreview}`}
-                        {@attach iconTooltip}
-                        onclick={(e) => editor(card, e.currentTarget)}
-                      >
-                        {@render icon("edit")}
-                      </button>
+                      {#if topic}
+                        <button
+                          class="quiet icon word-edit"
+                          aria-label={`Edit ${frontPreview}`}
+                          {@attach iconTooltip}
+                          onclick={(e) => editor(card, e.currentTarget)}
+                        >
+                          {@render icon("edit")}
+                        </button>
+                      {:else}
+                        <button
+                          class="quiet icon word-edit"
+                          aria-label={`Open ${frontPreview} in ${deckNames.get(card.deck)}`}
+                          {@attach iconTooltip}
+                          onclick={() => findWord(item)}
+                        >
+                          {@render icon("deck")}
+                        </button>
+                      {/if}
                     </div>
                     {#if expandable}
                       <WordDetails {card} {expanded} meanings={meaningsDisplay} />
@@ -2043,7 +2047,11 @@
                   </button>
                 </div>
               {/if}
-            {:else if wordsExpanded && pool.length}
+            {:else if showVocabulary && !pool.length}
+              <p class="empty">
+                {topic ? "No words in this topic yet." : "No words in this language yet."}
+              </p>
+            {:else if showVocabulary}
               <p class="empty">No matching words.</p>
             {/if}
           </div>
