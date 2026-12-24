@@ -2,7 +2,7 @@
   import { tick, type Snippet } from "svelte";
   import Icon from "./Icon.svelte";
   import WordDetails from "./WordDetails.svelte";
-  import { vocabularyPageSize, type VocabularyRow } from "./vocabulary";
+  import { vocabularyDetails, vocabularyPageSize, type VocabularyRow } from "./vocabulary";
 
   let {
     matches,
@@ -36,27 +36,19 @@
   <ul class="dictionary-list" role="list" aria-label="Words" bind:this={list}>
     {#each rows as row (row.item.card.id)}
       {const card = $derived(row.item.card)}
-      {const expandable = $derived(
-        card.meanings.length > 1 ||
-          card.meanings.some(
-            ({ examples, context, level }) => examples.length || context || level,
-          ) ||
-          !!(card.exampleTranslation || card.hint),
-      )}
-      {const expanded = $derived(expandable && card.id === inspected)}
+      {const details = $derived(vocabularyDetails(card))}
+      {const expanded = $derived(!!details && card.id === inspected)}
       {#snippet wordColumns()}
         <span class="dictionary-word">
           {row.front}
           {#if topicName}<small>{topicName(card.deck)}</small>{/if}
         </span>
-        {#if !expanded || card.meanings.length === 1}
-          <span class="dictionary-meaning">{row.back}</span>
-        {/if}
-        {#if expandable}<Icon name="chevron" />{/if}
+        <span class="dictionary-meaning">{row.primaryTranslation}</span>
+        {#if details}<Icon name="chevron" />{/if}
       {/snippet}
-      <li>
+      <li class={{ expanded }}>
         <div class="word-item">
-          {#if expandable}
+          {#if details}
             <button
               class="quiet word-row"
               aria-expanded={expanded}
@@ -72,8 +64,8 @@
           {/if}
           {@render action(row)}
         </div>
-        {#if expandable}
-          <WordDetails {card} {expanded} />
+        {#if details}
+          <WordDetails {details} {expanded} />
         {/if}
       </li>
     {/each}

@@ -668,7 +668,10 @@ try {
     Hint: "Think morning beverage",
     Example: "Un café, por favor.",
   });
-  await addWord("el queso", "cheese");
+  await addWord("el queso", "cheese", {
+    Example: "El queso está en la mesa.",
+    "Example translation or note": "**Cheese**",
+  });
   for (const name of ["Animals", "Colors", "Directions", "Numbers", "Travel"]) {
     await button("Spanish").click();
     if (name === "Travel") {
@@ -914,6 +917,16 @@ try {
   assert.deepEqual(await searchDialog.boundingBox(), { x: 0, y: 0, width: 390, height: 440 });
   await topicSearch.fill("queso");
   await text("1 card");
+  const cheeseRow = searchDialog.getByRole("listitem").filter({ hasText: "el queso" });
+  const cheeseHeader = cheeseRow.getByRole("button", { name: "el queso cheese", exact: true });
+  await cheeseHeader.click();
+  assert.equal(await cheeseHeader.getAttribute("aria-expanded"), "true");
+  assert.equal(await cheeseHeader.locator(".dictionary-meaning").innerText(), "cheese");
+  const cheeseDetails = cheeseRow.locator(".word-details");
+  const cheeseExample = cheeseDetails.getByText("El queso está en la mesa.", { exact: true });
+  await cheeseExample.waitFor();
+  assert.equal(await cheeseDetails.innerText(), "El queso está en la mesa.");
+  assert.equal(await cheeseExample.evaluate((el) => getComputedStyle(el).fontStyle), "italic");
   await button("Close dialog").click();
   await page.evaluate(() => {
     window.mockPhone = false;
@@ -1453,21 +1466,24 @@ try {
   await button("Add synonym").click();
   await page.getByLabel("Synonym 1").fill("taxicab");
   await button("Add meaning").click();
-  await page
-    .getByRole("group", { name: "Meaning 2" })
-    .getByLabel("Meaning", { exact: true })
-    .fill("truck cabin");
+  const secondSense = page.getByRole("group", { name: "Meaning 2" });
+  await secondSense.getByLabel("Meaning", { exact: true }).fill("truck cabin");
+  await secondSense.getByRole("button", { name: "Add synonym" }).click();
+  await secondSense.getByLabel("Synonym 1").fill("**TAXI**");
   await button("Add word").click();
-  await page.getByRole("button", { name: "cab taxi, taxicab · truck cabin" }).click();
+  const cabHeader = page.getByRole("button", { name: "cab taxi", exact: true });
+  await cabHeader.click();
   await capture("meanings");
-  await text("truck cabin");
-  assert.equal(await page.getByText("truck cabin", { exact: true }).count(), 1);
+  assert.equal(await cabHeader.locator(".dictionary-meaning").innerText(), "taxi");
   assert.equal(
-    await page.locator('.word-row[aria-expanded="true"] .dictionary-meaning').count(),
-    0,
+    await page.locator(".word-disclosure:not([inert]) .word-details").innerText(),
+    "taxicab\ntruck cabin",
   );
   await button("Edit cab").click();
-  assert.equal(await page.getByLabel("Synonym 1").inputValue(), "taxicab");
+  assert.deepEqual(
+    await page.getByLabel("Synonym 1").evaluateAll((fields) => fields.map((field) => field.value)),
+    ["taxicab", "**TAXI**"],
+  );
   await button("Close dialog").click();
   await button("Settings").filter({ visible: true }).click();
   await text(

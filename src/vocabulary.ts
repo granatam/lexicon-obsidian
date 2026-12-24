@@ -1,5 +1,7 @@
 import { markdownPreview } from "./card-markdown";
+import type { Card } from "./codec";
 import type { Item } from "./library";
+import { normalizeVocabulary } from "./meanings";
 
 export const vocabularyPageSize = 50;
 export const vocabularySorts = ["Default", "Alphabetical", "Recently added"] as const;
@@ -15,14 +17,38 @@ export function indexVocabulary(items: readonly Item[], locale: string) {
   return items.map((item) => {
     const { card } = item;
     const front = markdownPreview(card.front);
-    const meanings = card.meanings.map(({ translations }) => translations.map(markdownPreview));
-    const back = meanings.map((translations) => translations.join(", ")).join(" · ");
-    const search = [front, ...meanings.flat()].map((text) => normalize(text, locale));
-    return { item, front, back, search };
+    const translations = card.meanings.flatMap((meaning) =>
+      meaning.translations.map(markdownPreview),
+    );
+    const search = [front, ...translations].map((text) => normalize(text, locale));
+    return { item, front, primaryTranslation: translations[0], search };
   });
 }
 
 export type VocabularyRow = ReturnType<typeof indexVocabulary>[number];
+
+export function vocabularyDetails(card: Card) {
+  const primary = normalizeVocabulary(card.meanings[0].translations[0]);
+  const isAdditional = (text: string) => normalizeVocabulary(text) !== primary;
+  const meanings = card.meanings
+    .map((meaning) => ({
+      ...meaning,
+      translations: meaning.translations.filter(isAdditional),
+    }))
+    .filter(
+      ({ translations, examples, context, level }) =>
+        translations.length || examples.length || context || level,
+    );
+  const { hint } = card;
+  // Older cards can repeat the answer in the example translation or note field.
+  const exampleTranslation =
+    card.exampleTranslation && isAdditional(card.exampleTranslation)
+      ? card.exampleTranslation
+      : undefined;
+  if (meanings.length || exampleTranslation || hint) return { meanings, exampleTranslation, hint };
+}
+
+export type VocabularyDetails = NonNullable<ReturnType<typeof vocabularyDetails>>;
 
 export function filterVocabulary(
   rows: readonly VocabularyRow[],

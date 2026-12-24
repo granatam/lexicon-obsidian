@@ -80,7 +80,9 @@ describe("vocabulary search", () => {
       "bench press",
       "park bench",
     ]);
-    expect(search(cards, "financial   institution")[0].back).toContain("financial institution");
+    expect(search(cards, "financial   institution").map((row) => row.primaryTranslation)).toEqual([
+      "bank",
+    ]);
   });
   it("normalizes whitespace and Unicode while respecting language-specific casing", () => {
     expect(
@@ -88,11 +90,11 @@ describe("vocabulary search", () => {
     ).toHaveLength(1);
     expect(search([card({ front: "IŞIK" })], "ışık", "tr")).toHaveLength(1);
   });
-  it("shows all searchable legacy translations and excludes metadata", () => {
+  it("matches legacy synonyms and excludes metadata", () => {
     const cards = [
       card({ translation: "lender", definition: "finance", tags: ["money"], hint: "river" }),
     ];
-    expect(search(cards, "bank")[0].back).toBe("bank, lender");
+    expect(search(cards, "lender").map((row) => row.primaryTranslation)).toEqual(["bank"]);
     for (const q of ["finance", "money", "river", "Voy al"]) expect(search(cards, q)).toEqual([]);
   });
 });

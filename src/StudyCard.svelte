@@ -143,7 +143,7 @@
           {/if}
           {#if answer.hinted && hint}<p class="caption">Hint: {hint}</p>{/if}
           {#if current.card.structured}
-            <div class="entry-example"><MeaningSummary card={current.card} /></div>
+            <div class="entry-example"><MeaningSummary meanings={current.card.meanings} /></div>
           {/if}
           {#if (!current.card.structured && current.card.example) || current.card.exampleTranslation}
             <div class="entry-example">
