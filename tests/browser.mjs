@@ -320,6 +320,8 @@ try {
 
   const host = page.locator("#host");
   const button = (name) => page.getByRole("button", { name, exact: true });
+  const spanishSidebarButton = page.locator(".sidebar .nav-item").filter({ hasText: "Spanish" });
+  const spanishSidebarCount = spanishSidebarButton.locator(".nav-count");
   const studySummary = page.getByRole("region", { name: "Study summary" });
   async function checkStudySummary(practice, fresh, progress, description) {
     assert.deepEqual(await studySummary.locator("dt").allTextContents(), [
@@ -658,6 +660,8 @@ try {
   await checkListMotion(page.locator(".topic-see-all"), ".plain-list .disclosure");
   await heading("Topics 6");
   await checkStudySummary("0", "2", "0", "0 of 2 words introduced");
+  assert.equal(await spanishSidebarButton.count(), 1);
+  assert.equal(await spanishSidebarCount.count(), 0);
   assert.equal(await page.getByRole("progressbar").count(), 1);
   assert.equal(await button("Add topic").getAttribute("data-host-tooltip"), null);
   const foodTopic = page.locator(".topic-link").filter({ hasText: "Food & drinks" });
@@ -1236,6 +1240,11 @@ try {
   await fit();
   await button("Spanish").click();
   await studySummary.getByText("2 of 2,003 words introduced", { exact: true }).waitFor();
+  const [practice, fresh] = await studySummary.locator("dd").allTextContents();
+  assert(Number(practice) > 0);
+  assert(Number(fresh) > 0);
+  assert.equal((await spanishSidebarCount.textContent()).trim(), practice);
+  assert.equal(await spanishSidebarCount.getAttribute("aria-label"), `${practice} to practice`);
   const introducedMeter = studySummary.getByRole("progressbar", { name: "Introduced words" });
   assert.equal(Number(await introducedMeter.getAttribute("value")), 2 / 2003);
   await openTopic("Food & drinks");

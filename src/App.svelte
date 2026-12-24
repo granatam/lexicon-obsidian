@@ -1105,7 +1105,8 @@
             </div>
             <div class="language-nav-list">
               {#each languages as code (code)}
-                {const count = $derived(queues.get({ language: code }).all.length)}
+                {const queue = $derived(queues.get({ language: code }))}
+                {const count = $derived((code === unassigned ? queue.all : queue.due).length)}
                 <button
                   class="nav-item"
                   aria-current={section === "language" && language === code ? "page" : undefined}
@@ -1115,7 +1116,7 @@
                   <span>{languageName(code)}</span>
                   {#if count}<small
                       class="nav-count"
-                      aria-label={`${number.format(count)} available`}
+                      aria-label={`${number.format(count)} ${code === unassigned ? "available" : "to practice"}`}
                     >
                       {number.format(count)}
                     </small>{/if}
