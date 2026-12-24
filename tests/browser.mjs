@@ -1708,12 +1708,20 @@ try {
   const targetTopic = importDialog.getByRole("combobox", { name: "Destination topic" });
   const translationLanguage = importDialog.getByLabel("Translate into");
   assert.equal(await translationLanguage.inputValue(), "en");
+  const privacy = importDialog.getByText("What is shared?", { exact: true });
   const topicDisclosure = importDialog.getByText(
-    "Automatic assignment also sends existing topic names.",
+    /Automatic assignment also sends existing topic names/,
   );
   assert(await automatic.isChecked());
   assert.equal(await targetTopic.count(), 0);
+  assert(await importDialog.getByText(/Extraction sends source content to ChatGPT/).isVisible());
+  assert(!(await topicDisclosure.isVisible()));
+  await privacy.press("Enter");
   assert(await topicDisclosure.isVisible());
+  assert(await importDialog.getByText(/study and translation\s+languages/).isVisible());
+  assert(await importDialog.getByText(/include any embedded metadata/).isVisible());
+  await privacy.press("Space");
+  assert(!(await topicDisclosure.isVisible()));
   const dropZone = importDialog.locator(".import-source");
   const requirements = dropZone.getByRole("button", { name: "File requirements" });
   await requirements.press("Enter");
@@ -1726,18 +1734,37 @@ try {
   await requirements.click();
   await heading("File requirements");
   await button("Done").press("Enter");
-  const [fileChooser] = await Promise.all([
-    page.waitForEvent("filechooser"),
-    dropZone.getByRole("button", { name: "Choose a file or drop it here" }).press("Enter"),
-  ]);
-  await translationLanguage.selectOption({ label: "🇪🇸 Spanish" });
-  await fileChooser.setFiles({
+  const notesFile = {
     name: "notes.txt",
     mimeType: "text/plain",
     buffer: Buffer.from(
       "cab taxi\nfare tarifa\nplatform andén\nreturn\nlost\nstop 0 stop 1 stop 2 stop 3 stop 4 stop 5 parada",
     ),
+  };
+  const pickFile = dropZone.getByRole("button", { name: "Choose a file or drop it here" });
+  const removeFile = dropZone.getByRole("button", { name: "Remove file" });
+  const [fileChooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    pickFile.press("Enter"),
+  ]);
+  await translationLanguage.selectOption({ label: "🇪🇸 Spanish" });
+  await fileChooser.setFiles(notesFile);
+  await dropZone.getByText(notesFile.name, { exact: true }).waitFor();
+  assert(await dropZone.getByText(`${notesFile.buffer.length} B`, { exact: true }).isVisible());
+  assert.equal(await pickFile.count(), 0);
+  assert.equal(await requirements.count(), 0);
+  assert(await removeFile.evaluate((el) => el === document.activeElement));
+  await removeFile.press("Enter");
+  assert(await pickFile.evaluate((el) => el === document.activeElement));
+  assert(await button("Extract words").isDisabled());
+  await importDialog.locator('input[type="file"]').setInputFiles(notesFile);
+  await dropZone.evaluate((zone) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(["unsupported"], "notes.csv"));
+    zone.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true }));
   });
+  assert.match(await importDialog.getByRole("alert").innerText(), /Choose a JPEG, PNG, PDF or TXT/);
+  assert(await dropZone.getByText(notesFile.name, { exact: true }).isVisible());
   await page.getByLabel("Fill in missing translations").check();
   await narrowDialog("import-source");
   await page.evaluate(() => {
@@ -1807,6 +1834,8 @@ try {
   assert(await manual.isChecked());
   assert(await targetTopic.isVisible());
   assert.equal(await topicDisclosure.count(), 0);
+  await privacy.press("Enter");
+  assert(await importDialog.getByText(/Your chosen topic name stays local/).isVisible());
   await targetTopic.selectOption({ label: "Travel references" });
   await targetTopic.selectOption({ label: "Create new topic…" });
   await page.getByLabel("Topic name").fill("Discarded topic");
@@ -1832,6 +1861,11 @@ try {
   });
   await button("Extract words").click();
   await text("ChatGPT returned incomplete or invalid vocabulary. Try a smaller source.");
+  assert(await dropZone.getByText("notes.png", { exact: true }).isVisible());
+  assert(await manual.isChecked());
+  assert.equal(await targetTopic.locator("option:checked").innerText(), "Imported on the road");
+  assert.equal(await translationLanguage.inputValue(), "es");
+  assert(await importDialog.getByText(/Your chosen topic name stays local/).isVisible());
   await page.evaluate(() => (window.invalidAI = false));
   await button("Extract words").click();
   await heading("Review extracted cards");

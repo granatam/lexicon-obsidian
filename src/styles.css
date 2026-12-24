@@ -1431,7 +1431,21 @@
   border: 1px dashed var(--line);
   border-radius: var(--radius);
   background: var(--sidebar);
-  padding: var(--space-4) var(--space-8);
+  padding: var(--space-8) var(--space-12);
+}
+.pf .import-source.has-file {
+  flex-direction: row;
+  justify-content: space-between;
+  gap: var(--space-8);
+  border-style: solid;
+}
+.pf .import-file {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pf .import-source.has-file button {
+  flex: none;
 }
 .pf .import-picker {
   position: static;
@@ -1456,9 +1470,6 @@
   position: relative;
   min-height: 28px;
   color: var(--accent-text);
-}
-.pf .import-filename {
-  overflow-wrap: anywhere;
 }
 .pf .file-requirements {
   box-sizing: border-box;
@@ -1504,6 +1515,23 @@
 }
 .pf .automatic-topics svg {
   color: var(--accent);
+}
+.pf .import-privacy {
+  display: grid;
+  gap: var(--space-4);
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--line);
+}
+.pf .import-privacy summary {
+  width: fit-content;
+  padding-block: var(--space-4);
+  color: var(--accent-text);
+  cursor: pointer;
+}
+.pf .import-privacy-details {
+  display: grid;
+  gap: var(--space-4);
+  padding-block: var(--space-4);
 }
 .pf .ai-import .import-warning {
   color: var(--caution);

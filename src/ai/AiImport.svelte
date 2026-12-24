@@ -71,8 +71,10 @@
   let creating = $state(false);
   let name = $state("");
   let suggestMissing = $state(false);
+  let showPrivacy = $state(false);
   let file = $state.raw<File>();
   let input = $state<HTMLInputElement>();
+  let sourceAction = $state<HTMLButtonElement>();
   let notice = $state("");
   const request = vocabularyRequest((message) => (notice = message));
   let progress = $state("");
@@ -120,19 +122,31 @@
     dirty = (creating && !!name.trim()) || (!!total && (!finished || !!rows.length));
   });
 
-  function choose(files: FileList | null) {
-    file = undefined;
-    notice = "";
+  async function choose(files: FileList | null) {
     if (files?.length !== 1) {
       notice = "Choose one file at a time.";
       return;
     }
     try {
       sourceType(files[0]);
-      file = files[0];
     } catch (error) {
       notice = aiMessage(error);
+      return;
     }
+    const hadFile = !!file;
+    file = files[0];
+    notice = "";
+    if (!hadFile) {
+      await tick();
+      sourceAction?.focus();
+    }
+  }
+
+  async function removeFile() {
+    file = undefined;
+    notice = "";
+    await tick();
+    sourceAction?.focus();
   }
 
   async function startTopic() {
@@ -455,7 +469,7 @@
       }}
     />
     <div
-      class="import-source"
+      class={["import-source", { "has-file": file }]}
       role="group"
       aria-label="Source file"
       ondragover={(e) => e.preventDefault()}
@@ -465,29 +479,39 @@
         choose(e.dataTransfer?.files ?? null);
       }}
     >
-      <button
-        class="quiet import-picker"
-        data-dialog-focus
-        aria-describedby={formatsId}
-        onclick={() => input?.click()}
-      >
-        <Icon name="file-up" />
-        <strong>{file ? "Choose another file" : "Choose a file or drop it here"}</strong>
-      </button>
-      <div class="import-formats">
-        <small id={formatsId}>JPG, PNG, PDF or TXT</small>
-        <button
-          class="quiet icon file-requirements-trigger"
-          aria-label="File requirements"
-          popovertarget={requirementsId}
-        >
-          <Icon name="info" />
+      {#if file}
+        <div class="import-file">
+          <strong>{file.name}</strong>
+          <small>
+            {file.size < 1024 ? `${file.size} B` : `${(file.size / 1024).toFixed(1)} KiB`}
+          </small>
+        </div>
+        <button class="quiet" bind:this={sourceAction} data-dialog-focus onclick={removeFile}>
+          Remove file
         </button>
-      </div>
+      {:else}
+        <button
+          class="quiet import-picker"
+          bind:this={sourceAction}
+          data-dialog-focus
+          aria-describedby={formatsId}
+          onclick={() => input?.click()}
+        >
+          <Icon name="file-up" />
+          <strong>Choose a file or drop it here</strong>
+        </button>
+        <div class="import-formats">
+          <small id={formatsId}>JPG, PNG, PDF or TXT</small>
+          <button
+            class="quiet icon file-requirements-trigger"
+            aria-label="File requirements"
+            popovertarget={requirementsId}
+          >
+            <Icon name="info" />
+          </button>
+        </div>
+      {/if}
     </div>
-    {#if file}<p class="caption import-filename">
-        {file.name} · {Math.ceil(file.size / 1024)} KiB
-      </p>{/if}
     <div class="file-requirements" id={requirementsId} popover="auto">
       <h3>File requirements</h3>
       <p>Choose one non-empty file. {sourceLimits}.</p>
@@ -534,15 +558,29 @@
         <input type="checkbox" bind:checked={suggestMissing} /> Fill in missing translations
       </label>
     </fieldset>
-    <p class="caption">
-      Extract words sends the source content, study and translation languages, and whether to fill
-      in missing translations to your configured ChatGPT model using your plan.
-      {#if automaticTopics.length}
-        Automatic assignment also sends existing topic names.
-      {/if}
-      Photos and single-page PDFs sent as files include any embedded metadata. Only share content you
-      have permission to send.
-    </p>
+    <div class="import-privacy">
+      <p class="caption">
+        Extraction sends source content to ChatGPT. Only share what you have permission to send.
+      </p>
+      <details bind:open={showPrivacy}>
+        <summary>What is shared?</summary>
+        <div class="caption import-privacy-details">
+          <p>
+            Your configured ChatGPT model receives the source content, the study and translation
+            languages, and whether to fill in missing translations. Requests use your ChatGPT plan.
+          </p>
+          <p>
+            {#if mode === "manual"}
+              Your chosen topic name stays local.
+            {:else if automaticTopics.length}
+              Automatic assignment also sends existing topic names in this language.
+            {/if}
+            Existing vocabulary stays local.
+          </p>
+          <p>Photos and single-page PDFs sent as files include any embedded metadata.</p>
+        </div>
+      </details>
+    </div>
     {#if notice}<p role="alert">{notice}</p>{/if}
     <div class="actions editor-footer">
       <button class="quiet" onclick={close}>Cancel</button>
