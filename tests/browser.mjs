@@ -654,7 +654,11 @@ try {
     await page.emulateMedia({ reducedMotion: "reduce" });
   }
   await checkListMotion(page.locator(".topic-see-all"), ".plain-list .disclosure");
-  await button("See all (6)").click();
+  await heading("Topics 6");
+  assert.equal(await button("Add topic").getAttribute("data-host-tooltip"), null);
+  const foodTopic = page.locator(".topic-link").filter({ hasText: "Food & drinks" });
+  assert.equal(await foodTopic.innerText(), "Food & drinks\n2 words");
+  await button("See all").click();
   await measure("topics");
   assert.equal(await page.locator(".topic-link").count(), 6);
   await button("Show less").click();
@@ -1144,6 +1148,7 @@ try {
 
   // Keep the large-topic and legacy Markdown regressions on the inline word list.
   await openLanguage("Spanish");
+  await foodTopic.getByText(/\d+ to practice/).waitFor();
   await openTopic("Food & drinks");
   const legacy = await page.evaluate(async () => {
     const vault = window.vault;

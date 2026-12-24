@@ -603,11 +603,6 @@
   padding: 0;
   list-style: none;
 }
-.pf .language-overview .plain-list {
-  background: var(--sidebar);
-  border-radius: var(--group-radius);
-  padding-inline: var(--space-12);
-}
 .pf .plain-list li + li,
 .pf .topic-row + .topic-row,
 .pf .disclosure .topic-row:first-child {
@@ -617,55 +612,43 @@
   font-size: 1.07em;
   font-weight: var(--weight-medium);
 }
-@container library (min-width:540px) {
-  .pf .topic-link > span:nth-child(2) {
-    display: flex;
-    align-items: center;
-    gap: var(--space-12);
-    justify-content: space-between;
-  }
-  .pf .topic-link small {
-    white-space: nowrap;
-    min-width: 5em;
-    text-align: end;
-  }
+.pf .language-overview h2 small {
+  margin-inline-start: var(--space-4);
+  font-weight: 400;
 }
 .pf button.topic-link {
-  display: grid;
   text-align: start;
-  justify-content: stretch;
+  justify-content: space-between;
   width: 100%;
   min-height: 53px;
   border: 0;
-  border-radius: 0;
-  padding: var(--space-8) var(--space-4);
-  grid-template-columns: 30px minmax(0, 1fr) auto 16px;
+  padding: var(--space-8) var(--space-12);
+}
+.pf .topic-link > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .pf .topic-link :is(strong, small) {
   display: block;
 }
-.pf .topic-icon {
+.pf .topic-link .due-count {
+  white-space: nowrap;
+}
+.pf .page-title .topic-icon {
   display: grid;
   place-items: center;
   flex: none;
-  width: 29px;
-  height: 29px;
+  width: 42px;
+  height: 42px;
   border-radius: 7px;
   background: var(--sidebar);
   color: var(--muted);
-}
-.pf .topic-available {
-  color: var(--accent-text);
 }
 .pf .page-title {
   display: flex;
   align-items: center;
   gap: var(--space-12);
   min-width: 0;
-}
-.pf .page-title .topic-icon {
-  width: 42px;
-  height: 42px;
 }
 .pf .study-summary {
   display: grid;

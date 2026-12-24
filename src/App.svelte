@@ -1141,7 +1141,7 @@
           <div class="toolbar">
             <h1 class="page-title" id={libraryTitle} tabindex="-1">
               {#if overview}
-                <span class="language-mark">{@render flag(language)}</span>
+                {@render flag(language)}
               {:else if topic}
                 <span class="topic-icon"><Icon name="deck" /></span>
               {/if}
@@ -1282,7 +1282,7 @@
             {/if}
             <section class="panel-section" aria-label="Topics">
               <div class="toolbar">
-                <h2>Topics</h2>
+                <h2>Topics <small>{number.format(languageDecks.length)}</small></h2>
                 <div class="actions">
                   {#if languageDecks.length > 5}
                     <button
@@ -1290,18 +1290,11 @@
                       aria-expanded={topicsExpanded}
                       onclick={() => (topicsExpanded = !topicsExpanded)}
                     >
-                      {topicsExpanded
-                        ? "Show less"
-                        : `See all (${number.format(languageDecks.length)})`}
+                      {topicsExpanded ? "Show less" : "See all"}
                     </button>
                   {/if}
                   {#if language}
-                    <button
-                      class="quiet icon"
-                      aria-label="Add topic"
-                      {@attach iconTooltip}
-                      onclick={newDeck}
-                    >
+                    <button class="quiet icon" aria-label="Add topic" onclick={newDeck}>
                       <Icon name="add" />
                     </button>
                   {/if}
@@ -1312,23 +1305,16 @@
                   {#snippet topicRows(decks: Deck[])}
                     {#each decks as d (d.id)}
                       {const count = $derived(lib?.study.get(d.id)?.cardCount ?? 0)}
-                      {const available = $derived(queues.get({ deckId: d.id }).all.length)}
+                      {const due = $derived(queues.get({ deckId: d.id }).due.length)}
                       <div class="topic-row" role="listitem">
                         <button class="quiet topic-link" onclick={() => openDeck(d)}>
-                          <span class="topic-icon"><Icon name="deck" /></span>
                           <span>
                             <strong>{d.name}</strong>
                             <small>{wordCount(count)}</small>
                           </span>
-                          <small
-                            class="topic-available"
-                            title={available
-                              ? `${number.format(available)} available to study`
-                              : undefined}
-                          >
-                            {available ? number.format(available) : ""}
-                          </small>
-                          <Icon name="chevron" />
+                          {#if due}
+                            <small class="due-count">{number.format(due)} to practice</small>
+                          {/if}
                         </button>
                       </div>
                     {/each}
