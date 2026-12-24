@@ -313,7 +313,15 @@ try {
     await page.locator(".daily-entry").getByRole("button", { name, exact: true }).click();
     await heading(name);
   };
-  const addLanguage = () => button("Add language").filter({ visible: true }).click();
+  const homeAddLanguage = page
+    .getByRole("region", { name: "My languages" })
+    .getByRole("button", { name: "Add language" });
+  const addLanguage = () =>
+    page
+      .getByRole("navigation", { name: "Navigation" })
+      .getByRole("button", { name: "Add language" })
+      .filter({ visible: true })
+      .click();
   const resizePane = (width) =>
     host.evaluate((el, width) => (el.style.width = `${width}px`), width);
   const dark = (enabled) =>
@@ -537,11 +545,12 @@ try {
   await checkHeatmap();
   await scrollToOldest();
 
-  // Catalog works from compact navigation and won't add a language twice.
-  await touchSize(button("Add language").filter({ visible: true }));
-  await addLanguage();
+  // Home opens the catalog even at widths where the sidebar is hidden.
+  await touchSize(homeAddLanguage);
+  await homeAddLanguage.click();
   await heading("Add language");
   const languageSearch = page.getByRole("searchbox", { name: "Search languages" });
+  assert(await languageSearch.evaluate((el) => el === el.ownerDocument.activeElement));
   assert.deepEqual(await page.locator(".catalog-row strong").allTextContents(), [
     "Arabic",
     "Chinese",

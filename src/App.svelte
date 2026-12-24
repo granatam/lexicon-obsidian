@@ -68,6 +68,7 @@
   let { app, chatGPT, service, studyPreferences, target }: Props = $props();
   const libraryTitle = $props.id();
   const sidebarId = `${libraryTitle}-sidebar`;
+  const myLanguagesTitle = `${libraryTitle}-languages`;
   const browseOptionsId = `${libraryTitle}-options`;
   const topicWordsId = `${libraryTitle}-words`;
   const sections = {
@@ -339,6 +340,10 @@
     if (destination === "catalog") catalogQuery = "";
     if (destination === "settings") readStudyDefaults();
     list();
+  }
+  function openLanguageCatalog() {
+    navigate("catalog");
+    focus(".catalog-search");
   }
   function readStudyDefaults() {
     if (savingDefaults) return;
@@ -1130,10 +1135,7 @@
                 aria-label="Add language"
                 {@attach iconTooltip}
                 aria-current={section === "catalog" ? "page" : undefined}
-                onclick={() => {
-                  navigate("catalog");
-                  focus(".catalog-search");
-                }}
+                onclick={openLanguageCatalog}
               >
                 <Icon name="add" />
               </button>
@@ -1268,8 +1270,18 @@
         {/if}
         {#if section === "home"}
           <div class="home page-grid">
-            <section class="panel-section study-queue">
-              <h2>My languages</h2>
+            <section class="panel-section" aria-labelledby={myLanguagesTitle}>
+              <div class="actions">
+                <h2 id={myLanguagesTitle}>My languages</h2>
+                <button
+                  class="quiet icon"
+                  aria-label="Add language"
+                  {@attach iconTooltip}
+                  onclick={openLanguageCatalog}
+                >
+                  <Icon name="add" />
+                </button>
+              </div>
               <ul class="plain-list" role="list">
                 {#each languages as code (code)}
                   {const summary = $derived(queues.get({ language: code }))}
