@@ -356,7 +356,6 @@
   height: 20px;
 }
 .pf .due-count,
-.pf .topic-see-all,
 .pf .activity-streak svg {
   color: var(--accent-text);
 }
@@ -587,9 +586,7 @@
   padding: 0;
   list-style: none;
 }
-.pf .plain-list li + li,
-.pf .topic-row + .topic-row,
-.pf .disclosure .topic-row:first-child {
+.pf .plain-list > li + li {
   border-block-start: 1px solid var(--line);
 }
 .pf button.list-row-link {
@@ -629,9 +626,13 @@
 .pf .topic-link .due-count {
   white-space: nowrap;
 }
-.pf .language-overview h2 small {
+.pf .topics-heading small {
   margin-inline-start: var(--space-4);
   font-weight: 400;
+}
+.pf button.topic-see-all {
+  justify-self: start;
+  color: var(--accent-text);
 }
 .pf .page-title .topic-icon {
   display: grid;

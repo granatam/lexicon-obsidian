@@ -671,50 +671,40 @@ try {
   await addWord("el queso", "cheese");
   for (const name of ["Animals", "Colors", "Directions", "Numbers", "Travel"]) {
     await button("Spanish").click();
+    if (name === "Travel") {
+      assert.equal(await page.locator(".topic-link").count(), 5);
+      assert.equal(await button("See all topics").count(), 0);
+    }
     await addTopic(name);
   }
   await button("Spanish").click();
-  async function checkListMotion(toggle, selector) {
-    await page.emulateMedia({ reducedMotion: "no-preference" });
-    for (const opening of [true, false]) {
-      const state = await toggle.evaluate(async (button, selector) => {
-        const panel = document.querySelector(selector);
-        const before = panel.offsetHeight;
-        button.click();
-        await new Promise(requestAnimationFrame);
-        const motion = panel
-          .getAnimations()
-          .find((a) => a.transitionProperty === "grid-template-rows");
-        motion.pause();
-        motion.currentTime = motion.effect.getTiming().duration / 2;
-        const middle = panel.offsetHeight;
-        motion.finish();
-        return { before, middle, after: panel.offsetHeight, inert: panel.inert };
-      }, selector);
-      const { before, middle, after, inert } = state;
-      assert.equal(inert, !opening);
-      assert.equal(opening ? before : after, 0);
-      const fullHeight = Math.max(before, after);
-      assert(fullHeight > 0);
-      assert(
-        Math.abs(middle - fullHeight / 2) <= 1,
-        `${selector} ${opening ? "opening" : "closing"} should be half-height halfway through`,
-      );
-    }
-    await page.emulateMedia({ reducedMotion: "reduce" });
-  }
-  await checkListMotion(page.locator(".topic-see-all"), ".plain-list .disclosure");
   await heading("Topics 6");
   await checkStudySummary("0", "2", 0, "0 of 2 words introduced");
   assert.equal(await spanishSidebarButton.count(), 1);
   assert.equal(await spanishSidebarCount.count(), 0);
-  assert.equal(await button("Add topic").getAttribute("data-host-tooltip"), null);
+  const topics = page.getByRole("region", { name: "Topics 6", exact: true });
+  assert.equal(await topics.getAttribute("aria-label"), null);
+  assert.deepEqual(
+    await topics
+      .locator(".toolbar button")
+      .evaluateAll((buttons) => buttons.map((el) => el.getAttribute("aria-label"))),
+    ["Add topic"],
+  );
+  const topicList = topics.getByRole("list");
+  assert.equal(await topicList.getByRole("listitem").count(), 5);
   const foodTopic = page.locator(".topic-link").filter({ hasText: "Food & drinks" });
   assert.equal(await foodTopic.innerText(), "Food & drinks\n2 words");
-  await button("See all").click();
+  const seeAllTopics = button("See all topics");
+  const listBounds = await topicList.boundingBox();
+  assert((await seeAllTopics.boundingBox()).y >= listBounds.y + listBounds.height);
+  await seeAllTopics.press("Enter");
+  assert.equal(await seeAllTopics.count(), 0);
+  assert.equal(await topicList.getByRole("listitem").count(), 6);
+  const travelTopic = topicList.getByRole("button", { name: "Travel 0 words", exact: true });
+  assert(await travelTopic.evaluate((el) => el === document.activeElement));
   await measure("topics");
-  assert.equal(await page.locator(".topic-link").count(), 6);
-  await button("Show less").click();
+  await openLanguage("Spanish");
+  assert.equal(await topicList.getByRole("listitem").count(), 5);
   await measure("language");
   await home();
   assert.equal(await button("Import words").count(), 0);

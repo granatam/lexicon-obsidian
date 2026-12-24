@@ -35,7 +35,6 @@
   import VocabularyList from "./VocabularyList.svelte";
   import SearchModal from "./SearchModal.svelte";
   import LanguagePicker from "./LanguagePicker.svelte";
-  import Disclosure from "./Disclosure.svelte";
   import ContextMenu from "./ContextMenu.svelte";
   import { anchored } from "./popover";
   import Dialog from "./Dialog.svelte";
@@ -80,6 +79,9 @@
   const libraryTitle = $props.id();
   const sidebarId = `${libraryTitle}-sidebar`;
   const myLanguagesTitle = `${libraryTitle}-languages`;
+  const topicsTitle = `${libraryTitle}-topics`;
+  const topicListId = `${libraryTitle}-topic-list`;
+  const topicPreviewSize = 5;
   const browseOptionsId = `${libraryTitle}-options`;
   const sections = {
     home: "Home",
@@ -374,6 +376,10 @@
   }
   function openDeck(deck: Deck) {
     openLanguage(deck.language ?? unassigned, deck.id);
+  }
+  function showAllTopics() {
+    topicsExpanded = true;
+    focus(`#${topicListId} > li:nth-child(${topicPreviewSize + 1}) > button`);
   }
   function openSearch(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
     browsePanel = undefined;
@@ -1257,52 +1263,44 @@
               </p>
             {/if}
             {@render studySummary(lib, overview, { language }, languageName(language), "Study all")}
-            <section class="panel-section" aria-label="Topics">
+            <section class="panel-section" aria-labelledby={topicsTitle}>
               <div class="toolbar">
-                <h2>Topics <small>{number.format(languageDecks.length)}</small></h2>
-                <div class="actions">
-                  {#if languageDecks.length > 5}
-                    <button
-                      class="quiet topic-see-all"
-                      aria-expanded={topicsExpanded}
-                      onclick={() => (topicsExpanded = !topicsExpanded)}
-                    >
-                      {topicsExpanded ? "Show less" : "See all"}
-                    </button>
-                  {/if}
-                  {#if language}
-                    <button class="quiet icon" aria-label="Add topic" onclick={newDeck}>
-                      <Icon name="add" />
-                    </button>
-                  {/if}
-                </div>
+                <h2 id={topicsTitle} class="topics-heading">
+                  Topics <small>{number.format(languageDecks.length)}</small>
+                </h2>
+                {#if language}
+                  <button class="quiet icon" aria-label="Add topic" onclick={newDeck}>
+                    <Icon name="add" />
+                  </button>
+                {/if}
               </div>
               {#if languageDecks.length}
-                <div class="plain-list" role="list">
-                  {#snippet topicRows(decks: Deck[])}
-                    {#each decks as d (d.id)}
-                      {const count = $derived(lib?.study.get(d.id)?.cardCount ?? 0)}
-                      {const due = $derived(queues.get({ deckId: d.id }).due.length)}
-                      <div class="topic-row" role="listitem">
-                        <button class="quiet list-row-link topic-link" onclick={() => openDeck(d)}>
-                          <span class="list-row-label">
-                            <strong>{d.name}</strong>
-                            <small>{wordCount(count)}</small>
-                          </span>
-                          {#if due}
-                            <small class="due-count">{number.format(due)} to practice</small>
-                          {/if}
-                        </button>
-                      </div>
-                    {/each}
-                  {/snippet}
-                  {@render topicRows(languageDecks.slice(0, 5))}
-                  {#if languageDecks.length > 5}
-                    <Disclosure expanded={topicsExpanded}>
-                      {@render topicRows(languageDecks.slice(5))}
-                    </Disclosure>
-                  {/if}
-                </div>
+                <ul id={topicListId} class="plain-list" role="list">
+                  {#each topicsExpanded ? languageDecks : languageDecks.slice(0, topicPreviewSize) as d (d.id)}
+                    {const count = $derived(lib?.study.get(d.id)?.cardCount ?? 0)}
+                    {const due = $derived(queues.get({ deckId: d.id }).due.length)}
+                    <li>
+                      <button class="quiet list-row-link topic-link" onclick={() => openDeck(d)}>
+                        <span class="list-row-label">
+                          <strong>{d.name}</strong>
+                          <small>{wordCount(count)}</small>
+                        </span>
+                        {#if due > 0}
+                          <small class="due-count">{number.format(due)} to practice</small>
+                        {/if}
+                      </button>
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
+              {#if !topicsExpanded && languageDecks.length > topicPreviewSize}
+                <button
+                  class="quiet topic-see-all"
+                  aria-controls={topicListId}
+                  onclick={showAllTopics}
+                >
+                  See all topics
+                </button>
               {/if}
             </section>
             <ActivityHeatmap
