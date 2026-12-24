@@ -89,6 +89,13 @@
     }
     const content = mount(DialogContent, { target: modal.contentEl, props: { children: Body } });
     modal.modalEl.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        const popover = modal.contentEl.querySelector<HTMLElement>('[popover="auto"]');
+        if (popover?.hidePopover && popover.matches(":popover-open")) {
+          event.preventDefault();
+          popover.hidePopover();
+        }
+      }
       if (event.key !== "Tab") return;
       const stops = Array.from(
         modal.modalEl.querySelectorAll<HTMLElement>(

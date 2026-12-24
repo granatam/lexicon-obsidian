@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { loadPdfJs } from "obsidian";
+  import { loadPdfJs, type App } from "obsidian";
   import { tick, untrack } from "svelte";
   import type { Deck } from "../codec";
   import { activeCards, type Library } from "../library";
+  import { translationLanguages } from "../languages";
   import { meaningLimit } from "../meanings";
   import {
     cleanCard,
@@ -21,6 +22,7 @@
   import Icon from "../Icon.svelte";
 
   let {
+    app,
     provider,
     lib,
     language,
@@ -33,10 +35,11 @@
     saving,
     dirty = $bindable(false),
   }: {
+    app: App;
     provider: VocabularyProvider;
     lib: Library;
     language: string;
-    languageName: (code: string) => string;
+    languageName: string;
     defaultTranslation: (topic?: Deck) => string;
     createTopic: (name: string, language: string) => Promise<string | undefined>;
     persist: (cards: ConfirmedCard[]) => Promise<ImportResult | undefined>;
@@ -54,12 +57,27 @@
     failure?: string;
   };
   const pageSize = 10;
+  const translationKey = "lexicon:import-translation-language";
+  const importId = $props.id();
+  const requirementsId = `${importId}-requirements`;
+  const translationId = `${importId}-translation`;
   let topics = $derived(lib.decks.filter((d) => d.language === language));
   let topicIds = $derived(new Set(topics.map(({ id }) => id)));
   let mode = $state<"automatic" | "manual">("automatic");
   let topicId = $state("");
   let topic = $derived(topics.find((d) => d.id === topicId));
-  let translationLanguage = $state(untrack(() => defaultTranslation()));
+  let preferredTranslation = $state(
+    untrack(() => {
+      const saved: unknown = app.loadLocalStorage(translationKey);
+      return translationLanguages.find(({ code }) => code === saved)?.code;
+    }),
+  );
+  let defaultLocale = $derived(defaultTranslation(mode === "manual" ? topic : undefined));
+  let translationLanguage = $derived(
+    preferredTranslation ??
+      translationLanguages.find(({ code }) => code === defaultLocale.split("-")[0])?.code ??
+      "en",
+  );
   let creating = $state(false);
   let name = $state("");
   let suggestMissing = $state(false);
@@ -127,11 +145,6 @@
     }
   }
 
-  function changeTopic(id: string) {
-    topicId = id;
-    translationLanguage = defaultTranslation(topic);
-  }
-
   async function startTopic() {
     creating = true;
     await focusTitle();
@@ -148,7 +161,7 @@
     if (saving || !name.trim()) return;
     const id = await createTopic(name, language);
     if (id) {
-      if (!total) changeTopic(id);
+      if (!total) topicId = id;
       await finishTopic();
     }
   }
@@ -179,7 +192,7 @@
     const candidates = mode === "automatic" ? topics : [];
     const options = {
       language: manualTopic?.studyLanguage ?? language,
-      translationLanguage: translationLanguage.trim(),
+      translationLanguage,
       suggestMissing,
       topicNames: candidates.length ? candidates.map(({ name }) => name) : undefined,
     };
@@ -236,13 +249,7 @@
 <div class="meaning-fields ai-import">
   {#if creating}
     <h3 tabindex="-1" bind:this={title}>New topic</h3>
-    <NewTopic
-      bind:name
-      language={languageName(language)}
-      {saving}
-      cancel={finishTopic}
-      create={addTopic}
-    />
+    <NewTopic bind:name language={languageName} {saving} cancel={finishTopic} create={addTopic} />
   {:else if finished}
     <h3 tabindex="-1" bind:this={title}>Import complete</h3>
     <p role="status">
@@ -272,7 +279,6 @@
     </div>
   {:else if total}
     <h3 class="ai-review-title" tabindex="-1" bind:this={title}>Review extracted cards</h3>
-    <p>{languageName(language)}</p>
     <p role="status">{total} extracted · {selection.length} selected</p>
     <p class="caption">
       Check spelling and translations. Select all skips duplicates and incomplete cards. Select a
@@ -441,20 +447,6 @@
     <p role="status">{progress}</p>
     <button onclick={cancel}>Cancel extraction</button>
   {:else}
-    <p>{languageName(language)}</p>
-    <p>Turn vocabulary lists, photos and notes into cards you can edit before saving.</p>
-    <div class="actions import-modes" role="group" aria-label="Topic assignment">
-      <button
-        disabled={saving}
-        aria-pressed={mode === "automatic"}
-        onclick={() => (mode = "automatic")}
-      >
-        <Icon name="sparkles" /> Assign topics with AI
-      </button>
-      <button disabled={saving} aria-pressed={mode === "manual"} onclick={() => (mode = "manual")}>
-        <Icon name="folder" /> Choose topic manually
-      </button>
-    </div>
     <input
       hidden
       type="file"
@@ -476,50 +468,89 @@
         choose(e.dataTransfer?.files ?? null);
       }}
     >
-      {file ? "Choose another file" : "Choose a file or drop it here"}
+      <Icon name="file-up" />
+      <strong>{file ? "Choose another file" : "Choose a file or drop it here"}</strong>
+      <small>JPG, PNG, PDF or TXT</small>
     </button>
-    <small>{sourceLimits}</small>
-    {#if file}<p>{file.name} · {Math.ceil(file.size / 1024)} KiB</p>{/if}
-    {#if mode === "manual"}
-      <label class="field">
-        Target topic
-        <select value={topic?.id ?? ""} onchange={(e) => changeTopic(e.currentTarget.value)}>
-          {@render topicOptions()}
-        </select>
-      </label>
-      <div class="actions">
-        <button class="quiet" disabled={saving} bind:this={addTopicButton} onclick={startTopic}>
-          + Add topic
-        </button>
+    {#if file}<p class="caption import-filename">
+        {file.name} · {Math.ceil(file.size / 1024)} KiB
+      </p>{/if}
+    <button class="quiet file-requirements-trigger" popovertarget={requirementsId}>
+      File requirements
+    </button>
+    <div class="file-requirements" id={requirementsId} popover="auto">
+      <h3>File requirements</h3>
+      <p>Choose one non-empty file. {sourceLimits}.</p>
+      <p>
+        Photos must be 25 megapixels or less. PDFs must be unlocked. Export Goodnotes pages as PDF
+        or images, and convert HEIC or HEIF photos to JPG or PNG.
+      </p>
+      <div class="actions editor-footer">
+        <button popovertarget={requirementsId} popovertargetaction="hide">Done</button>
       </div>
-    {/if}
-    <label class="field">
-      Translation language
-      <input maxlength="128" bind:value={translationLanguage} />
-    </label>
-    <label class="delete-confirmation">
-      <input type="checkbox" bind:checked={suggestMissing} />Suggest missing translations with AI
-    </label>
-    <p class="caption">
-      Extract vocabulary sends the selected file or its pages and your language choices to ChatGPT
-      using your configured model and plan.
-      {#if mode === "automatic" && topics.length}
-        It also sends existing topic names so ChatGPT can suggest destinations. You can change each
-        assignment before importing.
-      {:else if mode === "automatic"}
-        This language has no topics yet. You can create one in the preview.
+    </div>
+    <fieldset class="import-options" disabled={saving}>
+      <legend>Organize words</legend>
+      <label class="import-option">
+        <input type="radio" name={`${importId}-topic`} bind:group={mode} value="automatic" />
+        <Icon name="sparkles" /> Automatically assign topics
+      </label>
+      <label class="import-option">
+        <input type="radio" name={`${importId}-topic`} bind:group={mode} value="manual" />
+        <Icon name="folder" /> Choose a topic
+      </label>
+      {#if mode === "manual"}
+        <label class="field">
+          Target topic
+          <select bind:value={topicId}>
+            {@render topicOptions()}
+          </select>
+        </label>
+        <div class="actions">
+          <button class="quiet" bind:this={addTopicButton} onclick={startTopic}>+ Add topic</button>
+        </div>
+      {:else if !topics.length}
+        <p class="caption">No topics yet. You can create one in the preview.</p>
       {/if}
-      Only send content you have permission to share.
+    </fieldset>
+    <fieldset class="import-options" disabled={saving}>
+      <legend>Translation</legend>
+      <div class="field">
+        <label for={translationId}>Translation language</label>
+        <select
+          id={translationId}
+          value={translationLanguage}
+          onchange={(e) => {
+            preferredTranslation = e.currentTarget.value;
+            app.saveLocalStorage(translationKey, preferredTranslation);
+          }}
+        >
+          {#each translationLanguages as { code, name, flag } (code)}
+            <option value={code}>{flag} {name}</option>
+          {/each}
+        </select>
+      </div>
+      <label class="import-option">
+        <input type="checkbox" bind:checked={suggestMissing} /> Fill in missing translations
+      </label>
+    </fieldset>
+    <p class="caption">
+      The file or its pages and language settings go to your configured ChatGPT model using your
+      plan.
+      {#if mode === "automatic" && topics.length}
+        Automatic assignment also shares existing topic names.
+      {/if}
+      Only share content you have permission to send.
     </p>
     {#if notice}<p role="alert">{notice}</p>{/if}
-    <div class="actions">
+    <div class="actions editor-footer">
       <button onclick={close}>Cancel</button>
       <button
         class="primary"
-        disabled={saving || !file || (mode === "manual" && !topic) || !translationLanguage.trim()}
+        disabled={saving || !file || (mode === "manual" && !topic)}
         onclick={extract}
       >
-        Extract vocabulary
+        Extract words
       </button>
     </div>
   {/if}

@@ -1466,8 +1466,22 @@ try {
   await openLanguage("English");
   const beforeImport = await markdown("Flashcards/Cards/");
   await button("Import words").click();
-  await heading("Import words");
-  assert.equal(await button("Assign topics with AI").getAttribute("aria-pressed"), "true");
+  const importDialog = page.getByRole("dialog", { name: "Import words" });
+  assert.match(await importDialog.locator(".import-language").innerText(), /🇬🇧\s+English/);
+  const automatic = importDialog.getByRole("radio", { name: "Automatically assign topics" });
+  const manual = importDialog.getByRole("radio", { name: "Choose a topic" });
+  const targetTopic = importDialog.getByLabel("Target topic");
+  const translationLanguage = importDialog.getByLabel("Translation language");
+  assert(await automatic.isChecked());
+  assert.equal(await targetTopic.count(), 0);
+  await button("File requirements").press("Enter");
+  await heading("File requirements");
+  await text(/25 megapixels/);
+  await page.keyboard.press("Escape");
+  await importDialog
+    .getByRole("heading", { name: "File requirements" })
+    .waitFor({ state: "hidden" });
+  await translationLanguage.selectOption({ label: "🇪🇸 Spanish" });
   const chooseFile = page.locator(".ai-import input[type=file]");
   await chooseFile.setInputFiles({
     name: "notes.txt",
@@ -1476,19 +1490,21 @@ try {
       "cab taxi\nfare tarifa\nplatform andén\nreturn\nlost\nstop 0 stop 1 stop 2 stop 3 stop 4 stop 5 parada",
     ),
   });
-  await page.getByLabel("Suggest missing translations with AI").check();
+  await page.getByLabel("Fill in missing translations").check();
   await narrowDialog("import-source");
   await page.evaluate(() => {
     window.pauseAI = new Promise((resolve) => (window.releaseAI = resolve));
   });
-  await button("Extract vocabulary").click();
+  await button("Extract words").click();
   await button("Cancel extraction").click();
   await page.evaluate(() => window.releaseAI());
   await text("Extraction cancelled.");
-  await button("Extract vocabulary").click();
+  await button("Extract words").click();
   await heading("Review extracted cards");
   const automaticRequest = await page.evaluate(() => window.importRequests.at(-1));
   assert.equal(automaticRequest.language, "en");
+  assert.equal(automaticRequest.translationLanguage, "es");
+  assert.equal(automaticRequest.suggestMissing, true);
   assert.deepEqual(automaticRequest.topicNames.sort(), ["Travel phrases", "Travel references"]);
   await text("12 extracted · 7 selected");
   await text("Possible duplicate · In vocabulary");
@@ -1538,14 +1554,15 @@ try {
   );
   await openLanguage("English");
   await button("Import words").click();
-  await button("Choose topic manually").click();
+  assert.equal(await translationLanguage.inputValue(), "es");
+  await automatic.press("ArrowDown");
+  assert(await manual.isChecked());
+  assert(await targetTopic.isVisible());
   await button("+ Add topic").click();
   await page.getByLabel("Topic name").fill("Imported on the road");
   await button("Create topic").click();
-  assert.equal(
-    await page.getByLabel("Target topic").locator("option:checked").innerText(),
-    "Imported on the road",
-  );
+  assert.equal(await targetTopic.locator("option:checked").innerText(), "Imported on the road");
+  assert.equal(await translationLanguage.inputValue(), "es");
   await page.evaluate(async () => {
     window.invalidAI = true;
     const canvas = document.createElement("canvas");
@@ -1556,13 +1573,14 @@ try {
       .querySelector(".import-source")
       .dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true }));
   });
-  await button("Extract vocabulary").click();
+  await button("Extract words").click();
   await text("ChatGPT returned incomplete or invalid vocabulary. Try a smaller source.");
   await page.evaluate(() => (window.invalidAI = false));
-  await button("Extract vocabulary").click();
+  await button("Extract words").click();
   await heading("Review extracted cards");
   const manualRequest = await page.evaluate(() => window.importRequests.at(-1));
   assert.equal("topicNames" in manualRequest, false);
+  assert.equal(manualRequest.translationLanguage, "es");
   assert.deepEqual(
     [...new Set(await page.locator(".ai-import select option:checked").allTextContents())],
     ["Imported on the road"],

@@ -116,7 +116,7 @@
 /* Controls and interaction states */
 :is(.pf-host, .lexicon-dialog)
   .pf
-  :is(button, input:not(:where([type="checkbox"])), textarea, select) {
+  :is(button, input:not(:where([type="checkbox"], [type="radio"])), textarea, select) {
   font: inherit;
   color: inherit;
   border: 1px solid var(--line);
@@ -125,7 +125,9 @@
   min-width: 0;
   max-width: 100%;
 }
-:is(.pf-host, .lexicon-dialog) .pf :is(input:not(:where([type="checkbox"])), textarea, select) {
+:is(.pf-host, .lexicon-dialog)
+  .pf
+  :is(input:not(:where([type="checkbox"], [type="radio"])), textarea, select) {
   font-size: max(1em, var(--font-ui-small, 14px));
   font-weight: 400;
   height: auto;
@@ -715,7 +717,7 @@
   gap: var(--space-4);
   padding-inline: var(--space-4);
 }
-.pf :is(.generate-words, .import-words, .import-modes) svg {
+.pf :is(.generate-words, .import-words) svg {
   color: var(--accent-text);
 }
 .pf .dictionary-tools {
@@ -1237,7 +1239,7 @@
 .lexicon-dialog .lexicon-dialog-close:focus-visible {
   outline: 2px solid var(--text-accent, Highlight);
 }
-.lexicon-dialog .pf input[type="checkbox"] {
+.lexicon-dialog .pf input:is([type="checkbox"], [type="radio"]) {
   appearance: auto;
   accent-color: var(--primary-fill);
 }
@@ -1397,15 +1399,71 @@
   padding: 0;
   list-style: none;
 }
-.pf .ai-import .import-source {
-  border: 1px dashed var(--accent);
-  background: var(--accent-tint);
-  min-height: 76px;
-  white-space: normal;
+.pf .import-language {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  color: var(--muted);
 }
-.pf .import-modes button[aria-pressed="true"] {
-  background: var(--nav-active);
-  border-color: var(--accent);
+.pf .ai-import .import-source {
+  flex-direction: column;
+  gap: var(--space-4);
+  border-style: dashed;
+  background: var(--sidebar);
+  padding: var(--space-12);
+}
+.pf .ai-import .import-source:hover {
+  background: var(--hover);
+}
+.pf .import-filename {
+  overflow-wrap: anywhere;
+}
+.pf .ai-import .file-requirements-trigger {
+  justify-self: start;
+  padding-inline: var(--space-4);
+  color: var(--accent-text);
+}
+.pf .file-requirements {
+  box-sizing: border-box;
+  width: min(24rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  overflow: auto;
+  margin: auto;
+  padding: var(--space-16);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--raised-shadow);
+}
+.pf .file-requirements:popover-open,
+.pf .import-options {
+  display: grid;
+  gap: var(--space-8);
+}
+.pf .import-options {
+  margin: var(--space-4) 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.pf .import-options legend {
+  margin-bottom: var(--space-4);
+  padding: 0;
+  font-weight: var(--weight-heading);
+}
+.pf .import-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--control);
+}
+.pf .import-option input {
+  flex: none;
+  margin: 0;
+}
+.pf .import-option svg {
+  color: var(--muted);
 }
 .pf .ai-import .import-warning {
   color: var(--caution);

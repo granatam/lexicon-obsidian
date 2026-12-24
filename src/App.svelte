@@ -1654,13 +1654,15 @@
         </div>
       {:else if dialog.kind === "import"}
         {const importLanguage = $derived(dialog.language)}
+        <p class="import-language">{@render flag(importLanguage)} {languageName(importLanguage)}</p>
         {#if aiConnected && chatGPT.provider}
           {#if blocked}<button disabled={reloading} onclick={reload}>Reload library</button>{/if}
           <AiImport
+            {app}
             provider={chatGPT.provider}
             {lib}
             language={importLanguage}
-            {languageName}
+            languageName={languageName(importLanguage)}
             {defaultTranslation}
             {createTopic}
             persist={(cards) => save(() => service.importCards(importLanguage, cards))}
