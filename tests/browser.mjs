@@ -1238,7 +1238,7 @@ try {
     window.pauseProfileRead = undefined;
   });
   await heading("Home");
-  await button("Settings").filter({ visible: true }).click();
+  await button("Settings").filter({ visible: true }).press("Enter");
   const newDefault = page.getByRole("spinbutton", { name: "New words per topic per day" });
   const practiceDefault = page.getByRole("spinbutton", {
     name: "Practice answers per topic per day",
