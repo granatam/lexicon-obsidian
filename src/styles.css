@@ -1292,7 +1292,7 @@
 .pf.dialog-body form > .field {
   width: 100%;
 }
-.lexicon-dialog .modal:has(.word-editor, .ai-review-title) {
+.lexicon-dialog .modal:has(.word-editor, .ai-review-title, .word-ai-connection) {
   width: min(510px, calc(100% - 24px));
 }
 .pf .word-editor {
@@ -1302,9 +1302,7 @@
 }
 .lexicon-dialog .pf .word-editor textarea {
   field-sizing: content;
-  min-height: max(36px, var(--control));
-  padding: 6px 10px;
-  resize: vertical;
+  line-height: 1.4;
 }
 .pf .editor-footer {
   width: 100%;
@@ -1313,9 +1311,6 @@
   background: var(--surface);
   padding-block: var(--space-8);
   z-index: 1;
-}
-.pf .editor-footer .delete-link {
-  margin-inline-end: auto;
 }
 .pf .editor button.delete-link {
   color: var(--error);
@@ -1328,6 +1323,9 @@
 .pf .word-editor .quiet {
   padding-inline: var(--space-4);
 }
+.pf .word-actions {
+  flex-wrap: nowrap;
+}
 .pf .word-editor .meaning-fields.single-meaning {
   border: 0;
   padding: 0;
@@ -1339,9 +1337,25 @@
   border-top: 1px solid var(--line);
   padding-top: var(--space-8);
 }
-.pf .word-editor summary {
+.pf .word-options {
+  border-top: 1px solid var(--line);
+}
+.pf .word-options > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--control);
   cursor: pointer;
-  padding-block: 6px;
+  list-style: none;
+}
+.pf .word-options > summary::-webkit-details-marker {
+  display: none;
+}
+.pf .word-options[open] > summary > svg {
+  transform: rotate(90deg);
+}
+.pf .word-options > .meaning-fields {
+  padding-block-start: var(--space-8);
 }
 .pf .examples summary small {
   float: inline-end;

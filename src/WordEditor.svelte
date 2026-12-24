@@ -15,7 +15,9 @@
   import { autocomplete } from "./ai/generation";
   import { vocabularyRequest } from "./ai/vocabulary-request";
   import AiSettings from "./ai/AiSettings.svelte";
-  import MeaningFields from "./ai/MeaningFields.svelte";
+  import MeaningTranslations from "./ai/MeaningTranslations.svelte";
+  import MeaningExamples from "./ai/MeaningExamples.svelte";
+  import MeaningDetails from "./ai/MeaningDetails.svelte";
   import SuggestionReview from "./ai/SuggestionReview.svelte";
   import TranslationLanguage from "./ai/TranslationLanguage.svelte";
   import Icon from "./Icon.svelte";
@@ -61,7 +63,18 @@
   );
   const original = JSON.stringify(draft);
   const studyLanguage = $derived(topic?.studyLanguage ?? language);
+  const hasExamples = () =>
+    !!(
+      draft.hint.trim() ||
+      draft.exampleTranslation.trim() ||
+      draft.meanings.some((m) => m.examples.some((example) => example.trim()))
+    );
+  const hasDetails = () => draft.meanings.some((m) => m.context?.trim() || m.level);
+  let examplesOpen = $state(untrack(hasExamples));
+  let detailsOpen = $state(untrack(hasDetails));
   let reviewTitle = $state<HTMLElement>();
+  let connectTitle = $state<HTMLElement>();
+  let fillButton = $state<HTMLButtonElement>();
   export function hasChanges() {
     return !!aiReview || JSON.stringify(draft) !== original;
   }
@@ -81,6 +94,8 @@
   async function generateAutocomplete() {
     if (!aiConnected || !language) {
       connectPanel = true;
+      await tick();
+      connectTitle?.focus();
       return;
     }
     const { provider } = chatGPT;
@@ -107,6 +122,13 @@
       await tick();
       reviewTitle?.focus();
     }
+  }
+  async function returnToDraft() {
+    connectPanel = false;
+    aiReview = undefined;
+    aiError = "";
+    await tick();
+    fillButton?.focus();
   }
   function saveSuggestions(selected: Suggestion[]) {
     // Validate the entire selection before applying any changes to the draft.
@@ -149,8 +171,9 @@
         draft.exampleTranslation = first.exampleTranslation ?? "";
     }
     draft.meanings = meanings;
-    aiReview = undefined;
-    aiError = "";
+    examplesOpen ||= hasExamples();
+    detailsOpen ||= hasDetails();
+    void returnToDraft();
     aiNotice = "Suggestions applied to draft. Review before saving.";
   }
 </script>
@@ -173,27 +196,23 @@
       chooseWord={!draft.front.trim()}
       disabled={busy}
       saving={busy}
-      onCancel={() => {
-        aiReview = undefined;
-        aiError = "";
-      }}
+      onCancel={returnToDraft}
       onConfirm={saveSuggestions}
     />
-  {:else}
-    {#if connectPanel}
-      {#if !language}<p>AI suggestions are unavailable for unassigned topics.</p>
-      {:else}
-        <AiSettings
-          provider={chatGPT.provider}
-          reason={chatGPT.reason}
-          changed={(value) => (aiConnected = value)}
-          welcome={() =>
-            (aiNotice =
-              "You’re using your ChatGPT plan or available credits. Manage usage in ChatGPT settings.")}
-        />
-      {/if}
-      <button class="quiet" onclick={() => (connectPanel = false)}>Back to draft</button>
+  {:else if connectPanel}
+    <h3 bind:this={connectTitle} class="word-ai-connection" tabindex="-1">Fill with AI</h3>
+    {#if !language}
+      <p>AI suggestions are unavailable for unassigned topics.</p>
+    {:else}
+      <AiSettings
+        provider={chatGPT.provider}
+        reason={chatGPT.reason}
+        changed={(value) => (aiConnected = value)}
+        welcome={() => (aiNotice = "ChatGPT connected.")}
+      />
     {/if}
+    <button class="quiet" onclick={returnToDraft}>Back to draft</button>
+  {:else}
     <form class="stack editor word-editor" onsubmit={submit}>
       <p class="caption">{languageName} · {topic?.name}</p>
       <label class="field">
@@ -206,48 +225,7 @@
           disabled={busy}
           data-dialog-focus></textarea>
       </label>
-      {#snippet wordActions()}
-        {#if aiConnected && language}
-          <TranslationLanguage
-            value={translationLanguage}
-            disabled={busy || $request}
-            change={chooseTranslation}
-          />
-        {/if}
-        <div class="toolbar">
-          <button
-            type="button"
-            class="quiet"
-            disabled={busy || draft.meanings.length >= meaningLimit}
-            onclick={() => draft.meanings.push(blankMeaning())}
-          >
-            <Icon name="add" />Add meaning
-          </button>
-          <button
-            type="button"
-            class="ai-fill"
-            disabled={busy ||
-              $request ||
-              (!draft.front.trim() && !back.trim()) ||
-              (aiConnected && !!language && !translationLanguage)}
-            onclick={generateAutocomplete}
-          >
-            <Icon name="sparkles" />Fill with AI
-          </button>
-        </div>
-        {#if aiConnected && language}
-          <small>
-            Translation language is used for AI suggestions · <a
-              href="https://chatgpt.com/settings/usage"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Manage usage
-            </a>
-          </small>
-        {/if}
-      {/snippet}
-      {#snippet notes()}
+      {#snippet exampleNote()}
         <label class="field">
           Example translation or note<textarea
             bind:value={draft.exampleTranslation}
@@ -255,22 +233,14 @@
             maxlength="8000"
             disabled={busy}></textarea>
         </label>
-        <label class="field">
-          Hint<textarea rows="1" bind:value={draft.hint} maxlength="8000" disabled={busy}
-          ></textarea>
-        </label>
       {/snippet}
       {#each draft.meanings as meaning, index (meaning.id)}
         <fieldset class={["meaning-fields", { "single-meaning": draft.meanings.length === 1 }]}>
           {#if draft.meanings.length > 1}<legend>Meaning {index + 1}</legend>{/if}
-          <MeaningFields
-            editor
-            language={studyLanguage}
-            bind:meaning={draft.meanings[index]}
+          <MeaningTranslations
+            label="Meaning or translation"
+            bind:translations={meaning.translations}
             disabled={busy}
-            actions={draft.meanings.length === 1 ? wordActions : undefined}
-            extra={index === 0 ? notes : undefined}
-            populated={!index && !!(draft.hint || draft.exampleTranslation)}
           />
           {#if draft.meanings.length > 1}
             {#if pendingRemoval === meaning.id}
@@ -300,7 +270,35 @@
           {/if}
         </fieldset>
       {/each}
-      {#if draft.meanings.length > 1}{@render wordActions()}{/if}
+      {#if language}
+        <TranslationLanguage
+          value={translationLanguage}
+          disabled={busy || $request}
+          change={chooseTranslation}
+        />
+      {/if}
+      <div class="toolbar word-actions">
+        <button
+          type="button"
+          class="quiet"
+          disabled={busy || draft.meanings.length >= meaningLimit}
+          onclick={() => draft.meanings.push(blankMeaning())}
+        >
+          <Icon name="add" />Add meaning
+        </button>
+        <button
+          bind:this={fillButton}
+          type="button"
+          class="ai-fill"
+          disabled={busy ||
+            $request ||
+            (!draft.front.trim() && !back.trim()) ||
+            (aiConnected && !!language && !translationLanguage)}
+          onclick={generateAutocomplete}
+        >
+          <Icon name="sparkles" />Fill with AI
+        </button>
+      </div>
       {#if $request}
         <div class="actions">
           <span role="status">Generating suggestions…</span><button
@@ -313,7 +311,41 @@
       {/if}
       {#if aiError}<p role="alert">{aiError}</p>{/if}
       {#if aiNotice}<p role="status">{aiNotice}</p>{/if}
-      <div class="actions editor-footer">
+      <details class="word-options" bind:open={examplesOpen}>
+        <summary><Icon name="chevron" />Examples and hints</summary>
+        <div class="meaning-fields">
+          {#each draft.meanings as meaning, index (meaning.id)}
+            <fieldset class={["meaning-fields", { "single-meaning": draft.meanings.length === 1 }]}>
+              {#if draft.meanings.length > 1}<legend>Meaning {index + 1} examples</legend>{/if}
+              <MeaningExamples
+                bind:examples={meaning.examples}
+                exampleNote={index === 0 ? exampleNote : undefined}
+                disabled={busy}
+              />
+            </fieldset>
+          {/each}
+          <label class="field">
+            Hint<textarea rows="1" bind:value={draft.hint} maxlength="8000" disabled={busy}
+            ></textarea>
+          </label>
+        </div>
+      </details>
+      <details class="word-options" bind:open={detailsOpen}>
+        <summary><Icon name="chevron" />Additional details</summary>
+        <div class="meaning-fields">
+          {#each draft.meanings as meaning, index (meaning.id)}
+            <fieldset class={["meaning-fields", { "single-meaning": draft.meanings.length === 1 }]}>
+              {#if draft.meanings.length > 1}<legend>Meaning {index + 1} details</legend>{/if}
+              <MeaningDetails
+                bind:meaning={draft.meanings[index]}
+                language={studyLanguage}
+                disabled={busy}
+              />
+            </fieldset>
+          {/each}
+        </div>
+      </details>
+      <div class="toolbar editor-footer">
         {#if editing}
           {const card = $derived(editing)}
           <button
@@ -325,10 +357,12 @@
             Delete
           </button>
         {/if}
-        <button type="button" disabled={busy} onclick={cancel}>Cancel</button>
-        <button class="primary" disabled={busy || $request || !valid}>
-          {busy ? "Saving…" : editing ? "Save changes" : "Add word"}
-        </button>
+        <div class="actions">
+          <button type="button" disabled={busy} onclick={cancel}>Cancel</button>
+          <button class="primary" disabled={busy || $request || !valid}>
+            {busy ? "Saving…" : editing ? "Save changes" : "Add word"}
+          </button>
+        </div>
       </div>
     </form>
   {/if}

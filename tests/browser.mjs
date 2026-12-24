@@ -482,6 +482,11 @@ try {
     });
   const refresh = () => host.evaluate((el) => el.dispatchEvent(new CustomEvent("pf-refresh")));
   const openTopic = (name) => page.locator(".topic-link").filter({ hasText: name }).click();
+  const meaningField = (scope = page) =>
+    scope.getByLabel("Meaning or translation", { exact: true });
+  const examplesSummary = page
+    .locator(".word-options > summary")
+    .filter({ hasText: "Examples and hints" });
   async function addTopic(name) {
     await button("Add topic").click();
     await page.getByLabel("Topic name").fill(name);
@@ -491,8 +496,8 @@ try {
   async function addWord(word, meaning, details = {}) {
     await button("Add word").click();
     await page.getByLabel("Word or phrase").fill(word);
-    await page.getByLabel("Meaning", { exact: true }).fill(meaning);
-    if (Object.keys(details).length) await page.locator(".examples > summary").click();
+    await meaningField().fill(meaning);
+    if (Object.keys(details).length) await examplesSummary.click();
     for (const [label, value] of Object.entries(details))
       await page.getByLabel(label, { exact: true }).fill(value);
     await button("Add word").click();
@@ -1039,23 +1044,23 @@ try {
   await narrowDialog("editor-compact");
   await page.getByRole("dialog", { name: "Edit word" }).waitFor();
   assert.equal(await host.locator("h1").textContent(), " Food & drinks");
-  await page.getByLabel("Meaning", { exact: true }).fill("draft translation");
+  await meaningField().fill("draft translation");
   await button("Delete").click();
   await heading("Delete word?");
   await button("Cancel").click();
   await heading("Edit word");
-  assert.equal(await page.getByLabel("Meaning", { exact: true }).inputValue(), "draft translation");
+  assert.equal(await meaningField().inputValue(), "draft translation");
   assert.deepEqual(await markdown(card.path), [card]);
   await page.keyboard.press("Escape");
   await heading("Discard changes?");
   await button("Stay").click();
-  assert.equal(await page.getByLabel("Meaning", { exact: true }).inputValue(), "draft translation");
+  assert.equal(await meaningField().inputValue(), "draft translation");
   await button("Close dialog").click();
   await button("Leave").click();
   assert(await button("Edit el café").evaluate((el) => el === document.activeElement));
   assert.deepEqual(await markdown(card.path), [card]);
   await button("Edit el café").click();
-  await page.getByLabel("Meaning", { exact: true }).fill("coffee with milk");
+  await meaningField().fill("coffee with milk");
   await button("Save changes").click();
   await text("coffee with milk");
   assert.match((await markdown(card.path))[0].raw, /coffee with milk/);
@@ -1326,7 +1331,7 @@ try {
   await text("An iced coffee, please.");
   assert.equal(await searchWords.locator("img").count(), 0);
   await button("Edit Café helado ☕").click();
-  await page.getByLabel("Meaning", { exact: true }).fill("cold coffee");
+  await meaningField().fill("cold coffee");
   await button("Save changes").click();
   await text("cold coffee");
   await searchDialog.getByRole("button", { name: "Close dialog" }).click();
@@ -1460,15 +1465,27 @@ try {
   assert.equal(await page.locator(".topic-link").count(), 0);
   await addTopic("Travel phrases");
   await button("Add word").click();
-  await page.getByLabel("Word or phrase").fill("cab");
-  await page.getByLabel("Meaning", { exact: true }).fill("taxi");
+  const wordField = page.getByLabel("Word or phrase");
+  const shortHeight = await wordField.evaluate((field) => field.offsetHeight);
+  await wordField.fill("cab\nwith a second line");
+  assert((await wordField.evaluate((field) => field.offsetHeight)) > shortHeight);
+  await wordField.fill("cab");
+  await meaningField().fill("taxi");
+  assert.deepEqual(
+    await page
+      .locator(".word-editor details")
+      .evaluateAll((sections) => sections.map((el) => el.open)),
+    [false, false],
+  );
   await button("Fill with AI").click();
+  assert.equal(await page.locator(".word-editor").count(), 0);
   await button("Back to draft").click();
+  assert.equal(await meaningField().inputValue(), "taxi");
   await button("Add synonym").click();
   await page.getByLabel("Synonym 1").fill("taxicab");
   await button("Add meaning").click();
   const secondSense = page.getByRole("group", { name: "Meaning 2" });
-  await secondSense.getByLabel("Meaning", { exact: true }).fill("truck cabin");
+  await meaningField(secondSense).fill("truck cabin");
   await secondSense.getByRole("button", { name: "Add synonym" }).click();
   await secondSense.getByLabel("Synonym 1").fill("**TAXI**");
   await button("Add word").click();
@@ -1485,6 +1502,29 @@ try {
     await page.getByLabel("Synonym 1").evaluateAll((fields) => fields.map((field) => field.value)),
     ["taxicab", "**TAXI**"],
   );
+  await examplesSummary.press("Enter");
+  const firstExamples = page.getByRole("group", { name: "Meaning 1 examples" });
+  const secondExamples = page.getByRole("group", { name: "Meaning 2 examples" });
+  await firstExamples.getByLabel("Example", { exact: true }).fill("Call a cab.");
+  await firstExamples.getByLabel("Example translation or note").fill("Book a taxi.");
+  await firstExamples.getByRole("button", { name: "Add example" }).click();
+  await firstExamples.getByLabel("Example 2").fill("The cab arrived.");
+  await secondExamples.getByLabel("Example", { exact: true }).fill("The cab seats two.");
+  await page.getByLabel("Hint", { exact: true }).fill("On the road");
+  await button("Save changes").click();
+  await button("Edit cab").click();
+  assert(await examplesSummary.evaluate((summary) => summary.parentElement.open));
+  assert.deepEqual(
+    await firstExamples
+      .locator("textarea")
+      .evaluateAll((fields) => fields.map((field) => field.value)),
+    ["Call a cab.", "Book a taxi.", "The cab arrived."],
+  );
+  assert.equal(
+    await secondExamples.getByLabel("Example", { exact: true }).inputValue(),
+    "The cab seats two.",
+  );
+  assert.equal(await page.getByLabel("Hint", { exact: true }).inputValue(), "On the road");
   await button("Close dialog").click();
   await button("Settings").filter({ visible: true }).click();
   await text(
@@ -1523,7 +1563,17 @@ try {
   await openTopic("Directions");
   await button("Edit la entrada").click();
   const beforeTranslationChoice = await markdown("Flashcards/Cards/");
-  assert.equal(await page.getByLabel("Meaning", { exact: true }).inputValue(), "билет");
+  assert.equal(await meaningField().inputValue(), "билет");
+  assert.deepEqual(
+    await page
+      .locator(".word-editor :is(textarea, select)")
+      .filter({ visible: true })
+      .evaluateAll((fields) =>
+        fields.map((field) => field.labels[0].firstChild.textContent.trim()),
+      ),
+    ["Word or phrase", "Meaning or translation", "Translate into"],
+  );
+  assert.equal(await page.getByRole("link", { name: "Manage usage" }).count(), 0);
   assert.equal(await translateInto.inputValue(), "");
   assert(await button("Fill with AI").isDisabled());
   await translateInto.selectOption({ label: "🇷🇺 Russian" });
@@ -1600,7 +1650,7 @@ try {
   await button("Add word").click();
   assert.equal(await translateInto.inputValue(), "es");
   assert(await button("Fill with AI").isDisabled());
-  await page.getByLabel("Meaning", { exact: true }).fill("tren");
+  await meaningField().fill("tren");
   await page.evaluate(() => {
     window.invalidAI = true;
     window.pauseAI = new Promise((resolve) => (window.releaseAI = resolve));
@@ -1892,7 +1942,7 @@ try {
     ...hskOptions,
   ]);
   assert.equal(await level.inputValue(), "A2");
-  await page.getByLabel("Meaning", { exact: true }).fill("vehicle");
+  await meaningField().fill("vehicle");
   await button("Save changes").click();
   await button("Edit 车").click();
   assert.equal(await level.inputValue(), "A2");
