@@ -1264,28 +1264,35 @@
 .lexicon-dialog.lexicon-search {
   position: fixed;
   inset: 0;
-  display: grid;
-  place-items: center;
-  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   height: 100%;
   max-height: none;
   margin: 0;
   padding: 0;
+}
+.lexicon-search .modal-header:not(:has(.lexicon-dialog-close)) {
+  display: none;
 }
 .lexicon-dialog.lexicon-search .modal {
   position: relative;
   inset: auto;
   margin: 0;
   width: min(42rem, calc(100% - 2rem));
-  height: min(36rem, calc(100dvh - 2rem));
+  height: min(36rem, calc(100% - 2rem));
+  max-width: none;
   max-height: none;
 }
 .lexicon-search .modal-content {
+  display: flex;
   flex: 1;
   overflow: hidden;
+  padding: 0;
 }
 .lexicon-search .pf.dialog-body {
-  height: 100%;
+  flex: 1;
+  min-width: 0;
   grid-template-rows: auto auto auto minmax(0, 1fr);
   gap: var(--space-8);
 }
@@ -1297,12 +1304,15 @@
 .lexicon-search .search-results :is(.dictionary-list, .dictionary-more) {
   padding-inline: 0;
 }
+.lexicon-dialog.lexicon-search-fullscreen {
+  /* Obsidian can overlay the keyboard without resizing the web viewport. */
+  height: min(100dvh, calc(100vh - var(--keyboard-height, 0px)));
+}
 .lexicon-dialog.lexicon-search-fullscreen .modal {
   width: 100%;
-  max-width: none;
-  height: 100dvh;
+  height: 100%;
   border-radius: 0;
-  padding-block-start: max(16px, env(safe-area-inset-top));
+  padding-block: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-bottom));
 }
 .pf.dialog-body form > .field {
   width: 100%;

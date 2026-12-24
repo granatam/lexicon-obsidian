@@ -30,6 +30,7 @@ try {
       .modal-container::backdrop { background: #0008; }
       .modal { margin: auto; position: relative; padding: 20px; background: white; }
       .modal-header-button { position: absolute; right: 4px; top: 4px; }
+      .modal-header { height: 28px; }
       kbd { background: black; }`,
   });
   await page.addStyleTag({ path: dir + "styles.css" });
@@ -139,7 +140,8 @@ try {
         this.containerEl = document.createElement("dialog");
         this.containerEl.className = "modal-container";
         this.containerEl.innerHTML = `<div class="modal"><div class="modal-header-button">×</div>
-          <div class="modal-title"></div><div class="modal-content"></div></div>`;
+          <div class="modal-header"><div class="modal-title"></div></div>
+          <div class="modal-content"></div></div>`;
         this.modalEl = this.containerEl.firstElementChild;
         this.titleEl = this.modalEl.querySelector(".modal-title");
         this.contentEl = this.modalEl.querySelector(".modal-content");
@@ -812,10 +814,16 @@ try {
   await button("Search words").click();
   const topicSearch = page.getByRole("searchbox", { name: "Search words in Food & drinks" });
   assert.deepEqual(await searchDialog.boundingBox(), { x: 0, y: 0, width: 390, height: 740 });
+  assert.equal(await searchDialog.locator(".modal-header").isVisible(), false);
+  await page.evaluate(() => document.body.style.setProperty("--keyboard-height", "300px"));
+  assert.deepEqual(await searchDialog.boundingBox(), { x: 0, y: 0, width: 390, height: 440 });
   await topicSearch.fill("queso");
   await text("1 card");
   await button("Close dialog").click();
-  await page.evaluate(() => (window.mockPhone = false));
+  await page.evaluate(() => {
+    window.mockPhone = false;
+    document.body.style.removeProperty("--keyboard-height");
+  });
   await page.setViewportSize({ width: 1440, height: 800 });
   assert.equal(await host.locator(".topic-vocabulary .word-row").count(), 0);
   await button("Clear filters").click();
