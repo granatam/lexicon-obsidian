@@ -532,7 +532,8 @@ try {
     assert(positions.after.every((left) => Math.abs(left - positions.left) < 1));
     assert(positions.oldestLeft >= positions.labelRight);
   }
-  await text("0 cards studied today");
+  await activity.getByText("0 cards studied today", { exact: true }).waitFor();
+  await activity.getByText("0-day streak", { exact: true }).waitFor();
   await checkHeatmap();
   await scrollToOldest();
 

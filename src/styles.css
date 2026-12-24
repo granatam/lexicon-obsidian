@@ -364,7 +364,7 @@
 }
 .pf .due-count,
 .pf .topic-see-all,
-.pf .home-streak svg {
+.pf .activity-streak svg {
   color: var(--accent-text);
 }
 .pf .nav-item span:not(.flag, .brand-mark) {
@@ -372,13 +372,13 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.pf .home-streak,
+.pf .activity-streak,
 .pf .catalog-added {
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
-.pf .home-streak {
+.pf .activity-streak {
   white-space: nowrap;
 }
 .pf :is(.daily-language-link, .catalog-meta) small {
@@ -917,6 +917,12 @@
 }
 .pf .activity-header span {
   font-size: var(--type-caption);
+}
+.pf .activity-summary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-16);
 }
 .pf .activity-summary strong {
   color: var(--ink);

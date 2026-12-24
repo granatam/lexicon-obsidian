@@ -1256,11 +1256,6 @@
                     </ContextMenu>
                   {/if}
                 </div>
-              {:else if section === "home"}
-                <span class="home-streak caption">
-                  <Icon name="flame" />
-                  {number.format(streak)}-day streak
-                </span>
               {/if}
             </div>
           {/if}
@@ -1311,7 +1306,7 @@
             <ActivityHeatmap
               today={todayDate}
               counts={homeActivity}
-              scope={{ studiedToday: cardsStudiedToday(lib.activity, todayDate, now) }}
+              scope={{ studiedToday: cardsStudiedToday(lib.activity, todayDate, now), streak }}
             />
           </div>
         {:else if section === "catalog"}

@@ -1,11 +1,14 @@
 <script lang="ts">
+  import Icon from "./Icon.svelte";
   import ProgressMeter from "./ProgressMeter.svelte";
   import { activityCalendar, activityLevelMaximums, activityStart } from "./activity";
 
   interface Props {
     today: string;
     counts: ReadonlyMap<string, number>;
-    scope: { studiedToday: number } | { language: string; introduced: number; total: number };
+    scope:
+      | { studiedToday: number; streak: number }
+      | { language: string; introduced: number; total: number };
   }
 
   let { today, counts, scope }: Props = $props();
@@ -61,10 +64,18 @@
     <h2 id={heading}>Study activity</h2>
     <span>Last 12 months</span>
   </div>
-  {#if "studiedToday" in scope}<p class="activity-summary">
-      <strong>{numberFormat.format(scope.studiedToday)}</strong>
-      {scope.studiedToday === 1 ? "card" : "cards"} studied today
-    </p>{/if}
+  {#if "studiedToday" in scope}
+    <div class="activity-summary">
+      <p>
+        <strong>{numberFormat.format(scope.studiedToday)}</strong>
+        {scope.studiedToday === 1 ? "card" : "cards"} studied today
+      </p>
+      <span class="activity-streak caption">
+        <Icon name="flame" />
+        {numberFormat.format(scope.streak)}-day streak
+      </span>
+    </div>
+  {/if}
   {#key language}
     <!-- Start at the most recent edge, even when a wide pane becomes scrollable. -->
     <div class="activity-scroll" dir="rtl">
