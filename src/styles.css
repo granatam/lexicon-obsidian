@@ -698,16 +698,9 @@
 .pf .page-grid.topic-study {
   padding-bottom: 0;
 }
-.pf .topic-word-actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-8);
-}
-.pf .topic-word-actions button {
+.pf button.import-words {
+  width: 100%;
   background: transparent;
-}
-.pf .topic-word-actions svg {
-  color: var(--accent-text);
 }
 .pf .words-toolbar .actions {
   flex-wrap: nowrap;
@@ -722,7 +715,7 @@
   gap: var(--space-4);
   padding-inline: var(--space-4);
 }
-.pf .generate-words svg {
+.pf :is(.generate-words, .import-words, .import-modes) svg {
   color: var(--accent-text);
 }
 .pf .dictionary-tools {
@@ -1399,6 +1392,10 @@
   background: var(--accent-tint);
   min-height: 76px;
   white-space: normal;
+}
+.pf .import-modes button[aria-pressed="true"] {
+  background: var(--nav-active);
+  border-color: var(--accent);
 }
 .pf .ai-import .import-warning {
   color: var(--caution);

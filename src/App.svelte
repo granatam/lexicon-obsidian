@@ -130,7 +130,8 @@
         editor?: WordDialog;
       }
     | { kind: "rename" | "move" | "limits" | "generate"; deck: Deck }
-    | { kind: "deck" | "study-discard" | "ai-welcome" | "import" };
+    | { kind: "import"; language: string }
+    | { kind: "deck" | "study-discard" | "ai-welcome" };
   let dialog = $state.raw<DialogState>();
   let wordDraft = $derived(
     dialog?.kind === "edit"
@@ -500,7 +501,7 @@
   }
   function openImport(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
     bulkDirty = false;
-    showDialog({ kind: "import" }, event.currentTarget);
+    showDialog({ kind: "import", language }, event.currentTarget);
   }
   async function saveTopicSuggestions(selected: Suggestion[]) {
     if (dialog?.kind !== "generate") return;
@@ -525,7 +526,7 @@
       case "generate":
         return "Generate topic vocabulary";
       case "import":
-        return "Import with AI";
+        return "Import words";
       case "delete-language":
         return `Delete ${languageName(dialog.plan.code)}?`;
       case "delete-vocabulary":
@@ -1274,13 +1275,15 @@
               </p>
             {/if}
             {@render studySummary(overview, { language }, languageName(language), "Study all")}
+            {#if language}
+              <button class="import-words" onclick={openImport}>
+                <Icon name="file-up" /> Import words
+              </button>
+            {/if}
             <section class="panel-section" aria-label="Topics">
               <div class="toolbar">
                 <h2>Topics</h2>
                 <div class="actions">
-                  {#if aiConnected && chatGPT.provider && language}
-                    <button class="quiet" onclick={openImport}>Import with AI</button>
-                  {/if}
                   {#if languageDecks.length > 5}
                     <button
                       class="quiet topic-see-all"
@@ -1450,11 +1453,6 @@
         {#if topic && ready}
           <div class="page-grid topic-study">
             {@render studySummary(ready, { deckId: topic.id }, topic.name, "Study topic")}
-            <div class="topic-word-actions">
-              <button onclick={openImport}>
-                <Icon name="file-upload" /> Import words
-              </button>
-            </div>
             {#if bulkSummary?.topic === topic.id}
               <p class="caption" role="status">{bulkSummary.message}</p>
             {/if}
@@ -1655,18 +1653,17 @@
           <button class="primary" data-dialog-focus onclick={closeDialog}>Got it</button>
         </div>
       {:else if dialog.kind === "import"}
-        {#if aiConnected && chatGPT.provider && language}
+        {const importLanguage = $derived(dialog.language)}
+        {#if aiConnected && chatGPT.provider}
           {#if blocked}<button disabled={reloading} onclick={reload}>Reload library</button>{/if}
           <AiImport
             provider={chatGPT.provider}
             {lib}
-            languages={languages.filter(Boolean)}
+            language={importLanguage}
             {languageName}
-            initialLanguage={language}
-            initialTopic={topic}
             {defaultTranslation}
             {createTopic}
-            persist={(deck, code, cards) => save(() => service.importCards(deck, code, cards))}
+            persist={(cards) => save(() => service.importCards(importLanguage, cards))}
             saving={busy || blocked}
             bind:dirty={bulkDirty}
             close={requestDialogClose}
@@ -1677,10 +1674,7 @@
           />
         {:else}
           <p>
-            {chatGPT.reason ??
-              (!language
-                ? "Move this topic to a language to import vocabulary."
-                : "Connect ChatGPT in Settings to import vocabulary.")}
+            {chatGPT.reason ?? "Connect ChatGPT in Settings to import vocabulary."}
           </p>
         {/if}
       {:else if dialog.kind === "generate"}

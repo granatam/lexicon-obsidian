@@ -18,14 +18,13 @@
   import { extractFile, sourceAccept, sourceLimits, sourceType } from "./sources";
   import MeaningFields from "./MeaningFields.svelte";
   import NewTopic from "../NewTopic.svelte";
+  import Icon from "../Icon.svelte";
 
   let {
     provider,
     lib,
-    languages,
+    language,
     languageName,
-    initialLanguage,
-    initialTopic,
     defaultTranslation,
     createTopic,
     persist,
@@ -36,17 +35,11 @@
   }: {
     provider: VocabularyProvider;
     lib: Library;
-    languages: string[];
+    language: string;
     languageName: (code: string) => string;
-    initialLanguage: string;
-    initialTopic?: Deck;
     defaultTranslation: (topic?: Deck) => string;
     createTopic: (name: string, language: string) => Promise<string | undefined>;
-    persist: (
-      deck: string,
-      language: string,
-      cards: ConfirmedCard[],
-    ) => Promise<ImportResult | undefined>;
+    persist: (cards: ConfirmedCard[]) => Promise<ImportResult | undefined>;
     open: (deck: Deck) => void;
     close: () => void;
     saving: boolean;
@@ -54,17 +47,19 @@
   } = $props();
 
   type Row = Candidate & {
+    topicId: string;
     selected: boolean;
     reviewedOverlap: boolean;
     editing: boolean;
     failure?: string;
   };
   const pageSize = 10;
-  let language = $state(untrack(() => initialLanguage));
   let topics = $derived(lib.decks.filter((d) => d.language === language));
-  let topicId = $state(untrack(() => initialTopic?.id ?? ""));
+  let topicIds = $derived(new Set(topics.map(({ id }) => id)));
+  let mode = $state<"automatic" | "manual">("automatic");
+  let topicId = $state("");
   let topic = $derived(topics.find((d) => d.id === topicId));
-  let translationLanguage = $state(untrack(() => defaultTranslation(initialTopic)));
+  let translationLanguage = $state(untrack(() => defaultTranslation()));
   let creating = $state(false);
   let name = $state("");
   let suggestMissing = $state(false);
@@ -79,7 +74,10 @@
   let pages = $derived(Math.max(1, Math.ceil(rows.length / pageSize)));
   let current = $derived(Math.min(page, pages - 1));
   let title = $state<HTMLElement>();
+  let addTopicButton = $state<HTMLButtonElement>();
   let imported = $state(0);
+  let addedTopics = $state<string[]>([]);
+  let destinations = $derived(topics.filter(({ id }) => addedTopics.includes(id)));
   let finished = $state(false);
   let existing = $derived(new ImportIndex(activeCards(lib, language)));
   // Only earlier selected rows count as duplicates. An edit or deselection
@@ -105,8 +103,10 @@
   }
   let reviewed = $derived(reviewRows("current"));
   let selection = $derived(reviewed.filter((entry) => entry.selected));
+  let missingTopic = $derived(selection.some(({ row }) => !topicIds.has(row.topicId)));
+  let unassignedRows = $derived(rows.filter((row) => !topicIds.has(row.topicId)));
   let canImport = $derived(
-    !saving && !!topic && selection.length > 0 && selection.every((entry) => entry.valid),
+    !saving && !missingTopic && selection.length > 0 && selection.every((entry) => entry.valid),
   );
   $effect(() => {
     dirty = (creating && !!name.trim()) || (!!total && (!finished || !!rows.length));
@@ -132,13 +132,24 @@
     translationLanguage = defaultTranslation(topic);
   }
 
+  async function startTopic() {
+    creating = true;
+    await focusTitle();
+  }
+
+  async function finishTopic() {
+    creating = false;
+    name = "";
+    await tick();
+    addTopicButton?.focus();
+  }
+
   async function addTopic() {
     if (saving || !name.trim()) return;
     const id = await createTopic(name, language);
     if (id) {
-      creating = false;
-      name = "";
-      changeTopic(id);
+      if (!total) changeTopic(id);
+      await finishTopic();
     }
   }
 
@@ -162,19 +173,25 @@
 
   async function extract() {
     const source = file;
-    if (!source || !topic || $request) return;
+    const manualTopic = mode === "manual" ? topic : undefined;
+    if (!source || saving || $request || (mode === "manual" && !manualTopic)) return;
+    // Keep indexes tied to the exact topic list authorized for this request.
+    const candidates = mode === "automatic" ? topics : [];
     const options = {
-      language: topic.studyLanguage ?? language,
+      language: manualTopic?.studyLanguage ?? language,
       translationLanguage: translationLanguage.trim(),
       suggestMissing,
+      topicNames: candidates.length ? candidates.map(({ name }) => name) : undefined,
     };
     const cards = await request.run((signal) =>
       extractFile(provider, options, source, loadPdfJs, signal, (message) => (progress = message)),
     );
     if (!cards) return;
     total = cards.length;
-    rows = cards.map((card) => ({
+    rows = cards.map(({ topicIndex, ...card }) => ({
       ...card,
+      topicId:
+        manualTopic?.id ?? (topicIndex === undefined ? "" : (candidates[topicIndex]?.id ?? "")),
       selected: false,
       reviewedOverlap: false,
       editing: false,
@@ -188,18 +205,18 @@
   }
 
   async function confirm() {
-    if (!canImport || !topic) return;
+    if (!canImport) return;
     const chosen = selection;
     const result = await persist(
-      topic.id,
-      language,
       chosen.map(({ card, row }) => ({
         ...card,
+        topicId: row.topicId,
         reviewedOverlap: row.reviewedOverlap,
       })),
     );
     if (!result) return;
     imported += result.added;
+    addedTopics = [...new Set([...addedTopics, ...result.addedTopics])];
     // Keep the editable drafts of failed rows only; a retry cannot re-save successes.
     rows = result.failures.map(({ index, message }) => {
       const row = chosen[index].row;
@@ -211,8 +228,22 @@
   }
 </script>
 
+{#snippet topicOptions()}
+  <option value="">Choose a topic</option>
+  {#each topics as deck (deck.id)}<option value={deck.id}>{deck.name}</option>{/each}
+{/snippet}
+
 <div class="meaning-fields ai-import">
-  {#if finished}
+  {#if creating}
+    <h3 tabindex="-1" bind:this={title}>New topic</h3>
+    <NewTopic
+      bind:name
+      language={languageName(language)}
+      {saving}
+      cancel={finishTopic}
+      create={addTopic}
+    />
+  {:else if finished}
     <h3 tabindex="-1" bind:this={title}>Import complete</h3>
     <p role="status">
       {imported} imported · {total - imported - rows.length} skipped · {rows.length} failed
@@ -233,22 +264,42 @@
     {/if}
     <div class="actions">
       <button onclick={close}>Close</button>
-      <button class="primary" disabled={!topic} onclick={() => topic && open(topic)}>
-        Open destination topic
-      </button>
+      {#each destinations as destination (destination.id)}
+        <button class="primary" onclick={() => open(destination)}>
+          {destinations.length === 1 ? "Open destination topic" : `Open ${destination.name}`}
+        </button>
+      {/each}
     </div>
   {:else if total}
     <h3 class="ai-review-title" tabindex="-1" bind:this={title}>Review extracted cards</h3>
-    <p>{languageName(language)} · {topic?.name ?? "Topic unavailable"}</p>
-    {#if !topic}<p class="problem" role="alert">
-        This topic was moved or deleted. Restore it before importing.
-      </p>{/if}
+    <p>{languageName(language)}</p>
     <p role="status">{total} extracted · {selection.length} selected</p>
     <p class="caption">
       Check spelling and translations. Select all skips duplicates and incomplete cards. Select a
       possible duplicate individually to keep a distinct meaning.
     </p>
+    {#if missingTopic}
+      <p class="caption" role="status">Choose a topic for every selected card.</p>
+    {/if}
+    {#if unassignedRows.length && topics.length}
+      <label class="field">
+        Set topic for unassigned cards
+        <select
+          disabled={saving}
+          value=""
+          onchange={(e) => {
+            const id = e.currentTarget.value;
+            if (!id) return;
+            for (const row of unassignedRows) row.topicId = id;
+            void focusTitle();
+          }}
+        >
+          {@render topicOptions()}
+        </select>
+      </label>
+    {/if}
     <div class="actions">
+      <button disabled={saving} bind:this={addTopicButton} onclick={startTopic}>+ Add topic</button>
       <button disabled={saving} onclick={() => selectEligible("all")}>Select all</button>
       <button disabled={saving} onclick={() => rows.forEach((row) => (row.selected = false))}>
         Deselect all
@@ -276,6 +327,17 @@
             />
             <strong>{row.word || "Missing word"}</strong>
             {#if row.page}<small>Page {row.page}</small>{/if}
+          </label>
+          <label class="field">
+            Destination topic
+            <select
+              value={topicIds.has(row.topicId) ? row.topicId : ""}
+              disabled={saving}
+              oninput={(e) => e.stopPropagation()}
+              onchange={(e) => (row.topicId = e.currentTarget.value)}
+            >
+              {@render topicOptions()}
+            </select>
           </label>
           {#if duplicate}
             <small class="import-warning">
@@ -378,17 +440,21 @@
   {:else if $request}
     <p role="status">{progress}</p>
     <button onclick={cancel}>Cancel extraction</button>
-  {:else if creating}
-    <h3>New topic</h3>
-    <NewTopic
-      bind:name
-      language={languageName(language)}
-      {saving}
-      cancel={() => (creating = false)}
-      create={addTopic}
-    />
   {:else}
+    <p>{languageName(language)}</p>
     <p>Turn vocabulary lists, photos and notes into cards you can edit before saving.</p>
+    <div class="actions import-modes" role="group" aria-label="Topic assignment">
+      <button
+        disabled={saving}
+        aria-pressed={mode === "automatic"}
+        onclick={() => (mode = "automatic")}
+      >
+        <Icon name="sparkles" /> Assign topics with AI
+      </button>
+      <button disabled={saving} aria-pressed={mode === "manual"} onclick={() => (mode = "manual")}>
+        <Icon name="folder" /> Choose topic manually
+      </button>
+    </div>
     <input
       hidden
       type="file"
@@ -414,28 +480,19 @@
     </button>
     <small>{sourceLimits}</small>
     {#if file}<p>{file.name} · {Math.ceil(file.size / 1024)} KiB</p>{/if}
-    <label class="field">
-      Target language
-      <select
-        value={language}
-        onchange={(e) => {
-          language = e.currentTarget.value;
-          changeTopic("");
-        }}
-      >
-        {#each languages as code}<option value={code}>{languageName(code)}</option>{/each}
-      </select>
-    </label>
-    <label class="field">
-      Target topic
-      <select value={topicId} onchange={(e) => changeTopic(e.currentTarget.value)}>
-        <option value="">Choose a topic</option>
-        {#each topics as deck}<option value={deck.id}>{deck.name}</option>{/each}
-      </select>
-    </label>
-    <div class="actions">
-      <button class="quiet" onclick={() => (creating = true)}>+ Add topic</button>
-    </div>
+    {#if mode === "manual"}
+      <label class="field">
+        Target topic
+        <select value={topic?.id ?? ""} onchange={(e) => changeTopic(e.currentTarget.value)}>
+          {@render topicOptions()}
+        </select>
+      </label>
+      <div class="actions">
+        <button class="quiet" disabled={saving} bind:this={addTopicButton} onclick={startTopic}>
+          + Add topic
+        </button>
+      </div>
+    {/if}
     <label class="field">
       Translation language
       <input maxlength="128" bind:value={translationLanguage} />
@@ -445,14 +502,21 @@
     </label>
     <p class="caption">
       Extract vocabulary sends the selected file or its pages and your language choices to ChatGPT
-      using your configured model and plan. Only send content you have permission to share.
+      using your configured model and plan.
+      {#if mode === "automatic" && topics.length}
+        It also sends existing topic names so ChatGPT can suggest destinations. You can change each
+        assignment before importing.
+      {:else if mode === "automatic"}
+        This language has no topics yet. You can create one in the preview.
+      {/if}
+      Only send content you have permission to share.
     </p>
     {#if notice}<p role="alert">{notice}</p>{/if}
     <div class="actions">
       <button onclick={close}>Cancel</button>
       <button
         class="primary"
-        disabled={!file || !topic || !translationLanguage.trim()}
+        disabled={saving || !file || (mode === "manual" && !topic) || !translationLanguage.trim()}
         onclick={extract}
       >
         Extract vocabulary

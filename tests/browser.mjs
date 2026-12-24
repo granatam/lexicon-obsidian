@@ -210,9 +210,16 @@ try {
                     const content = JSON.parse(body).input[0].content;
                     const input = JSON.parse(Array.isArray(content) ? content[0].text : content);
                     if ("suggestMissing" in input) {
+                      (window.importRequests ??= []).push(input);
                       const card = (word, answer, uncertain = false, generated = false) => ({
                         word,
                         uncertain,
+                        ...(input.topicNames
+                          ? {
+                              topicIndex:
+                                word === "stop 5" ? -1 : input.topicNames.indexOf("Travel phrases"),
+                            }
+                          : {}),
                         meanings: [
                           { translations: answer ? [answer] : [], examples: [], generated },
                         ],
@@ -662,14 +669,25 @@ try {
   assert.equal(await button("Filter").count(), 1);
   assert.equal(await button("Sort").count(), 1);
   assert.equal(await button("Add word").getAttribute("data-host-tooltip"), "Add word");
+  assert.equal(await button("Import words").count(), 0);
+  await openLanguage("Spanish");
+  assert(
+    await button("Import words").evaluate((el) => {
+      const { width } = el.getBoundingClientRect();
+      const summary = el.parentElement.querySelector(".study-summary");
+      return (
+        width === summary.getBoundingClientRect().width &&
+        getComputedStyle(el).borderStyle === "solid"
+      );
+    }),
+  );
   await button("Import words").click();
-  await heading("Import with AI");
+  await heading("Import words");
   await text(
     "ChatGPT sign-in needs a desktop loopback listener. AI is unavailable on Obsidian mobile.",
   );
   await button("Close dialog").click();
   assert(await button("Import words").evaluate((el) => el === document.activeElement));
-  await openLanguage("Spanish");
   assert.equal(await page.locator(".topic-link").count(), 5);
   await button("Search words").click();
   const searchDialog = page.getByRole("dialog", { name: "Search vocabulary" });
@@ -741,14 +759,13 @@ try {
         ".topic-back",
         ".library-header .toolbar",
         ".study-summary",
-        ".topic-word-actions",
         ".words-toolbar",
         ".dictionary-list",
       ].map((s) => el.querySelector(s).getBoundingClientRect());
       return rects.slice(1).map((r, i) => r.top - rects[i].bottom);
     });
     console.log("Topic spacing", width, gaps);
-    assert.deepEqual(gaps, [16, 24, 24, 24, 0]);
+    assert.deepEqual(gaps, [16, 24, 24, 0]);
     await page.locator(".words-toolbar-divider").waitFor();
     const toolbarButtons = await page.locator(".words-toolbar .actions button").evaluateAll((els) =>
       els.map((el) => ({
@@ -1435,14 +1452,13 @@ try {
   assert.equal(await page.getByLabel("Hint", { exact: true }).inputValue(), "My own clue");
   await button("Save changes").click();
   await button("Edit train").waitFor();
+  await openLanguage("English");
+  await addTopic("Travel references");
+  await openLanguage("English");
   const beforeImport = await markdown("Flashcards/Cards/");
   await button("Import words").click();
-  await heading("Import with AI");
-  assert.equal(await page.getByLabel("Target language").inputValue(), "en");
-  assert.equal(
-    await page.getByLabel("Target topic").locator("option:checked").innerText(),
-    "Travel phrases",
-  );
+  await heading("Import words");
+  assert.equal(await button("Assign topics with AI").getAttribute("aria-pressed"), "true");
   const chooseFile = page.locator(".ai-import input[type=file]");
   await chooseFile.setInputFiles({
     name: "notes.txt",
@@ -1462,6 +1478,9 @@ try {
   await text("Extraction cancelled.");
   await button("Extract vocabulary").click();
   await heading("Review extracted cards");
+  const automaticRequest = await page.evaluate(() => window.importRequests.at(-1));
+  assert.equal(automaticRequest.language, "en");
+  assert.deepEqual(automaticRequest.topicNames.sort(), ["Travel phrases", "Travel references"]);
   await text("12 extracted · 7 selected");
   await text("Possible duplicate · In vocabulary");
   await text("Uncertain recognition");
@@ -1471,8 +1490,13 @@ try {
   await button("Deselect all").click();
   await button("Next").click();
   await page.getByRole("checkbox", { name: "stop 5" }).check();
+  assert(await button("Import 1 selected").isDisabled());
+  await page.getByLabel("Set topic for unassigned cards").selectOption({ label: "Travel phrases" });
   await button("Previous").click();
   const importedFare = page.locator(".ai-import li").filter({ hasText: "fare" }).first();
+  const fareTopic = importedFare.getByLabel("Destination topic");
+  assert.equal(await fareTopic.locator("option:checked").innerText(), "Travel phrases");
+  await fareTopic.selectOption({ label: "Travel references" });
   await importedFare.getByRole("checkbox").check();
   await importedFare.getByRole("button", { name: "Edit card" }).click();
   await importedFare.getByLabel("Word or phrase").fill("edited fare");
@@ -1487,9 +1511,14 @@ try {
   await text("1 imported · 10 skipped · 1 failed");
   await button("Review failed cards").click();
   assert.equal(await page.getByLabel("Word or phrase").inputValue(), "edited fare");
+  assert.equal(
+    await page.getByLabel("Destination topic").locator("option:checked").innerText(),
+    "Travel references",
+  );
   await button("Import 1 selected").click();
   await text("2 imported · 10 skipped · 0 failed");
-  await button("Open destination topic").click();
+  await button("Open Travel phrases").waitFor();
+  await button("Open Travel references").click();
   await button("Edit edited fare").waitFor();
   const afterImport = await markdown("Flashcards/Cards/");
   assert.equal(afterImport.length, beforeImport.length + 2);
@@ -1498,7 +1527,9 @@ try {
       ["edited fare", "precio", "tarifa", "A lower fare."].every((v) => raw.includes(v)),
     ),
   );
+  await openLanguage("English");
   await button("Import words").click();
+  await button("Choose topic manually").click();
   await button("+ Add topic").click();
   await page.getByLabel("Topic name").fill("Imported on the road");
   await button("Create topic").click();
@@ -1521,9 +1552,17 @@ try {
   await page.evaluate(() => (window.invalidAI = false));
   await button("Extract vocabulary").click();
   await heading("Review extracted cards");
+  const manualRequest = await page.evaluate(() => window.importRequests.at(-1));
+  assert.equal("topicNames" in manualRequest, false);
+  assert.deepEqual(
+    [...new Set(await page.locator(".ai-import select option:checked").allTextContents())],
+    ["Imported on the road"],
+  );
   await button("Cancel").click();
   await button("Leave").click();
   assert.deepEqual(await markdown("Flashcards/Cards/"), afterImport);
+  await openTopic("Travel phrases");
+  await button("Edit stop 5").waitFor();
   await page.getByLabel("Topic options: Travel phrases").click();
   await capture("context");
   await button("Rename topic").click();

@@ -9,9 +9,10 @@ import {
 
 type ImportCard = { word: string; meanings: MeaningContent[] };
 export const importLimit = 1000;
-export type ConfirmedCard = ImportCard & { reviewedOverlap: boolean };
+export type ConfirmedCard = ImportCard & { topicId: string; reviewedOverlap: boolean };
 export type ImportResult = {
   added: number;
+  addedTopics: string[];
   skipped: number;
   failures: { index: number; message: string }[];
 };

@@ -265,12 +265,14 @@ export class LibraryService {
       if ((await this.store.read(path).catch(() => undefined)) !== raw) throw error;
     });
   }
-  async importCards(deck: string, language: string, confirmed: readonly ConfirmedCard[]) {
+  async importCards(language: string, confirmed: readonly ConfirmedCard[]) {
     check(language && confirmed.length > 0 && confirmed.length <= importLimit);
     return this.exclusiveWrite("batch", async (lib) => {
-      checkDestination(lib, deck, language);
+      for (const id of new Set(confirmed.map(({ topicId }) => topicId)))
+        checkDestination(lib, id, language);
       const seen = new ImportIndex(activeCards(lib, language));
-      const result: ImportResult = { added: 0, skipped: 0, failures: [] };
+      const result: ImportResult = { added: 0, addedTopics: [], skipped: 0, failures: [] };
+      const addedTopics = new Set<string>();
       for (const [index, input] of confirmed.entries()) {
         let message = "Check the word, translations and examples.";
         try {
@@ -293,13 +295,15 @@ export class LibraryService {
             continue;
           }
           message = "Could not create the card. Check vault access and try again.";
-          await this.createCard(deck, { front, meanings });
+          await this.createCard(input.topicId, { front, meanings });
+          addedTopics.add(input.topicId);
           seen.add(card);
           result.added++;
         } catch {
           result.failures.push({ index, message });
         }
       }
+      result.addedTopics = [...addedTopics];
       return result;
     });
   }

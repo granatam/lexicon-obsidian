@@ -78,8 +78,9 @@ async function setup() {
   const event = service.prepare(lib, item, "again", service.id());
   return { data, store, service, deck, lib, item, event, advance: (ms: number) => (time += ms) };
 }
-function imported(word: string, ...translations: string[]): ConfirmedCard {
+function imported(topicId: string, word: string, ...translations: string[]): ConfirmedCard {
   return {
+    topicId,
     word,
     reviewedOverlap: false,
     meanings: [{ translations, examples: [] }],
@@ -90,7 +91,7 @@ it("writes confirmed edits as new Markdown cards with independent senses and no 
   const { service, store, data, deck, item } = await setup();
   const scans = vi.spyOn(store, "paths");
   const edited = {
-    ...imported("  banco  "),
+    ...imported(deck, "  banco  "),
     meanings: [
       {
         translations: ["bank", "financial institution"],
@@ -100,8 +101,8 @@ it("writes confirmed edits as new Markdown cards with independent senses and no 
     ],
   };
   expect(
-    await service.importCards(deck, "es", [edited, imported("café con leche", "milky coffee")]),
-  ).toEqual({ added: 2, skipped: 0, failures: [] });
+    await service.importCards("es", [edited, imported(deck, "café con leche", "milky coffee")]),
+  ).toEqual({ added: 2, addedTopics: [deck], skipped: 0, failures: [] });
   expect(scans).toHaveBeenCalledOnce();
   const lib = await scan(service);
   const saved = required(lib.cards.find((card) => card.front === "banco"));
@@ -123,55 +124,65 @@ it("checks existing and batch duplicates across the destination language without
   const other = await service.deck("Different language", "en");
   await service.card(other, { front: "banco", back: "bank" });
   const cards = [
-    imported("**¿QUÉ?** ñ", "что"),
-    imported("banco", "bank"),
-    imported("BANCO", "bank"),
-    imported("banco", "bench"),
-    imported("café", "coffee", "cafe"),
-    imported("cafe\u0301", "cafe", "Coffee"),
-    imported("banco", "bank", "lender"),
+    imported(target, "**¿QUÉ?** ñ", "что"),
+    imported(target, "banco", "bank"),
+    imported(deck, "BANCO", "bank"),
+    imported(deck, "banco", "bench"),
+    imported(target, "café", "coffee", "cafe"),
+    imported(deck, "cafe\u0301", "cafe", "Coffee"),
+    imported(target, "banco", "bank", "lender"),
   ];
-  const result = await service.importCards(target, "es", cards);
-  expect(result).toMatchObject({ added: 3, skipped: 3, failures: [{ index: 6 }] });
+  const result = await service.importCards("es", cards);
+  expect(result).toMatchObject({
+    added: 3,
+    addedTopics: [target, deck],
+    skipped: 3,
+    failures: [{ index: 6 }],
+  });
   expect(data.get(item.card.path)).toBe(item.card.raw);
-  expect((await scan(service)).study.get(deck)?.cardCount).toBe(1);
-  expect(await service.importCards(target, "es", [{ ...cards[6], reviewedOverlap: true }])).toEqual(
-    { added: 1, skipped: 0, failures: [] },
-  );
-  expect((await scan(service)).study.get(target)?.cardCount).toBe(4);
+  expect((await scan(service)).study.get(deck)?.cardCount).toBe(2);
+  expect(await service.importCards("es", [{ ...cards[6], reviewedOverlap: true }])).toEqual({
+    added: 1,
+    addedTopics: [target],
+    skipped: 0,
+    failures: [],
+  });
+  expect((await scan(service)).study.get(target)?.cardCount).toBe(3);
 });
 
 it("continues after bad cards and write failures, verifies late success and safely retries", async () => {
   const { service, deck, store } = await setup();
   const create = store.create;
   const cards = [
-    imported("sol", "sun"),
-    imported("mar", "sea"),
-    imported("luz", "light"),
-    imported("vacío", ""),
-    imported("casa", "home", "HOME"),
-    imported("nube", "cloud"),
+    imported(deck, "sol", "sun"),
+    imported(deck, "mar", "sea"),
+    imported(deck, "luz", "light"),
+    imported(deck, "vacío", ""),
+    imported(deck, "casa", "home", "HOME"),
+    imported(deck, "nube", "cloud"),
   ];
   store.create = async (path, raw) => {
     if (raw.includes("front: mar")) throw Error("not written");
     await create(path, raw);
     if (raw.includes("front: luz")) throw Error("already written");
   };
-  expect(await service.importCards(deck, "es", cards)).toMatchObject({
+  expect(await service.importCards("es", cards)).toMatchObject({
     added: 3,
     skipped: 0,
     failures: [{ index: 1 }, { index: 3 }, { index: 4 }],
   });
   store.create = create;
-  cards[3] = imported("vacío", "empty");
-  cards[4] = imported("casa", "house");
-  expect(await service.importCards(deck, "es", cards)).toEqual({
+  cards[3] = imported(deck, "vacío", "empty");
+  cards[4] = imported(deck, "casa", "house");
+  expect(await service.importCards("es", cards)).toEqual({
     added: 3,
+    addedTopics: [deck],
     skipped: 3,
     failures: [],
   });
-  expect(await service.importCards(deck, "es", cards)).toEqual({
+  expect(await service.importCards("es", cards)).toEqual({
     added: 0,
+    addedTopics: [],
     skipped: 6,
     failures: [],
   });
@@ -180,11 +191,17 @@ it("continues after bad cards and write failures, verifies late success and safe
 
 it("rejects a stale destination and concurrent batches", async () => {
   const { service, deck, lib } = await setup();
-  const batch = [imported("día", "day")];
+  const other = await service.deck("Still Spanish", "es");
+  const changed = imported(deck, "día", "day");
   await service.moveDeck(lib.decks[0], "en");
-  await expect(service.importCards(deck, "es", batch)).rejects.toMatchObject({ code: "changed" });
-  const first = service.importCards(deck, "en", batch);
-  await expect(service.importCards(deck, "en", batch)).rejects.toMatchObject({ code: "busy" });
+  await expect(
+    service.importCards("es", [imported(other, "sol", "sun"), changed]),
+  ).rejects.toMatchObject({
+    code: "changed",
+  });
+  expect((await scan(service)).study.get(other)?.cardCount).toBe(0);
+  const first = service.importCards("en", [changed]);
+  await expect(service.importCards("en", [changed])).rejects.toMatchObject({ code: "busy" });
   expect((await first).added).toBe(1);
 });
 
@@ -192,7 +209,7 @@ it("keeps a batch exclusive until it finishes and rejects an outdated deletion p
   const { service, deck, lib } = await setup();
   const plan = languageDeletion(lib, "es");
   if (!plan) throw new Error("Missing Spanish workspace");
-  const batch = service.importCards(deck, "es", [imported("estrella", "star")]);
+  const batch = service.importCards("es", [imported(deck, "estrella", "star")]);
   const edit = service.renameTopic(lib.decks[0], "Space");
   const remove = service.deleteLanguage(plan);
   await Promise.all([expect(edit).rejects.toThrow("busy"), expect(remove).rejects.toThrow("busy")]);
@@ -207,13 +224,13 @@ it("compares whole senses independently of order and never stores extraction lab
     { translations: ["bank", "lender"], examples: ["banco"], generated: true, context: "Finance" },
     { translations: ["bench"], examples: [], generated: false },
   ];
-  const input = { ...imported("banco"), meanings, page: 3, uncertain: true };
+  const input = { ...imported(deck, "banco"), meanings, page: 3, uncertain: true };
   const reordered = {
     ...input,
     meanings: [meanings[1], { ...meanings[0], translations: ["Lender", "BANK"], examples: [] }],
   };
-  const regrouped = imported("banco", "bank", "lender", "bench");
-  const result = await service.importCards(deck, "es", [input, reordered, regrouped]);
+  const regrouped = imported(deck, "banco", "bank", "lender", "bench");
+  const result = await service.importCards("es", [input, reordered, regrouped]);
   expect(result).toMatchObject({ added: 1, skipped: 1, failures: [{ index: 2 }] });
   const saved = (await scan(service)).cards.find((card) => card.front === "banco");
   expect(saved?.raw).toContain("Finance");
@@ -444,9 +461,10 @@ it("keeps a clock-skewed word in the catalog and local duplicate checks, outside
   expect(new StudyQueues(lib, service.now()).get({ language: "es" }).all).toEqual([]);
   expect(cardsStudiedToday(lib.activity, lib.day, service.now())).toBe(0);
   expect(
-    await service.importCards(deck, "es", [imported(item.card.front, item.card.back)]),
+    await service.importCards("es", [imported(deck, item.card.front, item.card.back)]),
   ).toEqual({
     added: 0,
+    addedTopics: [],
     skipped: 1,
     failures: [],
   });
