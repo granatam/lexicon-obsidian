@@ -613,7 +613,7 @@
   padding: 0;
   list-style: none;
 }
-.pf :is(.study-queue, .language-overview) .plain-list {
+.pf .language-overview .plain-list {
   background: var(--sidebar);
   border-radius: var(--group-radius);
   padding-inline: var(--space-12);
