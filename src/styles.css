@@ -769,9 +769,19 @@
   justify-content: space-between;
   gap: var(--space-4);
 }
-.pf .settings-note summary {
+.pf .privacy-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  list-style: none;
   cursor: pointer;
   color: var(--accent-text);
+}
+.pf .privacy-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+.pf .privacy-disclosure[open] > summary > svg {
+  transform: rotate(90deg);
 }
 .pf .preferences .panel-section {
   gap: var(--space-8);
@@ -1059,12 +1069,11 @@
   text-decoration: none;
   color: var(--accent-text);
 }
-.pf .preference-rows > details summary {
-  line-height: 48px;
-  cursor: pointer;
-}
-.pf .preference-rows details .actions {
-  padding-bottom: var(--space-8);
+.pf .ai-settings .account-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: end;
+  color: var(--muted);
 }
 .pf .preference-rows .connection-row {
   flex-wrap: wrap;
@@ -1521,8 +1530,6 @@
 .pf .import-privacy summary {
   width: fit-content;
   padding-block: var(--space-4);
-  color: var(--accent-text);
-  cursor: pointer;
 }
 .pf .import-privacy-details {
   display: grid;

@@ -24,13 +24,32 @@
     trigger.focus({ preventScroll: true });
   }
 
-  function dismiss(event: FocusEvent) {
-    if (event.relatedTarget instanceof Node && !disclosure.contains(event.relatedTarget))
-      disclosure.open = false;
+  function keyboard(event: KeyboardEvent) {
+    if (event.key !== "Escape" || !disclosure.open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close();
   }
+
+  $effect(() => {
+    if (!open) return;
+    const menu = disclosure;
+    const doc = menu.ownerDocument;
+    const dismissOutside = (event: Event) => {
+      if (event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
+    };
+    menu.addEventListener("keydown", keyboard);
+    doc.addEventListener("pointerdown", dismissOutside);
+    doc.addEventListener("focusin", dismissOutside);
+    return () => {
+      menu.removeEventListener("keydown", keyboard);
+      doc.removeEventListener("pointerdown", dismissOutside);
+      doc.removeEventListener("focusin", dismissOutside);
+    };
+  });
 </script>
 
-<details class="context-actions" bind:this={disclosure} bind:open onfocusout={dismiss}>
+<details class="context-actions" bind:this={disclosure} bind:open>
   <summary
     bind:this={trigger}
     class={{ active }}

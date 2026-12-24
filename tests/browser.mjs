@@ -135,6 +135,11 @@ try {
       registerEvent() {}
       registerDomEvent() {}
     }
+    class Notice {
+      constructor(message) {
+        (window.notices ??= []).push(message);
+      }
+    }
     class Modal {
       constructor() {
         this.containerEl = document.createElement("dialog");
@@ -181,12 +186,14 @@ try {
           };
         },
         async readFile() {
-          return JSON.stringify({
+          window.connection ??= {
             host: "urn:uuid:00000000-0000-4000-8000-000000000001",
             active: "mock",
             registrations: [
               {
                 clientId: "mock",
+                account: "learner@example.test",
+                idToken: "simulated",
                 credentials: {
                   access: "simulated",
                   expires: Date.now() + 3600000,
@@ -194,7 +201,21 @@ try {
                 },
               },
             ],
-          });
+          };
+          return JSON.stringify(window.connection);
+        },
+        async open() {
+          let contents;
+          return {
+            writeFile: async (value) => (contents = value),
+            async sync() {},
+            async close() {
+              window.pendingConnection = JSON.parse(contents);
+            },
+          };
+        },
+        async rename() {
+          window.connection = window.pendingConnection;
         },
         async mkdir() {},
         async rmdir() {},
@@ -206,10 +227,15 @@ try {
             end(body) {
               const payload = url.pathname.endsWith("/models")
                 ? JSON.stringify({
-                    models: [{ slug: "test-model", display_name: "Test", visibility: "list" }],
+                    models: [
+                      { slug: "test-model", display_name: "Test", visibility: "list" },
+                      { slug: "other-model", display_name: "Other", visibility: "list" },
+                    ],
                   })
                 : (() => {
                     const content = JSON.parse(body).input[0].content;
+                    if (content === "Verify the ChatGPT connection.")
+                      return 'data: {"type":"response.output_text.delta","delta":"Lexicon connected."}\n\ndata: {"type":"response.completed"}\n\n';
                     const input = JSON.parse(Array.isArray(content) ? content[0].text : content);
                     if ("suggestMissing" in input) {
                       (window.importRequests ??= []).push(input);
@@ -298,6 +324,7 @@ try {
             ItemView,
             TFolder,
             Modal,
+            Notice,
             Platform: {
               get isPhone() {
                 return !!window.mockPhone;
@@ -1406,7 +1433,8 @@ try {
   assert.equal(await newDefault.inputValue(), "3");
   assert.equal(await practiceDefault.inputValue(), "8");
   await button("Reload").click();
-  await text("Library reloaded.");
+  await page.waitForFunction(() => window.notices?.includes("Library reloaded."));
+  assert.equal(await host.getByText("Library reloaded.", { exact: true }).count(), 0);
   await practiceDefault.fill("0");
   await practiceDefault.blur();
   await text("Saved");
@@ -1549,10 +1577,99 @@ try {
     await window.openView();
   });
   await button("Settings").filter({ visible: true }).click();
-  await page.getByRole("combobox", { name: "Model" }).waitFor();
+  const modelSelect = page.getByRole("combobox", { name: "Model" });
+  const accountSelect = page.getByRole("combobox", { name: "ChatGPT account" });
+  const accountMenu = page.getByLabel("ChatGPT account actions", { exact: true });
+  const accountActions = page.locator(".ai-settings .context-panel button");
+  await modelSelect.waitFor();
+  assert.equal(await modelSelect.inputValue(), "test-model");
+  await text("Connected · Using ChatGPT plan");
+  await text("learner@example.test");
+  assert.equal(await accountSelect.count(), 0);
+  const usageLink = page.getByRole("link", { name: "Manage usage" });
+  assert.equal(await usageLink.getAttribute("href"), "https://chatgpt.com/settings/usage");
+  const privacyDisclosure = page.getByText("What is shared with ChatGPT?", { exact: true });
+  await privacyDisclosure.press("Enter");
+  await page.getByRole("link", { name: "ChatGPT plan access" }).waitFor();
+  await privacyDisclosure.press("Enter");
   await resizePane(1024);
   await capture("connected");
+  await resizePane(320);
+  await accountMenu.press("Enter");
+  await accountActions.first().waitFor();
+  assert.deepEqual(
+    (await accountActions.allTextContents()).map((label) => label.trim()),
+    ["Reconnect", "Add account", "Verify connection", "Disconnect"],
+  );
+  assert(await isFocused(button("Reconnect")));
+  await page.keyboard.press("Escape");
+  await accountActions.first().waitFor({ state: "hidden" });
+  assert(await isFocused(accountMenu));
+  await accountMenu.click();
+  const serviceName = page.locator(".ai-settings .connection-row strong");
+  await serviceName.scrollIntoViewIfNeeded();
+  const serviceBox = await serviceName.boundingBox();
+  await page.mouse.click(serviceBox.x + serviceBox.width / 2, serviceBox.y + serviceBox.height / 2);
+  await accountActions.first().waitFor({ state: "hidden" });
+  await accountMenu.press("Enter");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  assert(await isFocused(button("Verify connection")));
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() =>
+    window.notices.includes("Verified: a request completed using your ChatGPT plan."),
+  );
+  assert(await isFocused(accountMenu));
+  await fit();
   await resizePane(390);
+  await page.evaluate(() => {
+    const [primary] = window.connection.registrations;
+    window.connection.registrations.push(
+      { ...primary, clientId: "other", account: "other@example.test", model: "other-model" },
+      { ...primary, clientId: "same-name" },
+    );
+  });
+  await openLanguage("Spanish");
+  await button("Settings").filter({ visible: true }).click();
+  await accountSelect.waitFor();
+  assert.deepEqual(await accountSelect.locator("option").allTextContents(), [
+    "learner@example.test · 1",
+    "other@example.test",
+    "learner@example.test · 2",
+  ]);
+  assert.equal(await accountSelect.inputValue(), "mock");
+  await accountSelect.selectOption("other");
+  await modelSelect
+    .locator("option:checked")
+    .filter({ hasText: "Other" })
+    .waitFor({ state: "attached" });
+  await accountMenu.click();
+  await button("Disconnect").click();
+  const connectionError = page.getByRole("alert").filter({ hasText: "Signed out locally." });
+  await connectionError.waitFor();
+  await button("Continue with ChatGPT").waitFor();
+  await accountMenu.click();
+  await button("Add account").waitFor();
+  assert.equal(await button("Disconnect").count(), 0);
+  assert(await connectionError.isVisible());
+  await page.keyboard.press("Escape");
+  await openLanguage("Spanish");
+  await openTopic("Directions");
+  await button("Edit la entrada").click();
+  await button("Fill with AI").click();
+  await accountMenu.press("Enter");
+  await button("Add account").waitFor();
+  await page.keyboard.press("Escape");
+  await accountActions.first().waitFor({ state: "hidden" });
+  assert(await isFocused(accountMenu));
+  await button("Back to draft").click();
+  await button("Close dialog").click();
+  await button("Settings").filter({ visible: true }).click();
+  await accountSelect.selectOption("mock");
+  await modelSelect
+    .locator("option:checked")
+    .filter({ hasText: "Test" })
+    .waitFor({ state: "attached" });
   const translateInto = page.getByRole("combobox", { name: "Translate into" });
   await openLanguage("Spanish");
   await openTopic("Colors");

@@ -562,8 +562,8 @@
       <p class="caption">
         Extraction sends source content to ChatGPT. Only share what you have permission to send.
       </p>
-      <details bind:open={showPrivacy}>
-        <summary>What is shared?</summary>
+      <details class="privacy-disclosure" bind:open={showPrivacy}>
+        <summary><Icon name="chevron" /> What is shared?</summary>
         <div class="caption import-privacy-details">
           <p>
             Your configured ChatGPT model receives the source content, the study and translation

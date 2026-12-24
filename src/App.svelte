@@ -1,6 +1,6 @@
 <script lang="ts">
   import { flushSync, onMount, tick } from "svelte";
-  import { setTooltip, type App as ObsidianApp } from "obsidian";
+  import { Notice, setTooltip, type App as ObsidianApp } from "obsidian";
   import {
     activeCards,
     languageDeletion,
@@ -167,7 +167,6 @@
   let savingDefaults = $state(false);
   let queuedDefaults = false;
   let defaultsNotice = $state("");
-  let reloadNotice = $state("");
   let invalidDefaults = $derived(
     !validLimit(defaultNewPerDay) || (!unlimited && !validLimit(defaultReviewPerDay)),
   );
@@ -310,7 +309,7 @@
   }
   function readStudyDefaults() {
     if (savingDefaults) return;
-    defaultsNotice = reloadNotice = "";
+    defaultsNotice = "";
     defaultProfile = lib?.profile;
     defaultNewPerDay = defaultProfile?.newPerDay ?? null;
     unlimited = defaultProfile?.reviewPerDay === undefined;
@@ -652,7 +651,7 @@
     await refresh();
     if (section === "settings" && !blocked) {
       readStudyDefaults();
-      reloadNotice = "Library reloaded.";
+      if (!closed) new Notice("Library reloaded.");
     }
     reloading = false;
     if (recovering || blocked) focus(blocked ? ".reload" : "h1");
@@ -762,15 +761,6 @@
       e.stopPropagation();
       return;
     }
-    if (e.key === "Escape" && e.target instanceof Element) {
-      const disclosure = e.target.closest<HTMLDetailsElement>(".context-actions[open]");
-      if (disclosure) {
-        disclosure.open = false;
-        disclosure.querySelector("summary")?.focus();
-        e.preventDefault();
-        return;
-      }
-    }
     if (
       screen !== "study" ||
       busy ||
@@ -818,13 +808,6 @@
     };
     target.addEventListener("pf-refresh", changed);
     target.addEventListener("keydown", keyboard);
-    const dismissOutside = (event: Event) => {
-      if (!(event.target instanceof Element)) return;
-      for (const menu of main?.querySelectorAll<HTMLDetailsElement>(".context-actions[open]") ?? [])
-        if (!menu.contains(event.target)) menu.open = false;
-    };
-    target.ownerDocument.addEventListener("pointerdown", dismissOutside);
-    target.ownerDocument.addEventListener("focusin", dismissOutside);
     const clock = window.setInterval(() => {
       if (!busy) {
         now = service.now();
@@ -856,8 +839,6 @@
       clearTimeout(timer);
       target.removeEventListener("pf-refresh", changed);
       target.removeEventListener("keydown", keyboard);
-      target.ownerDocument.removeEventListener("pointerdown", dismissOutside);
-      target.ownerDocument.removeEventListener("focusin", dismissOutside);
     };
   });
 </script>
@@ -1353,9 +1334,6 @@
                   </dd>
                 </div>
               </dl>
-              {#if reloadNotice && !reloading}<p class="caption" role="status">
-                  {reloadNotice}
-                </p>{/if}
             </section>
           </div>
         {/if}

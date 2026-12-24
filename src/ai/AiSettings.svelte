@@ -1,5 +1,8 @@
 <script lang="ts">
+  import { Notice } from "obsidian";
   import { onMount } from "svelte";
+  import ContextMenu from "../ContextMenu.svelte";
+  import Icon from "../Icon.svelte";
   import { aiMessage } from "./chatgpt-auth";
   import type { ChatGPTProvider } from "./chatgpt-provider";
 
@@ -32,6 +35,20 @@
   let notice = $state("");
   let closed = false;
   let active = $derived(status?.profiles.find((item) => item.id === status?.active));
+  let accounts = $derived.by(() => {
+    const profiles = status?.profiles ?? [];
+    const names = profiles.map((profile) => profile.account ?? "ChatGPT");
+    const counts = new Map<string, number>();
+    for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+    const occurrences = new Map<string, number>();
+    return profiles.map(({ id }, index) => {
+      const name = names[index];
+      if (counts.get(name) === 1) return { id, label: name };
+      const occurrence = (occurrences.get(name) ?? 0) + 1;
+      occurrences.set(name, occurrence);
+      return { id, label: `${name} · ${occurrence}` };
+    });
+  });
   const usage = "https://chatgpt.com/settings/usage";
   function connect(fresh = false) {
     return run("signIn", async () => {
@@ -55,7 +72,8 @@
     try {
       await operation?.();
       await refresh();
-      if (action === "verify") notice = "Verified: a request completed using your ChatGPT plan.";
+      if (action === "verify" && !closed)
+        new Notice("Verified: a request completed using your ChatGPT plan.");
       if (action === "signIn" && !active?.connected)
         notice =
           "Signed in. Reconnect and allow ChatGPT plan usage to enable vocabulary generation.";
@@ -103,41 +121,79 @@
         </p>
       </div>
       {#if provider}
-        {#if task === "signIn"}
-          <button onclick={() => provider.connection.cancelSignIn()}>Cancel sign-in</button>
-        {:else if active?.connected}
-          <button
-            disabled={!!task || !active.signedIn}
-            onclick={() => run("disconnect", () => provider.connection.disconnect())}
-          >
-            Disconnect
-          </button>
-        {:else}
-          <button class="primary" disabled={!!task} onclick={() => connect()}>
-            Continue with ChatGPT
-          </button>
-        {/if}
+        <div class="actions">
+          {#if task === "signIn"}
+            <button onclick={() => provider.connection.cancelSignIn()}>Cancel sign-in</button>
+          {:else if !active?.connected}
+            <button class="primary" disabled={!!task} onclick={() => connect()}>
+              Continue with ChatGPT
+            </button>
+          {/if}
+          {#if active}
+            <ContextMenu label="ChatGPT account actions">
+              {#snippet children(close)}
+                {#snippet accountAction(
+                  label: string,
+                  perform: () => Promise<void>,
+                  danger = false,
+                )}
+                  <button
+                    class={["quiet", { "context-danger": danger }]}
+                    disabled={!!task}
+                    onclick={() => {
+                      close();
+                      void perform();
+                    }}
+                  >
+                    {label}
+                  </button>
+                {/snippet}
+                {#if active?.connected}
+                  {@render accountAction("Reconnect", connect)}
+                {/if}
+                {@render accountAction("Add account", () => connect(true))}
+                {#if active?.connected}
+                  {@render accountAction("Verify connection", () =>
+                    run("verify", () => provider.verify()),
+                  )}
+                {/if}
+                {#if active?.signedIn}
+                  {@render accountAction(
+                    "Disconnect",
+                    () => run("disconnect", () => provider.connection.disconnect()),
+                    true,
+                  )}
+                {/if}
+              {/snippet}
+            </ContextMenu>
+          {/if}
+        </div>
       {/if}
     </div>
     {#if provider}
-      {#if status?.profiles.length}
+      {#if accounts.length === 1}
+        <div>
+          <span>ChatGPT account</span>
+          <span class="account-name">{accounts[0].label}</span>
+        </div>
+      {:else if accounts.length > 1}
         <label class="field">
           ChatGPT account
           <select
-            value={status.active}
+            value={status?.active}
             disabled={!!task}
             onchange={(e) => {
               const id = e.currentTarget.value;
               void run("account", () => provider.connection.select(id));
             }}
           >
-            {#each status.profiles as profile, index (profile.id)}
-              <option value={profile.id}>{profile.account ?? "ChatGPT"} · {index + 1}</option>
+            {#each accounts as account (account.id)}
+              <option value={account.id}>{account.label}</option>
             {/each}
           </select>
         </label>
       {/if}
-      {#if active?.connected && catalog?.models.length}
+      {#if active?.connected && catalog?.id === active.id && catalog.models.length}
         <label class="field">
           Model
           <select
@@ -155,28 +211,6 @@
           </select>
         </label>
       {/if}
-      {#if active}
-        <details>
-          <summary>Account actions</summary>
-          <div class="actions">
-            {#if active.connected}
-              <button disabled={!!task} onclick={() => connect()}> Reconnect </button>
-            {/if}
-            <button disabled={!!task} onclick={() => connect(true)}> Add account </button>
-            {#if active.connected}
-              <button disabled={!!task} onclick={() => run("verify", () => provider.verify())}>
-                Verify connection
-              </button>
-            {/if}
-            {#if !active.connected && active.signedIn}<button
-                disabled={!!task}
-                onclick={() => run("disconnect", () => provider.connection.disconnect())}
-              >
-                Disconnect
-              </button>{/if}
-          </div>
-        </details>
-      {/if}
     {/if}
     <a href={usage} target="_blank" rel="noopener noreferrer">
       Manage usage <span aria-hidden="true">↗</span>
@@ -189,8 +223,8 @@
       credits, subject to usage limits. Access depends on your account, workspace and region. No
       separate API billing.
     </p>
-    <details>
-      <summary>What is shared with ChatGPT?</summary>
+    <details class="privacy-disclosure">
+      <summary><Icon name="chevron" /> What is shared with ChatGPT?</summary>
       <p>
         Generation sends the word or first meaning (both if supplied), languages, topic name, level
         and instructions. Bulk requests include generation options and previously suggested words.

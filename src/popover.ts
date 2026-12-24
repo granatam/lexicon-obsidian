@@ -3,7 +3,7 @@ export function anchored(panel: HTMLElement) {
   const doc = panel.ownerDocument;
   const view = doc.defaultView;
   const anchor = panel.parentElement?.querySelector("summary");
-  const pane = anchor?.closest(".library");
+  const pane = anchor?.closest(".library, .lexicon-dialog .modal-content");
   if (!view || !anchor || !pane) throw new Error("Missing Lexicon popover anchor");
   panel.popover = "manual";
   panel.showPopover();
