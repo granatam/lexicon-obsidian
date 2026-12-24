@@ -1560,9 +1560,10 @@
   width: min(460px, calc(100% - 24px));
 }
 .pf .study-setup {
+  container: study-setup / inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-16);
+  gap: var(--space-12);
 }
 .pf .choice-group {
   padding: 0;
@@ -1575,7 +1576,10 @@
   padding: 0 0 var(--space-8);
   font-weight: var(--weight-heading);
 }
-.pf :is(.setup-choices, .segments) {
+.pf .study-setup legend {
+  padding-bottom: var(--space-4);
+}
+.pf :is(.vocabulary-options, .segments) {
   background: var(--sidebar);
   border-radius: var(--group-radius);
   padding-inline: var(--space-12);
@@ -1597,8 +1601,35 @@
 .pf .quantity-options .mode-choice {
   flex-basis: 3.25rem;
 }
-.pf .mode-choice svg {
+.pf .study-setup .mode-choice svg {
   color: var(--accent-text);
+}
+.pf .study-setup .mode-choice:not(:has(:checked)) svg {
+  visibility: hidden;
+}
+.pf .study-setup .mode-choice {
+  min-height: var(--control);
+}
+.pf .direction-options .mode-choice {
+  flex-basis: auto;
+  white-space: nowrap;
+}
+.pf .direction-options svg {
+  display: none;
+}
+/* Use the space inside the modal, scaled to the interface font size. */
+@container study-setup (width < 24em) {
+  .pf .direction-options {
+    flex-direction: column;
+  }
+  .pf .direction-options .mode-choice {
+    padding-inline: var(--space-8);
+    text-align: start;
+    white-space: normal;
+  }
+  .pf .direction-options svg {
+    display: block;
+  }
 }
 .pf .mode-choice {
   position: relative;
@@ -1608,8 +1639,12 @@
   gap: var(--space-12);
   cursor: pointer;
 }
-.pf .setup-choices:not(.segments) .mode-choice:not(:last-child) {
+.pf .vocabulary-options .mode-choice:not(:last-child) {
   border-block-end: 1px solid var(--line);
+}
+.pf .vocabulary-options small {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
 }
 .pf .segments .mode-choice:has(:checked) {
   background: var(--surface);

@@ -37,20 +37,20 @@
   const directionChoices = [
     {
       value: "forward",
-      label: "Word to meaning",
+      label: "Word → Meaning",
       description: "Recall the meaning or definition.",
     },
     {
       value: "reverse",
-      label: "Meaning to word",
+      label: "Meaning → Word",
       description: "Recall the original word or phrase.",
     },
     { value: "mixed", label: "Mixed", description: "Randomly choose a direction for each card." },
   ] as const;
   const vocabularyChoices = [
-    { value: "scheduled", label: "Due for review" },
+    { value: "scheduled", label: "To practice" },
     { value: "new", label: "New words" },
-    { value: "all", label: "Review and new words" },
+    { value: "all", label: "Practice and new words" },
   ] as const;
 </script>
 
@@ -58,18 +58,13 @@
   class="study-setup"
   onsubmit={(e) => {
     e.preventDefault();
-    start($state.snapshot(choices));
+    if (!busy && size > 0) start($state.snapshot(choices));
   }}
 >
-  <div>
-    <p>{context}</p>
-    <p class="caption">
-      {number.format(queue.due.length)} to practice · {number.format(queue.fresh.length)} new
-    </p>
-  </div>
+  <p class="caption">{context}</p>
   <fieldset class="choice-group" disabled={busy}>
     <legend>Mode</legend>
-    <div class="setup-choices segments">
+    <div class="segments">
       {#each modeChoices as { value, label, description } (value)}
         <label class="mode-choice" title={description}>
           <span>{label}</span>
@@ -86,11 +81,11 @@
   </fieldset>
   <fieldset class="choice-group" disabled={busy}>
     <legend>Direction</legend>
-    <div class="setup-choices">
+    <div class="segments direction-options">
       {#each directionChoices as { value, label, description } (value)}
         <label class="mode-choice" title={description}>
           <span>{label}</span>
-          {#if choices.direction === value}<Icon name="check" />{/if}
+          <Icon name="check" />
           <input
             type="radio"
             name={`${libraryTitle}-direction`}
@@ -104,19 +99,20 @@
   </fieldset>
   <fieldset class="choice-group" disabled={busy}>
     <legend>Vocabulary</legend>
-    <div class="setup-choices">
-      {#each vocabularyChoices as { value, label }}
+    <div class="vocabulary-options">
+      {#each vocabularyChoices as { value, label } (value)}
         <label class="mode-choice">
           <span>{label}</span>
-          <small>
+          <small id={`${libraryTitle}-${value}`}>
             {number.format(studyItems(queue, value).length)}
           </small>
-          {#if choices.vocabulary === value}<Icon name="check" />{/if}
+          <Icon name="check" />
           <input
             type="radio"
             name={`${libraryTitle}-vocabulary`}
             {value}
             aria-label={label}
+            aria-describedby={`${libraryTitle}-${value}`}
             bind:group={choices.vocabulary}
           />
         </label>
@@ -125,8 +121,8 @@
   </fieldset>
   <fieldset class="choice-group" disabled={busy}>
     <legend>Session size</legend>
-    <div class="setup-choices segments">
-      {#each sessionSizes as value}
+    <div class="segments">
+      {#each sessionSizes as value (value)}
         <label class="mode-choice">
           <span>{value}</span><input
             type="radio"

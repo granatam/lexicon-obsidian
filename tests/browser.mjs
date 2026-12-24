@@ -973,13 +973,38 @@ try {
   assert.equal(await page.getByText("Café con leche", { exact: true }).count(), 1);
 
   await start("Study topic: Food & drinks");
+  const setup = page.locator(".study-setup");
+  const directions = setup.getByRole("group", { name: "Direction" }).getByRole("radio");
+  const directionRows = () =>
+    directions.evaluateAll((options) => options.map((el) => el.getBoundingClientRect().top));
+  assert.equal(new Set(await directionRows()).size, 1);
+  assert.equal(await setup.getByText("Spanish · Food & drinks", { exact: true }).count(), 1);
+  const countEdges = await setup
+    .getByRole("group", { name: "Vocabulary" })
+    .locator("small")
+    .evaluateAll((counts) => counts.map((el) => el.getBoundingClientRect().right));
+  assert.equal(new Set(countEdges).size, 1);
+  assert.deepEqual(
+    await setup.getByRole("group", { name: "Vocabulary" }).locator("small").allTextContents(),
+    ["0", "2", "2"],
+  );
   await capture("setup");
-  await narrowDialog("setup-compact");
   assert(await page.getByRole("radio", { name: "Flashcards" }).isChecked());
-  assert(await page.getByRole("radio", { name: "Word to meaning" }).isChecked());
+  assert(await directions.first().isChecked());
+  await directions.first().press("ArrowRight");
+  await page.setViewportSize({ width: 320, height: 500 });
+  assert.equal(new Set(await directionRows()).size, 3);
+  assert(await directions.nth(1).isChecked());
+  assert(await isFocused(directions.nth(1)));
+  await narrowDialog("setup-compact");
   assert(await page.getByRole("radio", { name: "25", exact: true }).isChecked());
+  assert.deepEqual(
+    await setup.getByRole("group", { name: "Session size" }).locator("label").allTextContents(),
+    ["10", "25", "50", "100", "All"],
+  );
   await choose("All");
-  await choose("Due for review");
+  assert(await button("Study 2 words").isEnabled());
+  await choose("To practice");
   assert(await button("Study 0 words").isDisabled());
   await page.getByRole("radio", { name: "Flashcards" }).press("Escape");
   await heading("Food & drinks");
@@ -1102,7 +1127,7 @@ try {
   assert(await page.getByRole("radio", { name: "New words", exact: true }).isChecked());
   assert(await page.getByRole("radio", { name: "Type answer" }).isChecked());
   await choose("Flashcards");
-  await choose("Meaning to word");
+  await choose("Meaning → Word");
   await button("Study 1 word").click();
   await prompt("an opening in a wall");
   await page.locator(".study-prompt").press("Space");
@@ -1162,7 +1187,7 @@ try {
   await home();
   assert(await button("Study: French").locator('svg[aria-hidden="true"]').isVisible());
   await start("Study: French");
-  assert(await page.getByRole("radio", { name: "Meaning to word" }).isChecked());
+  assert(await page.getByRole("radio", { name: "Meaning → Word" }).isChecked());
   await button("Cancel").click();
   await heading("Home");
   await start("Study: French");
