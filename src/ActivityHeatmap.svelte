@@ -59,7 +59,7 @@
 <section class="activity" aria-labelledby={heading}>
   <div class="activity-header">
     <h2 id={heading}>Study activity</h2>
-    <span>Last 6 months</span>
+    <span>Last 12 months</span>
   </div>
   {#if "studiedToday" in scope}<p class="activity-summary">
       <strong>{numberFormat.format(scope.studiedToday)}</strong>

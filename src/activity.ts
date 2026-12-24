@@ -27,10 +27,10 @@ function dateKey(date: Date) {
 }
 
 export function activityStart(today: string) {
-  // (six months ago, today], clamping the anniversary to month end.
+  // (twelve months ago, today], clamping the anniversary to month end.
   const date = new Date(today);
   const day = date.getUTCDate();
-  date.setUTCMonth(date.getUTCMonth() - 5, 0);
+  date.setUTCMonth(date.getUTCMonth() - 11, 0);
   date.setUTCDate(Math.min(day, date.getUTCDate()) + 1);
   return dateKey(date);
 }

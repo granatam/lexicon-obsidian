@@ -116,16 +116,16 @@ it("handles the repeated fall-back hour and a profile date ahead of UTC", () => 
   expect(localDay(format("UTC"), at)).toBe("2025-12-31");
 });
 
-it("clamps the rolling six months across leap years and partial weeks", () => {
-  const today = "2024-08-31";
+it("clamps the rolling 12 months across leap years and partial weeks", () => {
+  const today = "2024-02-29";
   const start = activityStart(today);
-  expect(start).toBe("2024-03-01");
-  expect(activityStart("2026-03-01")).toBe("2025-09-02");
+  expect(start).toBe("2023-03-01");
+  expect(activityStart("2026-03-01")).toBe("2025-03-02");
   const days = activityCalendar(start, today, new Map());
-  expect(days).toHaveLength(184);
-  expect(days[0]).toEqual({ date: start, count: 0, level: 0, week: 1, weekday: 5 });
-  expect(days[3]).toMatchObject({ date: "2024-03-04", week: 2, weekday: 1 });
-  expect(days.at(-1)).toMatchObject({ date: today, week: 27, weekday: 6 });
+  expect(days).toHaveLength(366);
+  expect(days[0]).toEqual({ date: start, count: 0, level: 0, week: 1, weekday: 3 });
+  expect(days[5]).toMatchObject({ date: "2023-03-06", week: 2, weekday: 1 });
+  expect(days.at(-1)).toMatchObject({ date: today, week: 53, weekday: 4 });
   expect(days.every(({ count, level }) => count === 0 && level === 0)).toBe(true);
 });
 

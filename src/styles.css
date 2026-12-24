@@ -914,18 +914,18 @@
 }
 .pf .activity-scroll {
   --weekday-width: 2.6em;
-  --cell-gap: clamp(3px, 0.5cqi, 4px);
+  --cell-size: 13px;
+  --cell-gap: 3px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scroll-padding-left: calc(var(--weekday-width) + var(--cell-gap));
 }
 .pf .activity-grid {
   display: grid;
-  grid-template-columns: var(--weekday-width) repeat(var(--weeks), minmax(0, 1fr));
-  grid-template-rows: 1.3em repeat(7, auto);
+  width: max-content;
+  grid-template-columns: var(--weekday-width) repeat(var(--weeks), var(--cell-size));
+  grid-template-rows: 1.3em repeat(7, var(--cell-size));
   align-items: center;
-  min-width: calc(var(--weekday-width) + var(--weeks) * (13px + var(--cell-gap)));
-  max-width: calc(var(--weekday-width) + var(--weeks) * (28px + var(--cell-gap)));
   gap: var(--cell-gap);
 }
 .pf .activity-grid::before {

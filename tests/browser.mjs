@@ -480,39 +480,61 @@ try {
     "rgb(255, 255, 255)",
   );
   await fit();
-  const weeks = () => activityGrid.evaluate((el) => Number(el.style.getPropertyValue("--weeks")));
-  const gridFits = () =>
-    activityGrid.evaluate((el) => {
-      const { width } = el.getBoundingClientRect();
+  async function checkHeatmap() {
+    await activity.getByText("Last 12 months").waitFor();
+    const layout = await activityGrid.evaluate((el) => {
       const viewport = el.parentElement.getBoundingClientRect();
-      const cell = el.querySelector(".activity-cell").getBoundingClientRect();
       const latest = el.querySelector('[data-date="2026-01-15"]').getBoundingClientRect();
+      const previousWeek = el.querySelector('[data-date="2026-01-08"]').getBoundingClientRect();
+      const yesterday = el.querySelector('[data-date="2026-01-14"]').getBoundingClientRect();
       const monday = el.querySelector('[data-date="2026-01-12"]').getBoundingClientRect();
       const label = el.querySelector(".activity-weekday").getBoundingClientRect();
       const january = [...el.querySelectorAll(".activity-month")].at(-1).getBoundingClientRect();
       const first = el.querySelector('[data-date="2026-01-01"]').getBoundingClientRect();
-      return (
-        width >= viewport.width - 1 &&
-        Math.abs(latest.right - viewport.right) < 1 &&
-        Math.abs(monday.top + monday.height / 2 - label.top - label.height / 2) < 1 &&
-        Math.abs(label.left - viewport.left) < 1 &&
-        Math.abs(first.left - january.left) < 1 &&
-        cell.width >= 12.9 &&
-        cell.width <= 28.1 &&
-        (viewport.width < 700 || cell.width > 20) &&
-        Math.abs(cell.width - cell.height) < 1
-      );
+      return {
+        cell: [latest.width, latest.height],
+        gap: [latest.left - previousWeek.right, latest.top - yesterday.bottom],
+        latestAtEnd: Math.abs(latest.right - viewport.right) < 1,
+        weekdayAligned: Math.abs(monday.top + monday.height / 2 - label.top - label.height / 2) < 1,
+        monthAligned: Math.abs(first.left - january.left) < 1,
+      };
     });
-  await page.waitForFunction(
-    () => Number(document.querySelector(".activity-grid").style.getPropertyValue("--weeks")) > 1,
-  );
-  const mobileWeeks = await weeks();
+    assert.deepEqual(layout, {
+      cell: [13, 13],
+      gap: [3, 3],
+      latestAtEnd: true,
+      weekdayAligned: true,
+      monthAligned: true,
+    });
+    assert.equal(await day("2025-01-15").count(), 0);
+    assert.equal(await day("2025-01-16").count(), 1);
+    assert.equal(await day("2026-01-16").count(), 0);
+  }
+  async function scrollToOldest() {
+    const positions = await activityGrid.evaluate((grid) => {
+      const viewport = grid.parentElement;
+      const labels = [...grid.querySelectorAll(".activity-weekday")];
+      const labelPositions = () => labels.map((label) => label.getBoundingClientRect().left);
+      const before = labelPositions();
+      viewport.scrollLeft = -viewport.scrollWidth;
+      const oldest = grid.querySelector('[data-date="2025-01-16"]').getBoundingClientRect();
+      return {
+        before,
+        after: labelPositions(),
+        left: viewport.getBoundingClientRect().left,
+        labelRight: labels[0].getBoundingClientRect().right,
+        oldestLeft: oldest.left,
+        scrolled: viewport.scrollLeft < 0,
+      };
+    });
+    assert(positions.scrolled);
+    assert.deepEqual(positions.after, positions.before);
+    assert(positions.after.every((left) => Math.abs(left - positions.left) < 1));
+    assert(positions.oldestLeft >= positions.labelRight);
+  }
   await text("0 cards studied today");
-  assert(await gridFits());
-  assert.equal(await day("2026-01-16").count(), 0);
-  await activity.getByText("Last 6 months").waitFor();
-  assert.equal(await day("2025-07-15").count(), 0);
-  assert.equal(await day("2025-07-16").count(), 1);
+  await checkHeatmap();
+  await scrollToOldest();
 
   // Catalog works from compact navigation and won't add a language twice.
   await touchSize(button("Add language").filter({ visible: true }));
@@ -535,6 +557,8 @@ try {
   assert.equal(await page.locator(".catalog-row").count(), 1);
   await french.click();
   await heading("French");
+  await checkHeatmap();
+  await scrollToOldest();
   await answerCount(0);
   await page.getByLabel("Language options").click();
   assert.equal(await button("Rename language").count(), 0);
@@ -542,6 +566,7 @@ try {
   await heading("Delete French?");
   await button("Delete language").click();
   await heading("Home");
+  await checkHeatmap();
   assert.equal((await markdown("Flashcards/Languages/")).length, 0);
   await addLanguage();
   await french.click();
@@ -965,15 +990,13 @@ try {
       await home();
       await heading("Home");
       await fit();
-      assert(await gridFits());
+      await checkHeatmap();
       await openLanguage("Spanish");
       await fit();
-      assert(await gridFits());
-      const spanishWidth = (await activityGrid.boundingBox()).width;
+      await checkHeatmap();
       await openLanguage("English");
-      assert.equal((await activityGrid.boundingBox()).width, spanishWidth);
+      await checkHeatmap();
       await openLanguage("Spanish");
-      assert.equal(await weeks(), mobileWeeks);
       await openTopic("Food & drinks");
       await fit();
     }
