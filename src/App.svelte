@@ -1189,7 +1189,7 @@
         {#if section === "home"}
           <div class="home page-grid">
             <section class="panel-section" aria-labelledby={myLanguagesTitle}>
-              <div class="actions">
+              <div class="toolbar">
                 <h2 id={myLanguagesTitle}>My languages</h2>
                 <button
                   class="quiet icon"
@@ -1205,12 +1205,12 @@
                   {const summary = $derived(queues.get({ language: code }))}
                   <li class="daily-entry">
                     <button
-                      class="quiet daily-language-link"
+                      class="quiet list-row-link daily-language-link"
                       aria-label={languageName(code)}
                       onclick={() => openLanguage(code)}
                     >
-                      <span class="language-mark">{@render flag(code)}</span>
-                      <span>
+                      {@render flag(code)}
+                      <span class="list-row-label">
                         <strong>{languageName(code)}</strong>
                         <small>
                           {#if summary.all.length}
@@ -1320,8 +1320,8 @@
                       {const count = $derived(lib?.study.get(d.id)?.cardCount ?? 0)}
                       {const due = $derived(queues.get({ deckId: d.id }).due.length)}
                       <div class="topic-row" role="listitem">
-                        <button class="quiet topic-link" onclick={() => openDeck(d)}>
-                          <span>
+                        <button class="quiet list-row-link topic-link" onclick={() => openDeck(d)}>
+                          <span class="list-row-label">
                             <strong>{d.name}</strong>
                             <small>{wordCount(count)}</small>
                           </span>
