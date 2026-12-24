@@ -963,6 +963,44 @@ it("replays both learning steps and restores the last due card on undo", async (
   expect(restored.study.get(deck)).toMatchObject({ newToday: 1, reviewedToday: 2 });
 });
 
+it("calculates vocabulary coverage for a topic and across its language's topics", async () => {
+  const { service, item, event, deck, advance } = await setup();
+  await service.commit(item, event);
+  await service.card(deck, { front: "manzana", back: "apple" });
+  const otherSpanish = await service.deck("Food", "es");
+  await service.card(otherSpanish, { front: "pan", back: "bread" });
+  const emptyTopic = await service.deck("Empty", "es");
+  const english = await service.deck("English");
+  await service.card(english, { front: "window", back: "ventana" });
+  const unrated = await scan(service);
+  const bread = required(unrated.items.find(({ card }) => card.deck === otherSpanish));
+  await service.commit(bread, service.prepare(unrated, bread, "easy", service.id()));
+  const topic = { deckId: deck };
+  const language = { language: "es" };
+  const topicCoverage = { introduced: 1, total: 2, fraction: 1 / 2 };
+  const languageCoverage = { introduced: 2, total: 3, fraction: 2 / 3 };
+  const empty = { introduced: 0, total: 0, fraction: 0 };
+
+  const beforeDue = await scan(service);
+  expect(new StudyQueues(beforeDue, service.now()).get(topic).due).toHaveLength(0);
+  expect(studyProgress(beforeDue, topic)).toEqual(topicCoverage);
+  expect(studyProgress(beforeDue, language)).toEqual(languageCoverage);
+  expect(studyProgress(beforeDue, { deckId: emptyTopic })).toEqual(empty);
+  expect(studyProgress(beforeDue, { language: "fr" })).toEqual(empty);
+
+  advance(60_000);
+  const due = await scan(service);
+  expect(new StudyQueues(due, service.now()).get(topic).due).toHaveLength(1);
+  expect(studyProgress(due, topic)).toEqual(topicCoverage);
+  expect(studyProgress(due, language)).toEqual(languageCoverage);
+
+  await service.setStudyDefaults(due.profile, { newPerDay: 0, reviewPerDay: 0 });
+  const paused = await scan(service);
+  expect(new StudyQueues(paused, service.now()).get(language).all).toEqual([]);
+  expect(studyProgress(paused, topic)).toEqual(topicCoverage);
+  expect(studyProgress(paused, language)).toEqual(languageCoverage);
+});
+
 it("loads old settings and history unchanged when a deck overrides or clears its limits", async () => {
   const { data, service, deck, item, event, advance } = await setup();
   const profilePath = "Flashcards/Profile.md";
@@ -981,8 +1019,6 @@ it("loads old settings and history unchanged when a deck overrides or clears its
   expect(previous.fresh).toHaveLength(19);
   expect(previous.due[0].state).toMatchObject({ reps: 1, dueAt: new Date(service.now()) });
   expect(lib.study.get(deck)?.reviewedToday).toBe(1);
-  expect(studyProgress(lib.items, service.now() - 1)).toEqual({ introduced: 1, notDue: 1 });
-  expect(studyProgress(lib.items, service.now())).toEqual({ introduced: 1, notDue: 0 });
 
   const original = lib.decks[0];
   data.set(original.path, original.raw + "Deck notes\n");
@@ -992,7 +1028,6 @@ it("loads old settings and history unchanged when a deck overrides or clears its
   await service.setDeckLimits(edited, { newPerDay: 0, reviewPerDay: 0 });
   const limited = await scan(service);
   expect(new StudyQueues(limited, service.now()).get({ deckId: deck }).all).toEqual([]);
-  expect(studyProgress(limited.items, service.now())).toEqual({ introduced: 1, notDue: 0 });
   expect(limited.study.get(deck)?.reviewedToday).toBe(1);
   expect(limited.items.find((i) => i.card.id === item.card.id)).toEqual(previous.due[0]);
   await service.setDeckLimits(limited.decks[0], {});

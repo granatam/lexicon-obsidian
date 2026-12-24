@@ -111,16 +111,20 @@ export function studyItems(summary: StudyQueue, mode: StudyMode) {
   return mode === "scheduled" ? summary.due : mode === "new" ? summary.fresh : summary.all;
 }
 
-// Progress includes due words even when today's review allowance excludes them.
-export function studyProgress(items: readonly Item[], at: number) {
+export function studyProgress(lib: Library, scope: StudyScope) {
   let introduced = 0;
-  let notDue = 0;
-  for (const { state } of items) {
-    if (!state) continue;
-    introduced++;
-    if (+state.dueAt > at) notDue++;
+  let total = 0;
+  for (const { deck, cardCount, items } of lib.study.values()) {
+    if ("deckId" in scope ? deck.id !== scope.deckId : (deck.language ?? "") !== scope.language) {
+      continue;
+    }
+    // The full vocabulary includes words held out of scheduling by clock-skew warnings.
+    total += cardCount;
+    for (const { state } of items) {
+      if (state) introduced++;
+    }
   }
-  return { introduced, notDue };
+  return { introduced, total, fraction: total ? introduced / total : 0 };
 }
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);

@@ -217,9 +217,6 @@
     lib?.decks.filter((d) => (d.language ?? unassigned) === language) ?? [],
   );
   let languageDeckIds = $derived(new Set(languageDecks.map((d) => d.id)));
-  let languageWordCount = $derived(
-    languageDecks.reduce((total, deck) => total + (lib?.study.get(deck.id)?.cardCount ?? 0), 0),
-  );
   let canDeleteLanguage = $derived(!!language && !lib?.languageConflicts.has(language));
   let topic = $derived.by(() =>
     section === "language" ? languageDecks.find((d) => d.id === workspace.topic) : undefined,
@@ -229,8 +226,6 @@
   let languageItems = $derived(
     lib?.items.filter(({ card }) => languageDeckIds.has(card.deck)) ?? [],
   );
-  let languageIntroduced = $derived(languageItems.filter(({ state }) => state).length);
-  let topicProgress = $derived(studyProgress(pool, now));
   let aiVocabulary = $derived(
     lib && dialog?.kind === "generate"
       ? activeCards(lib, language).flatMap((card) =>
@@ -1015,7 +1010,14 @@
   {/if}
 {/snippet}
 
-{#snippet studySummary(queue: StudyQueue, scope: StudyScope, name: string, label: string)}
+{#snippet studySummary(
+  library: Library,
+  queue: StudyQueue,
+  scope: StudyScope,
+  name: string,
+  label: string,
+)}
+  {const { introduced, total, fraction } = $derived(studyProgress(library, scope))}
   <section class="study-summary" aria-label="Study summary">
     <div class="study-summary-row">
       <dl class="study-metrics">
@@ -1030,25 +1032,10 @@
       </dl>
       {@render reviewButton(scope, name, !queue.all.length, label)}
     </div>
-    {#if "language" in scope}
-      <ProgressMeter
-        fraction={languageWordCount ? languageIntroduced / languageWordCount : 0}
-        label="Introduced words"
-      />
-      <p class="caption">
-        {number.format(languageIntroduced)} of {wordCount(languageWordCount)} introduced
-      </p>
-    {:else}
-      <ProgressMeter
-        fraction={topicProgress.introduced ? topicProgress.notDue / topicProgress.introduced : 0}
-        label="Introduced words not due"
-      />
-      <p class="caption">
-        {topicProgress.introduced
-          ? `${number.format(topicProgress.notDue)} of ${number.format(topicProgress.introduced)} introduced ${topicProgress.introduced === 1 ? "word" : "words"} not due`
-          : "No introduced words yet"}
-      </p>
-    {/if}
+    <ProgressMeter {fraction} label="Introduced words" />
+    <p class="caption">
+      {number.format(introduced)} of {wordCount(total)} introduced
+    </p>
   </section>
 {/snippet}
 
@@ -1259,7 +1246,7 @@
                 {`More than one note in Flashcards/Languages/ uses the code ${language}.`}
               </p>
             {/if}
-            {@render studySummary(overview, { language }, languageName(language), "Study all")}
+            {@render studySummary(lib, overview, { language }, languageName(language), "Study all")}
             {#if language}
               <button class="import-words" onclick={openImport}>
                 <Icon name="file-up" /> Import words
@@ -1423,7 +1410,7 @@
         {/if}
         {#if topic && ready}
           <div class="page-grid topic-study">
-            {@render studySummary(ready, { deckId: topic.id }, topic.name, "Study topic")}
+            {@render studySummary(lib, ready, { deckId: topic.id }, topic.name, "Study topic")}
             {#if bulkSummary?.topic === topic.id}
               <p class="caption" role="status">{bulkSummary.message}</p>
             {/if}

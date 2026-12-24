@@ -329,7 +329,9 @@ try {
       "New words",
     ]);
     assert.deepEqual(await studySummary.locator("dd").allTextContents(), [practice, fresh]);
-    assert.equal(await studySummary.getByRole("progressbar").getAttribute("value"), progress);
+    const meter = studySummary.getByRole("progressbar", { name: "Introduced words" });
+    assert.equal(await meter.getAttribute("value"), String(progress));
+    assert.equal(await page.getByRole("progressbar").count(), 1);
     await studySummary.getByText(description, { exact: true }).waitFor();
     assert.equal(await studySummary.getByRole("button").locator("svg").count(), 1);
   }
@@ -654,7 +656,9 @@ try {
   await resizePane(375);
 
   await openLanguage("English");
+  await checkStudySummary("0", "0", 0, "0 of 0 words introduced");
   await addTopic("Greetings");
+  await checkStudySummary("0", "0", 0, "0 of 0 words introduced");
   await text("No words in this topic yet.");
   assert.equal(await page.getByRole("searchbox", { name: "Search vocabulary" }).count(), 0);
   await addWord("window", "an opening in a wall");
@@ -701,10 +705,9 @@ try {
   }
   await checkListMotion(page.locator(".topic-see-all"), ".plain-list .disclosure");
   await heading("Topics 6");
-  await checkStudySummary("0", "2", "0", "0 of 2 words introduced");
+  await checkStudySummary("0", "2", 0, "0 of 2 words introduced");
   assert.equal(await spanishSidebarButton.count(), 1);
   assert.equal(await spanishSidebarCount.count(), 0);
-  assert.equal(await page.getByRole("progressbar").count(), 1);
   assert.equal(await button("Add topic").getAttribute("data-host-tooltip"), null);
   const foodTopic = page.locator(".topic-link").filter({ hasText: "Food & drinks" });
   assert.equal(await foodTopic.innerText(), "Food & drinks\n2 words");
@@ -719,7 +722,7 @@ try {
   await measure("settings");
   await openLanguage("Spanish");
   await openTopic("Food & drinks");
-  await checkStudySummary("0", "2", "0", "No introduced words yet");
+  await checkStudySummary("0", "2", 0, "0 of 2 words introduced");
   await measure("topic");
   assert.equal(await page.locator(".topic-vocabulary .word-row").count(), 2);
   assert.equal(await button("Filter").count(), 1);
@@ -969,10 +972,10 @@ try {
   await capture("summary");
   await button("Done").click();
   await heading("Food & drinks");
-  await checkStudySummary("0", "0", "1", "2 of 2 introduced words not due");
+  await checkStudySummary("0", "0", 1, "2 of 2 words introduced");
   assert(await button("Study topic: Food & drinks").isDisabled());
   await openLanguage("Spanish");
-  await checkStudySummary("0", "0", "1", "2 of 2 words introduced");
+  await checkStudySummary("0", "0", 1, "2 of 2 words introduced");
   await openTopic("Food & drinks");
   await heading("Food & drinks");
   const card = (await markdown("Flashcards/Cards/")).find(({ raw }) =>
@@ -1287,9 +1290,9 @@ try {
   assert(Number(fresh) > 0);
   assert.equal((await spanishSidebarCount.textContent()).trim(), practice);
   assert.equal(await spanishSidebarCount.getAttribute("aria-label"), `${practice} to practice`);
-  const introducedMeter = studySummary.getByRole("progressbar", { name: "Introduced words" });
-  assert.equal(Number(await introducedMeter.getAttribute("value")), 2 / 2003);
+  await checkStudySummary(practice, fresh, 2 / 2003, "2 of 2,003 words introduced");
   await openTopic("Food & drinks");
+  await checkStudySummary(practice, fresh, 2 / 2003, "2 of 2,003 words introduced");
 
   const malformed = "Flashcards/Cards/invalid.md";
   await page.evaluate((path) => window.vault.create(path, "Invalid synthetic note"), malformed);
