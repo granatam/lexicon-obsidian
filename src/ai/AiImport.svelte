@@ -59,11 +59,14 @@
   const pageSize = 10;
   const translationKey = "lexicon:import-translation-language";
   const importId = $props.id();
+  const formatsId = `${importId}-formats`;
   const requirementsId = `${importId}-requirements`;
   const translationId = `${importId}-translation`;
+  const createTopicOption = "create-topic";
   let topics = $derived(lib.decks.filter((d) => d.language === language));
   let topicIds = $derived(new Set(topics.map(({ id }) => id)));
   let mode = $state<"automatic" | "manual">("automatic");
+  let automaticTopics = $derived(mode === "automatic" ? topics : []);
   let topicId = $state("");
   let topic = $derived(topics.find((d) => d.id === topicId));
   let preferredTranslation = $state(
@@ -92,7 +95,7 @@
   let pages = $derived(Math.max(1, Math.ceil(rows.length / pageSize)));
   let current = $derived(Math.min(page, pages - 1));
   let title = $state<HTMLElement>();
-  let addTopicButton = $state<HTMLButtonElement>();
+  let topicControl = $state<HTMLElement>();
   let imported = $state(0);
   let addedTopics = $state<string[]>([]);
   let destinations = $derived(topics.filter(({ id }) => addedTopics.includes(id)));
@@ -154,7 +157,7 @@
     creating = false;
     name = "";
     await tick();
-    addTopicButton?.focus();
+    topicControl?.focus();
   }
 
   async function addTopic() {
@@ -189,7 +192,7 @@
     const manualTopic = mode === "manual" ? topic : undefined;
     if (!source || saving || $request || (mode === "manual" && !manualTopic)) return;
     // Keep indexes tied to the exact topic list authorized for this request.
-    const candidates = mode === "automatic" ? topics : [];
+    const candidates = automaticTopics;
     const options = {
       language: manualTopic?.studyLanguage ?? language,
       translationLanguage,
@@ -305,7 +308,7 @@
       </label>
     {/if}
     <div class="actions">
-      <button disabled={saving} bind:this={addTopicButton} onclick={startTopic}>+ Add topic</button>
+      <button disabled={saving} bind:this={topicControl} onclick={startTopic}>+ Add topic</button>
       <button disabled={saving} onclick={() => selectEligible("all")}>Select all</button>
       <button disabled={saving} onclick={() => rows.forEach((row) => (row.selected = false))}>
         Deselect all
@@ -438,14 +441,14 @@
       </div>
     {/if}
     <div class="actions editor-footer">
-      <button disabled={saving} onclick={close}>Cancel</button>
+      <button class="quiet" disabled={saving} onclick={close}>Cancel</button>
       <button class="primary" disabled={!canImport} onclick={confirm}>
         {saving ? "Importing…" : `Import ${selection.length} selected`}
       </button>
     </div>
   {:else if $request}
     <p role="status">{progress}</p>
-    <button onclick={cancel}>Cancel extraction</button>
+    <button class="quiet" onclick={cancel}>Cancel extraction</button>
   {:else}
     <input
       hidden
@@ -457,10 +460,10 @@
         e.currentTarget.value = "";
       }}
     />
-    <button
+    <div
       class="import-source"
-      data-dialog-focus
-      onclick={() => input?.click()}
+      role="group"
+      aria-label="Source file"
       ondragover={(e) => e.preventDefault()}
       ondrop={(e) => {
         e.preventDefault();
@@ -468,16 +471,29 @@
         choose(e.dataTransfer?.files ?? null);
       }}
     >
-      <Icon name="file-up" />
-      <strong>{file ? "Choose another file" : "Choose a file or drop it here"}</strong>
-      <small>JPG, PNG, PDF or TXT</small>
-    </button>
+      <button
+        class="quiet import-picker"
+        data-dialog-focus
+        aria-describedby={formatsId}
+        onclick={() => input?.click()}
+      >
+        <Icon name="file-up" />
+        <strong>{file ? "Choose another file" : "Choose a file or drop it here"}</strong>
+      </button>
+      <div class="import-formats">
+        <small id={formatsId}>JPG, PNG, PDF or TXT</small>
+        <button
+          class="quiet icon file-requirements-trigger"
+          aria-label="File requirements"
+          popovertarget={requirementsId}
+        >
+          <Icon name="info" />
+        </button>
+      </div>
+    </div>
     {#if file}<p class="caption import-filename">
         {file.name} · {Math.ceil(file.size / 1024)} KiB
       </p>{/if}
-    <button class="quiet file-requirements-trigger" popovertarget={requirementsId}>
-      File requirements
-    </button>
     <div class="file-requirements" id={requirementsId} popover="auto">
       <h3>File requirements</h3>
       <p>Choose one non-empty file. {sourceLimits}.</p>
@@ -491,7 +507,7 @@
     </div>
     <fieldset class="import-options" disabled={saving}>
       <legend>Organize words</legend>
-      <label class="import-option">
+      <label class="import-option automatic-topics">
         <input type="radio" name={`${importId}-topic`} bind:group={mode} value="automatic" />
         <Icon name="sparkles" /> Automatically assign topics
       </label>
@@ -500,15 +516,19 @@
         <Icon name="folder" /> Choose a topic
       </label>
       {#if mode === "manual"}
-        <label class="field">
-          Target topic
-          <select bind:value={topicId}>
-            {@render topicOptions()}
-          </select>
-        </label>
-        <div class="actions">
-          <button class="quiet" bind:this={addTopicButton} onclick={startTopic}>+ Add topic</button>
-        </div>
+        <select
+          aria-label="Destination topic"
+          bind:this={topicControl}
+          value={topic ? topicId : ""}
+          onchange={(e) => {
+            const id = e.currentTarget.value;
+            if (id === createTopicOption) void startTopic();
+            else topicId = id;
+          }}
+        >
+          {@render topicOptions()}
+          <option value={createTopicOption}>Create new topic…</option>
+        </select>
       {:else if !topics.length}
         <p class="caption">No topics yet. You can create one in the preview.</p>
       {/if}
@@ -516,7 +536,7 @@
     <fieldset class="import-options" disabled={saving}>
       <legend>Translation</legend>
       <div class="field">
-        <label for={translationId}>Translation language</label>
+        <label for={translationId}>Translate into</label>
         <select
           id={translationId}
           value={translationLanguage}
@@ -535,16 +555,17 @@
       </label>
     </fieldset>
     <p class="caption">
-      The file or its pages and language settings go to your configured ChatGPT model using your
-      plan.
-      {#if mode === "automatic" && topics.length}
-        Automatic assignment also shares existing topic names.
+      Extract words sends the source content, study and translation languages, and whether to fill
+      in missing translations to your configured ChatGPT model using your plan.
+      {#if automaticTopics.length}
+        Automatic assignment also sends existing topic names.
       {/if}
-      Only share content you have permission to send.
+      Photos and single-page PDFs sent as files include any embedded metadata. Only share content you
+      have permission to send.
     </p>
     {#if notice}<p role="alert">{notice}</p>{/if}
     <div class="actions editor-footer">
-      <button onclick={close}>Cancel</button>
+      <button class="quiet" onclick={close}>Cancel</button>
       <button
         class="primary"
         disabled={saving || !file || (mode === "manual" && !topic)}

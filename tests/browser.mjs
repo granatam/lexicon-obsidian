@@ -1470,20 +1470,32 @@ try {
   assert.match(await importDialog.locator(".import-language").innerText(), /🇬🇧\s+English/);
   const automatic = importDialog.getByRole("radio", { name: "Automatically assign topics" });
   const manual = importDialog.getByRole("radio", { name: "Choose a topic" });
-  const targetTopic = importDialog.getByLabel("Target topic");
-  const translationLanguage = importDialog.getByLabel("Translation language");
+  const targetTopic = importDialog.getByRole("combobox", { name: "Destination topic" });
+  const translationLanguage = importDialog.getByLabel("Translate into");
+  const topicDisclosure = importDialog.getByText(
+    "Automatic assignment also sends existing topic names.",
+  );
   assert(await automatic.isChecked());
   assert.equal(await targetTopic.count(), 0);
-  await button("File requirements").press("Enter");
+  assert(await topicDisclosure.isVisible());
+  const dropZone = importDialog.locator(".import-source");
+  const requirements = dropZone.getByRole("button", { name: "File requirements" });
+  await requirements.press("Enter");
   await heading("File requirements");
   await text(/25 megapixels/);
   await page.keyboard.press("Escape");
   await importDialog
     .getByRole("heading", { name: "File requirements" })
     .waitFor({ state: "hidden" });
+  await requirements.click();
+  await heading("File requirements");
+  await button("Done").press("Enter");
+  const [fileChooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    dropZone.getByRole("button", { name: "Choose a file or drop it here" }).press("Enter"),
+  ]);
   await translationLanguage.selectOption({ label: "🇪🇸 Spanish" });
-  const chooseFile = page.locator(".ai-import input[type=file]");
-  await chooseFile.setInputFiles({
+  await fileChooser.setFiles({
     name: "notes.txt",
     mimeType: "text/plain",
     buffer: Buffer.from(
@@ -1558,10 +1570,19 @@ try {
   await automatic.press("ArrowDown");
   assert(await manual.isChecked());
   assert(await targetTopic.isVisible());
-  await button("+ Add topic").click();
+  assert.equal(await topicDisclosure.count(), 0);
+  await targetTopic.selectOption({ label: "Travel references" });
+  await targetTopic.selectOption({ label: "Create new topic…" });
+  await page.getByLabel("Topic name").fill("Discarded topic");
+  await button("Cancel").click();
+  assert.equal(await targetTopic.locator("option:checked").innerText(), "Travel references");
+  assert(await targetTopic.evaluate((el) => el === document.activeElement));
+  assert.equal(await targetTopic.getByRole("option", { name: "Discarded topic" }).count(), 0);
+  await targetTopic.selectOption({ label: "Create new topic…" });
   await page.getByLabel("Topic name").fill("Imported on the road");
   await button("Create topic").click();
   assert.equal(await targetTopic.locator("option:checked").innerText(), "Imported on the road");
+  assert(await targetTopic.evaluate((el) => el === document.activeElement));
   assert.equal(await translationLanguage.inputValue(), "es");
   await page.evaluate(async () => {
     window.invalidAI = true;

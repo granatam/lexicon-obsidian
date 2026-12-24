@@ -1399,29 +1399,51 @@
   padding: 0;
   list-style: none;
 }
+.pf.dialog-body:has(.import-language) {
+  gap: var(--space-8);
+}
 .pf .import-language {
   display: flex;
   align-items: center;
   gap: var(--space-8);
   color: var(--muted);
 }
-.pf .ai-import .import-source {
+.pf .import-source {
+  position: relative;
+  display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-  border-style: dashed;
+  align-items: center;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
   background: var(--sidebar);
-  padding: var(--space-12);
+  padding: var(--space-4) var(--space-8);
 }
-.pf .ai-import .import-source:hover {
-  background: var(--hover);
+.pf .import-picker {
+  position: static;
+}
+/* Keep the whole drop zone clickable without nesting the info button. */
+.pf .import-picker::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius);
+}
+@media (hover: hover) {
+  .pf .import-source:has(.import-picker:hover) {
+    background: var(--hover);
+  }
+}
+.pf .import-formats {
+  display: flex;
+  align-items: center;
+}
+.pf .import-formats .file-requirements-trigger {
+  position: relative;
+  min-height: 28px;
+  color: var(--accent-text);
 }
 .pf .import-filename {
   overflow-wrap: anywhere;
-}
-.pf .ai-import .file-requirements-trigger {
-  justify-self: start;
-  padding-inline: var(--space-4);
-  color: var(--accent-text);
 }
 .pf .file-requirements {
   box-sizing: border-box;
@@ -1436,19 +1458,19 @@
   color: var(--ink);
   box-shadow: var(--raised-shadow);
 }
-.pf .file-requirements:popover-open,
-.pf .import-options {
+.pf .file-requirements:popover-open {
   display: grid;
   gap: var(--space-8);
 }
 .pf .import-options {
-  margin: var(--space-4) 0;
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
   padding: 0;
   border: 0;
   min-width: 0;
 }
 .pf .import-options legend {
-  margin-bottom: var(--space-4);
   padding: 0;
   font-weight: var(--weight-heading);
 }
@@ -1456,7 +1478,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-8);
-  min-height: var(--control);
+  padding-block: var(--space-4);
 }
 .pf .import-option input {
   flex: none;
@@ -1464,6 +1486,9 @@
 }
 .pf .import-option svg {
   color: var(--muted);
+}
+.pf .automatic-topics svg {
+  color: var(--accent);
 }
 .pf .ai-import .import-warning {
   color: var(--caution);
