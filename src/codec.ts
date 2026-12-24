@@ -183,17 +183,27 @@ export function editCard(raw: string, content: CardContent) {
   check(parsed.fields.front === front && parsed.fields.back === back && parsed.body === body);
   return next;
 }
-export type DeckLimits = { newPerDay?: number; reviewPerDay?: number };
+export type StudyDefaults = { newPerDay?: number; reviewPerDay?: number };
+// An omitted topic limit inherits the profile; an explicit unlimited override bypasses it.
+export type TopicLimit = number | "unlimited";
+export type DeckLimits = { newPerDay?: TopicLimit; reviewPerDay?: TopicLimit };
+export const validLimit = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
 function dailyLimit(value: unknown) {
   if (value === undefined) return undefined;
-  check(typeof value === "number" && Number.isSafeInteger(value) && value >= 0);
+  check(validLimit(value));
   return value;
 }
+function topicLimit(value: unknown): TopicLimit | undefined {
+  return value === "unlimited" ? value : dailyLimit(value);
+}
 function setLimits(doc: ReturnType<typeof parse>["doc"], limits: DeckLimits, prefix = "") {
-  for (const [key, value] of [
-    [prefix + "new_per_day", dailyLimit(limits.newPerDay)],
-    [prefix + "review_per_day", dailyLimit(limits.reviewPerDay)],
+  for (const [key, limit] of [
+    [prefix + "new_per_day", limits.newPerDay],
+    [prefix + "review_per_day", limits.reviewPerDay],
   ] as const) {
+    const value = prefix ? dailyLimit(limit) : topicLimit(limit);
     if (value === undefined) doc.delete(key);
     else doc.set(key, value);
   }
@@ -249,7 +259,7 @@ const profilePreferenceFields = ["study_new_per_day", "study_review_per_day", "h
 
 export function editProfilePreferences(
   raw: string,
-  preferences: { limits?: DeckLimits; hiddenLanguages?: readonly string[] },
+  preferences: { limits?: StudyDefaults; hiddenLanguages?: readonly string[] },
 ) {
   const { doc, body } = parse(raw);
   if (preferences.limits) setLimits(doc, preferences.limits, "study_");
@@ -352,8 +362,8 @@ export function note(path: string, raw: string) {
       path,
       raw,
       limits: {
-        newPerDay: dailyLimit(f.new_per_day),
-        reviewPerDay: dailyLimit(f.review_per_day),
+        newPerDay: topicLimit(f.new_per_day),
+        reviewPerDay: topicLimit(f.review_per_day),
       },
     };
   }

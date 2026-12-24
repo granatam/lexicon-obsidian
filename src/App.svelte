@@ -14,12 +14,21 @@
     type StudyScope,
   } from "./library";
   import type { LibraryService } from "./library-service";
-  import { Problem, languageTag, type Card, type Deck, type Profile, type Review } from "./codec";
+  import {
+    Problem,
+    languageTag,
+    validLimit,
+    type Card,
+    type Deck,
+    type Profile,
+    type Review,
+  } from "./codec";
   import { catalogByCode, searchLanguages } from "./languages";
   import { ratings, type Grade } from "./scheduler";
   import ActivityHeatmap from "./ActivityHeatmap.svelte";
   import Icon from "./Icon.svelte";
   import StudySetup from "./StudySetup.svelte";
+  import TopicLimits from "./TopicLimits.svelte";
   import StudyCard from "./StudyCard.svelte";
   import WordEditor from "./WordEditor.svelte";
   import { number, wordCount, duration } from "./format";
@@ -148,8 +157,7 @@
   let bulkDirty = $state(false);
   let bulkSummary = $state.raw<{ topic: string; message: string }>();
   let confirmTopicDeletion = $state(false);
-  let newPerDay = $state<number | null>(null);
-  let reviewPerDay = $state<number | null>(null);
+  let limitsDirty = $state(false);
   let defaultProfile = $state.raw<Profile>();
   let defaultNewPerDay = $state<number | null>(null);
   let defaultReviewPerDay = $state<number | null>(null);
@@ -159,8 +167,6 @@
   let queuedDefaults = false;
   let defaultsNotice = $state("");
   let reloadNotice = $state("");
-  const validLimit = (value: unknown): value is number =>
-    typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
   let invalidDefaults = $derived(
     !validLimit(defaultNewPerDay) || (!unlimited && !validLimit(defaultReviewPerDay)),
   );
@@ -468,9 +474,7 @@
       (dialog.kind === "deck" && name.trim()) ||
       (dialog.kind === "rename" && name !== dialog.deck.name) ||
       ((dialog.kind === "generate" || dialog.kind === "import") && bulkDirty) ||
-      (dialog.kind === "limits" &&
-        (newPerDay !== (dialog.deck.limits.newPerDay ?? null) ||
-          reviewPerDay !== (dialog.deck.limits.reviewPerDay ?? null)))
+      (dialog.kind === "limits" && limitsDirty)
     )
       discard = true;
     else closeDialog();
@@ -537,8 +541,7 @@
     }
   }
   function editLimits(deck: Deck, trigger: HTMLElement) {
-    newPerDay = deck.limits.newPerDay ?? null;
-    reviewPerDay = deck.limits.reviewPerDay ?? null;
+    limitsDirty = false;
     showDialog({ kind: "limits", deck }, trigger);
   }
   function advance() {
@@ -1779,51 +1782,14 @@
         </div>
       {:else if dialog.kind === "limits"}
         {const destination = $derived(dialog.deck)}
-        <form
-          class="stack editor"
-          onsubmit={(e) => {
-            e.preventDefault();
-            void save(
-              () =>
-                service.setDeckLimits(destination, {
-                  newPerDay: newPerDay ?? undefined,
-                  reviewPerDay: reviewPerDay ?? undefined,
-                }),
-              closeDialog,
-            );
-          }}
-        >
-          <p>{destination.name}</p>
-          <p>Leave a limit blank to use the default. Set it to 0 to pause that type of study.</p>
-          <label class="field">
-            New words per day
-            <input
-              type="number"
-              min="0"
-              max={Number.MAX_SAFE_INTEGER}
-              placeholder={String(lib.profile.newPerDay)}
-              bind:value={newPerDay}
-              disabled={busy}
-            />
-          </label>
-          <label class="field">
-            Practice answers per day
-            <input
-              type="number"
-              min="0"
-              max={Number.MAX_SAFE_INTEGER}
-              placeholder={lib.profile.reviewPerDay === undefined
-                ? "Unlimited"
-                : String(lib.profile.reviewPerDay)}
-              bind:value={reviewPerDay}
-              disabled={busy}
-            />
-          </label>
-          <p>The practice limit counts answers after a word’s first answer.</p>
-          <button class="primary" disabled={busy}>
-            {busy ? "Saving…" : "Save limits"}
-          </button>
-        </form>
+        <TopicLimits
+          topic={destination}
+          defaults={lib.profile}
+          {busy}
+          bind:dirty={limitsDirty}
+          cancel={requestDialogClose}
+          persist={(limits) => save(() => service.setDeckLimits(destination, limits), closeDialog)}
+        />
       {:else if dialog.kind === "deck"}
         <NewTopic
           bind:name

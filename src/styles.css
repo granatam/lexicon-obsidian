@@ -1388,8 +1388,14 @@
   align-items: center;
   gap: var(--space-8);
 }
-.pf .generation-options {
+.pf :is(.generation-options, .topic-limits) {
   justify-items: stretch;
+}
+.pf .topic-limit {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  align-items: end;
+  gap: var(--space-8);
 }
 .pf .word-count {
   display: flex;

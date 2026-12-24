@@ -1001,4 +1001,20 @@ it("loads old settings and history unchanged when a deck overrides or clears its
   expect(data.get(original.path)).toBe(original.raw + "Deck notes\n");
   expect(data.get(profilePath)).toBe(oldProfile);
   expect(data.get(eventPath)).toBe(rawEvent);
+
+  await service.setStudyDefaults(restored.profile, { newPerDay: 0, reviewPerDay: 0 });
+  const paused = await scan(service);
+  expect(new StudyQueues(paused, service.now()).get({ deckId: deck }).all).toEqual([]);
+  await service.setDeckLimits(paused.decks[0], {
+    newPerDay: "unlimited",
+    reviewPerDay: "unlimited",
+  });
+  const uncapped = await scan(service);
+  expect(uncapped.decks[0].limits).toEqual({
+    newPerDay: "unlimited",
+    reviewPerDay: "unlimited",
+  });
+  const reopened = new StudyQueues(uncapped, service.now()).get({ deckId: deck });
+  expect(reopened.due).toEqual(previous.due);
+  expect(reopened.fresh).toHaveLength(21);
 });

@@ -82,12 +82,13 @@ export class StudyQueues {
       if (!study) continue;
       const { deck, reviewedToday, newToday } = study;
       const topic = this.topics.get(deck.id) ?? emptyQueue();
-      const limit = item.state
-        ? (deck.limits.reviewPerDay ?? lib.profile.reviewPerDay ?? Infinity) -
-          (reviewedToday - newToday)
-        : (deck.limits.newPerDay ?? lib.profile.newPerDay) - newToday;
+      const key = item.state ? "reviewPerDay" : "newPerDay";
+      const override = deck.limits[key];
+      const limit =
+        override === "unlimited" ? Infinity : (override ?? lib.profile[key] ?? Infinity);
+      const used = item.state ? reviewedToday - newToday : newToday;
       const group = item.state ? "due" : "fresh";
-      if (topic[group].length >= limit) continue;
+      if (topic[group].length >= limit - used) continue;
       const code = deck.language ?? "";
       const language = this.languages.get(code) ?? emptyQueue();
       topic[group].push(item);

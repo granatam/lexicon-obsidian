@@ -28,6 +28,7 @@ import {
   type Profile,
   type Review,
   type ReviewPresentation,
+  type StudyDefaults,
 } from "./codec";
 import {
   meaningLimit,
@@ -127,7 +128,7 @@ export class LibraryService {
       this.exclusive = undefined;
     }
   }
-  setStudyDefaults(old: Profile, limits: DeckLimits) {
+  setStudyDefaults(old: Profile, limits: StudyDefaults) {
     return this.writeLibrary(() =>
       this.store.replace(profilePath, old.raw, editProfilePreferences(old.raw, { limits })),
     );
