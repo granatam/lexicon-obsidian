@@ -190,10 +190,11 @@ it("continues after bad cards and write failures, verifies late success and safe
 });
 
 it("rejects a stale destination and concurrent batches", async () => {
-  const { service, deck, lib } = await setup();
+  const { service, deck, lib, data } = await setup();
   const other = await service.deck("Still Spanish", "es");
   const changed = imported(deck, "día", "day");
-  await service.moveDeck(lib.decks[0], "en");
+  const original = lib.decks[0];
+  data.set(original.path, original.raw.replace(/\n---\n$/, "\nfront_language: en\n---\n"));
   await expect(
     service.importCards("es", [imported(other, "sol", "sun"), changed]),
   ).rejects.toMatchObject({
@@ -609,7 +610,7 @@ it("preserves unknown fields, body and schedule after rename; protects external 
   expect(result.state).toEqual(latest.state);
   expect(result.reviews).toEqual(latest.reviews);
 });
-it("groups recognizable legacy decks without rewriting them; an explicit move keeps their history", async () => {
+it("groups recognizable legacy decks without rewriting them and follows external language edits", async () => {
   const { service, item, event, deck, lib, data } = await setup();
   await service.commit(item, event);
   const original = lib.decks[0];
@@ -623,8 +624,7 @@ it("groups recognizable legacy decks without rewriting them; an explicit move ke
   expect(before.decks.find((d) => d.id === english)?.language).toBe("en");
   expect(before.decks.find((d) => d.id === other)?.language).toBeUndefined();
   expect(before.decks.find((d) => d.id === russianTitle)?.language).toBe("es");
-  await service.moveDeck(original, "en");
-  await expect(service.moveDeck(original, "es")).rejects.toThrow("changed");
+  data.set(original.path, original.raw.replace(/\n---\n$/, "\nfront_language: en\n---\n"));
   const moved = await scan(service);
   expect(moved.decks.find((d) => d.id === deck)?.language).toBe("en");
   expect(moved.items.find(({ card }) => card.id === item.card.id)).toEqual(
@@ -634,7 +634,7 @@ it("groups recognizable legacy decks without rewriting them; an explicit move ke
   expect(moved.items.filter((item) => item.state)).toHaveLength(1);
 });
 it("merges eligible topics by study order and rejects a word moved outside the session language", async () => {
-  const { service, event, item, advance } = await setup();
+  const { service, event, item, advance, data } = await setup();
   await service.commit(item, event);
   const travel = await service.deck("Travel", "es");
   const english = await service.deck("Phrases", "en");
@@ -660,7 +660,8 @@ it("merges eligible topics by study order and rejects a word moved outside the s
   const next = study.fresh[0];
   const answer = service.prepare(lib, next, "easy", service.id());
   await expect(service.commit(next, answer, scope, "scheduled")).rejects.toThrow("changed");
-  await service.moveDeck(required(lib.study.get(travel)).deck, "en");
+  const destination = required(lib.study.get(travel)).deck;
+  data.set(destination.path, destination.raw.replace("front_language: es", "front_language: en"));
   await expect(service.commit(next, answer, scope)).rejects.toThrow("changed");
 });
 it("keeps decks available when two synced language notes claim the same code", async () => {

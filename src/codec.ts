@@ -244,12 +244,6 @@ export function renameTopic(deck: Deck, name: string) {
   if (!languageTag(fields.front_language)) doc.set("front_language", deck.language ?? "und");
   return `---\n${doc.toString({ lineWidth: 0 })}---\n${body}`;
 }
-export function editDeckLanguage(raw: string, code: string) {
-  const { doc, fields, body } = parse(raw);
-  check(fields.pf_type === "deck" && languageCode(code) === code);
-  doc.set("front_language", code);
-  return `---\n${doc.toString({ lineWidth: 0 })}---\n${body}`;
-}
 const schedulerProfile = "pf-fsrs-v1";
 const profilePreferenceFields = ["study_new_per_day", "study_review_per_day", "hidden_languages"];
 

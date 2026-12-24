@@ -4,7 +4,6 @@ import {
   check,
   deletedWordsFolder,
   editCard,
-  editDeckLanguage,
   editDeckLimits,
   editProfilePreferences,
   eventNote,
@@ -235,11 +234,6 @@ export class LibraryService {
       checkTopicName(await this.library(), name, deck.id);
       await this.store.replace(deck.path, deck.raw, renameTopic(deck, name));
     });
-  }
-  moveDeck(deck: Deck, language: string) {
-    return this.writeLibrary(() =>
-      this.store.replace(deck.path, deck.raw, editDeckLanguage(deck.raw, language)),
-    );
   }
   setDeckLimits(deck: Deck, limits: DeckLimits) {
     return this.writeLibrary(() =>

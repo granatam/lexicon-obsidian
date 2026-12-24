@@ -179,7 +179,7 @@
     />
   {:else}
     {#if connectPanel}
-      {#if !language}<p>Move this topic to a language to use AI.</p>
+      {#if !language}<p>AI suggestions are unavailable for unassigned topics.</p>
       {:else}
         <AiSettings
           provider={chatGPT.provider}

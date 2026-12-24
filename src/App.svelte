@@ -129,7 +129,7 @@
         words: readonly Card[];
         editor?: WordDialog;
       }
-    | { kind: "rename" | "move" | "limits" | "generate"; deck: Deck }
+    | { kind: "rename" | "limits" | "generate"; deck: Deck }
     | { kind: "import"; language: string }
     | { kind: "deck" | "study-discard" | "ai-welcome" };
   let dialog = $state.raw<DialogState>();
@@ -148,7 +148,6 @@
   let bulkDirty = $state(false);
   let bulkSummary = $state.raw<{ topic: string; message: string }>();
   let confirmTopicDeletion = $state(false);
-  let moveTo = $state("");
   let newPerDay = $state<number | null>(null);
   let reviewPerDay = $state<number | null>(null);
   let defaultProfile = $state.raw<Profile>();
@@ -468,7 +467,6 @@
       (dialog.kind === "edit" && wordEditor?.hasChanges()) ||
       (dialog.kind === "deck" && name.trim()) ||
       (dialog.kind === "rename" && name !== dialog.deck.name) ||
-      (dialog.kind === "move" && moveTo) ||
       ((dialog.kind === "generate" || dialog.kind === "import") && bulkDirty) ||
       (dialog.kind === "limits" &&
         (newPerDay !== (dialog.deck.limits.newPerDay ?? null) ||
@@ -476,10 +474,6 @@
     )
       discard = true;
     else closeDialog();
-  }
-  function moveDeck(deck: Deck, trigger: HTMLElement) {
-    moveTo = "";
-    showDialog({ kind: "move", deck }, trigger);
   }
   function leave() {
     if (pending) showDialog({ kind: "study-discard" }, main?.querySelector(".retry") ?? undefined);
@@ -536,8 +530,6 @@
         return "Rename topic";
       case "limits":
         return "Study limits";
-      case "move":
-        return "Move topic";
       case "deck":
         return "New topic";
       case "edit":
@@ -989,10 +981,14 @@
 
 {#snippet topicOptions(d: Deck)}
   <ContextMenu label={`Topic options: ${d.name}`}>
-    <button class="quiet" onclick={(e) => rename(d, e.currentTarget)}>Rename topic</button>
-    <button class="quiet" onclick={(e) => editLimits(d, e.currentTarget)}>Study limits</button>
-    <button class="quiet" onclick={(e) => moveDeck(d, e.currentTarget)}>Move topic</button>
-    <button class="quiet" onclick={(e) => deleteVocabulary(d, e.currentTarget)}>
+    <button class="quiet" onclick={(e) => rename(d, e.currentTarget)}>
+      <Icon name="edit" /> Rename topic
+    </button>
+    <button class="quiet" onclick={(e) => editLimits(d, e.currentTarget)}>
+      <Icon name="sliders-horizontal" /> Study limits
+    </button>
+    <button class="quiet context-danger" onclick={(e) => deleteVocabulary(d, e.currentTarget)}>
+      <Icon name="trash" />
       Delete topic
     </button>
   </ContextMenu>
@@ -1168,7 +1164,9 @@
                   {@render searchButton()}
                   {#if canDeleteLanguage}
                     <ContextMenu label="Language options">
-                      <button class="quiet" onclick={confirmDeleteLanguage}>Delete language</button>
+                      <button class="quiet context-danger" onclick={confirmDeleteLanguage}>
+                        Delete language
+                      </button>
                     </ContextMenu>
                   {/if}
                 {:else if topic}
@@ -1692,7 +1690,7 @@
           provider={aiConnected && bulkTarget.language ? chatGPT.provider : undefined}
           unavailable={chatGPT.reason ??
             (!bulkTarget.language
-              ? "Move this topic to a language to generate vocabulary."
+              ? "Word generation is unavailable for unassigned topics."
               : undefined)}
           vocabulary={aiVocabulary}
           saving={busy}
@@ -1824,40 +1822,6 @@
           <p>The practice limit counts answers after a word’s first answer.</p>
           <button class="primary" disabled={busy}>
             {busy ? "Saving…" : "Save limits"}
-          </button>
-        </form>
-      {:else if dialog.kind === "move"}
-        {const source = $derived(dialog.deck)}
-        <form
-          class="stack editor"
-          onsubmit={(e) => {
-            e.preventDefault();
-            if (!moveTo || !languages.includes(moveTo)) return;
-            const destination = moveTo;
-            void save(
-              () => service.moveDeck(source, destination),
-              () => {
-                closeDialog();
-                if (languages.includes(language)) {
-                  if (workspace.topic === source.id) workspace.topic = undefined;
-                  list();
-                } else openLanguage(destination);
-              },
-            );
-          }}
-        >
-          <p>{source.name}</p>
-          <label class="field">
-            Destination language
-            <select bind:value={moveTo} required disabled={busy}>
-              <option value="">Choose a language</option>
-              {#each languages.filter((code) => code && code !== language) as code (code)}
-                <option value={code}>{languageName(code)}</option>
-              {/each}
-            </select>
-          </label>
-          <button class="primary" disabled={busy || !moveTo}>
-            {busy ? "Saving…" : "Move topic"}
           </button>
         </form>
       {:else if dialog.kind === "deck"}

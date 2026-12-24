@@ -25,6 +25,7 @@
       | "arrow-down-up"
       | "sliders-horizontal"
       | "play"
+      | "trash"
       | "flame";
   } = $props();
 </script>
@@ -38,7 +39,11 @@
   stroke-linejoin="round"
   aria-hidden="true"
 >
-  {#if name === "arrow-down-up"}
+  {#if name === "trash"}
+    <path
+      d="M3 6h18m-2 0v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6m3 0V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m-6 4v7m4-7v7"
+    />
+  {:else if name === "arrow-down-up"}
     <path d="m3 16 4 4 4-4M7 20V4m14 4-4-4-4 4m4-4v16" />
   {:else if name === "sliders-horizontal"}
     <path d="M21 4h-7m-4 0H3m18 8h-9m-4 0H3m18 8h-5m-4 0H3m11-18v4m-6 4v4m8 4v4" />

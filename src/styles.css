@@ -758,14 +758,22 @@
   box-shadow: var(--raised-shadow);
 }
 .pf .context-actions .context-panel {
-  width: 210px;
+  width: 178px;
+  padding: var(--space-4);
+  padding-bottom: max(var(--space-4), env(safe-area-inset-bottom));
 }
-.pf .context-actions .context-panel button:last-child {
+.pf .context-panel button.context-danger {
   color: var(--error);
 }
-.pf .context-actions .context-panel button:last-child:not(:only-child) {
+.pf .context-panel button + .context-danger {
+  position: relative;
+  margin-block-start: var(--space-8);
+}
+.pf .context-panel button + .context-danger::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--space-4)) 0 auto;
   border-block-start: 1px solid var(--line);
-  border-radius: 0;
 }
 .pf .context-panel button:not(.primary, .reset) {
   justify-content: flex-start;
