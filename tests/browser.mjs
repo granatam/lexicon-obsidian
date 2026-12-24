@@ -316,28 +316,34 @@ try {
       },
     };
     window.module = { exports: {} };
-    window.require = (name) =>
-      name !== "obsidian"
-        ? mockDesktop[name]
-        : {
-            Plugin,
-            ItemView,
-            TFolder,
-            Modal,
-            Notice,
-            Platform: {
-              get isPhone() {
-                return !!window.mockPhone;
-              },
-              get isDesktopApp() {
-                return !!window.mockAI;
-              },
-              get isMacOS() {
-                return !!window.mockAI;
-              },
-            },
-            setTooltip: (el, text) => (el.dataset.hostTooltip = text),
-          };
+    window.mobileModuleRequests = [];
+    window.require = (name) => {
+      if (name !== "obsidian") {
+        if (!window.mockAI) window.mobileModuleRequests.push(name);
+        if (!window.mockAI || !Object.hasOwn(mockDesktop, name))
+          throw Error(`Unavailable host module: ${name}`);
+        return mockDesktop[name];
+      }
+      return {
+        Plugin,
+        ItemView,
+        TFolder,
+        Modal,
+        Notice,
+        Platform: {
+          get isPhone() {
+            return !!window.mockPhone;
+          },
+          get isDesktopApp() {
+            return !!window.mockAI;
+          },
+          get isMacOS() {
+            return !!window.mockAI;
+          },
+        },
+        setTooltip: (el, text) => (el.dataset.hostTooltip = text),
+      };
+    };
     window.vault = vault;
   });
   await page.addScriptTag({ content: `(function(){${bundle}\n})();` });
@@ -345,6 +351,7 @@ try {
     new window.module.exports.default().onload();
     await window.openView();
   });
+  assert.deepEqual(await page.evaluate(() => window.mobileModuleRequests), []);
 
   const host = page.locator("#host");
   const button = (name) => page.getByRole("button", { name, exact: true });
@@ -744,6 +751,10 @@ try {
   await measure("language");
   await home();
   assert.equal(await button("Import words").count(), 0);
+  const spanishRow = page.locator(".daily-entry").filter({ has: button("Spanish") });
+  const languageLink = await spanishRow.locator(".daily-language-link").boundingBox();
+  const studyAction = await spanishRow.getByRole("button", { name: /Study/ }).boundingBox();
+  assert(studyAction.x - (languageLink.x + languageLink.width) >= 8);
   await measure("home");
   await button("Settings").filter({ visible: true }).click();
   assert.equal(await button("Import words").count(), 0);
@@ -861,7 +872,7 @@ try {
       return rects.slice(1).map((r, i) => r.top - rects[i].bottom);
     });
     console.log("Topic spacing", width, gaps);
-    assert.deepEqual(gaps, [16, 24, 24, 0]);
+    assert.deepEqual(gaps, [16, 24, 24, 12]);
     const title = await page.locator(".page-title").boundingBox();
     assert.equal(title.x, (await page.locator(".study-summary").boundingBox()).x);
     assert.equal(title.x, (await page.locator(".word-item").first().boundingBox()).x);
@@ -1645,6 +1656,9 @@ try {
   const accountActions = page.locator(".ai-settings .context-panel button");
   await modelSelect.waitFor();
   assert.equal(await modelSelect.inputValue(), "test-model");
+  const modelBounds = await modelSelect.boundingBox();
+  const chevronBounds = await modelSelect.locator("..").locator("svg").boundingBox();
+  assert(modelBounds.x + modelBounds.width - (chevronBounds.x + chevronBounds.width) >= 8);
   await text("Connected · Using ChatGPT plan");
   await text("learner@example.test");
   assert.equal(await accountSelect.count(), 0);

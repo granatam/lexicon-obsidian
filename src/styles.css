@@ -596,6 +596,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
+  column-gap: var(--space-8);
   margin: 0;
   padding-inline-end: var(--space-12);
 }
@@ -656,7 +657,7 @@
   font-variant-numeric: tabular-nums;
 }
 .pf .page-grid.topic-study {
-  padding-bottom: 0;
+  padding-block-end: var(--space-12);
 }
 .pf .words-toolbar .actions {
   flex-wrap: nowrap;
@@ -1088,8 +1089,24 @@
   border-radius: 50%;
   background: var(--success);
 }
-.pf .preference-rows label select {
-  max-width: 58%;
+.pf .ai-settings .select-with-chevron {
+  position: relative;
+  width: 58%;
+  min-width: 0;
+}
+:is(.pf-host, .lexicon-dialog) .pf .select-with-chevron select {
+  appearance: none;
+  width: 100%;
+  padding-inline-end: var(--space-32);
+  text-overflow: ellipsis;
+}
+.pf .select-with-chevron > svg {
+  position: absolute;
+  inset-inline-end: var(--space-8);
+  top: 50%;
+  transform: translateY(-50%) rotate(90deg);
+  color: var(--muted);
+  pointer-events: none;
 }
 .pf .preference-rows button.reload {
   color: var(--accent-text);

@@ -179,36 +179,42 @@
       {:else if accounts.length > 1}
         <label class="field">
           ChatGPT account
-          <select
-            value={status?.active}
-            disabled={!!task}
-            onchange={(e) => {
-              const id = e.currentTarget.value;
-              void run("account", () => provider.connection.select(id));
-            }}
-          >
-            {#each accounts as account (account.id)}
-              <option value={account.id}>{account.label}</option>
-            {/each}
-          </select>
+          <span class="select-with-chevron">
+            <select
+              value={status?.active}
+              disabled={!!task}
+              onchange={(e) => {
+                const id = e.currentTarget.value;
+                void run("account", () => provider.connection.select(id));
+              }}
+            >
+              {#each accounts as account (account.id)}
+                <option value={account.id}>{account.label}</option>
+              {/each}
+            </select>
+            <Icon name="chevron" />
+          </span>
         </label>
       {/if}
       {#if active?.connected && catalog?.id === active.id && catalog.models.length}
         <label class="field">
           Model
-          <select
-            value={catalog.model ?? catalog.models[0].id}
-            disabled={!!task}
-            onchange={(e) => {
-              const model = e.currentTarget.value;
-              const id = catalog?.id;
-              if (id) void run("model", () => provider.connection.setModel(id, model));
-            }}
-          >
-            {#each catalog.models as model (model.id)}
-              <option value={model.id}>{model.name}</option>
-            {/each}
-          </select>
+          <span class="select-with-chevron">
+            <select
+              value={catalog.model ?? catalog.models[0].id}
+              disabled={!!task}
+              onchange={(e) => {
+                const model = e.currentTarget.value;
+                const id = catalog?.id;
+                if (id) void run("model", () => provider.connection.setModel(id, model));
+              }}
+            >
+              {#each catalog.models as model (model.id)}
+                <option value={model.id}>{model.name}</option>
+              {/each}
+            </select>
+            <Icon name="chevron" />
+          </span>
         </label>
       {/if}
     {/if}
