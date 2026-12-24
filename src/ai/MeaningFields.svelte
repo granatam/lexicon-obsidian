@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { exampleLimit, levels, translationLimit, type MeaningContent } from "../meanings";
-  import type { Snippet } from "svelte";
+  import { exampleLimit, translationLimit, type MeaningContent } from "../meanings";
+  import { proficiencyFor, proficiencyLabel } from "../languages";
+  import { untrack, type Snippet } from "svelte";
   let {
     meaning = $bindable(),
+    language,
     disabled = false,
     editor = false,
     actions,
@@ -10,12 +12,16 @@
     populated = false,
   }: {
     meaning: MeaningContent;
+    language: string;
     disabled?: boolean;
     editor?: boolean;
     actions?: Snippet;
     extra?: Snippet;
     populated?: boolean;
   } = $props();
+  let proficiency = $derived(proficiencyFor(language));
+  // Keep the original value selectable when editing vocabulary saved under a different system.
+  const originalLevel = untrack(() => meaning.level);
 </script>
 
 <div class="meaning-fields">
@@ -77,10 +83,13 @@
           <textarea rows="2" maxlength="8000" {disabled} bind:value={meaning.context}></textarea>
         </label>
         <label class="field">
-          Level
+          {proficiency.system} level
           <select {disabled} bind:value={meaning.level}>
             <option value={undefined}>Not specified</option>
-            {#each levels as level (level)}<option value={level}>{level}</option>{/each}
+            {#if originalLevel && !proficiency.levels.includes(originalLevel)}
+              <option value={originalLevel}>{proficiencyLabel(originalLevel)}</option>
+            {/if}
+            {#each proficiency.levels as level (level)}<option value={level}>{level}</option>{/each}
           </select>
         </label>
       </details>

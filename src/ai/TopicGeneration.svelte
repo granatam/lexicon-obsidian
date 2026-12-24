@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { levels, type Level, type Suggestion } from "../meanings";
+  import { proficiencyFor, translationChoice, type Level } from "../languages";
+  import type { Suggestion } from "../meanings";
   import { vocabularyRequest } from "./vocabulary-request";
   import type { VocabularyProvider } from "./chatgpt-provider";
   import {
@@ -13,41 +14,43 @@
     type VocabularyContext,
   } from "./generation";
   import SuggestionReview from "./SuggestionReview.svelte";
+  import TranslationLanguage from "./TranslationLanguage.svelte";
 
   let {
     context,
-    languageName,
     provider,
     unavailable,
     vocabulary,
     saving,
     dirty = $bindable(false),
     persist,
+    cancelSetup,
     close,
   }: {
     context: VocabularyContext;
-    languageName: string;
     provider?: VocabularyProvider;
     unavailable?: string;
     vocabulary: readonly Suggestion[];
     saving: boolean;
     dirty?: boolean;
     persist: (selection: Suggestion[]) => Promise<string | undefined>;
+    cancelSetup: () => void;
     close: () => void;
   } = $props();
 
+  let proficiency = $derived(proficiencyFor(context.language));
   const defaults = untrack(() => ({
-    translationLanguage: context.translationLanguage,
-    level: context.level ?? levels[0],
+    translationLanguage: translationChoice(context.translationLanguage),
+    level: context.level && proficiency.levels.includes(context.level) ? context.level : undefined,
   }));
   let translationLanguage = $state(defaults.translationLanguage);
-  let level = $state<Level>(defaults.level);
+  let level = $state<Level | undefined>(defaults.level);
   let count = $state<number | undefined>(10);
   let examples = $state(true);
   let additionalInstructions = $state("");
   let options = $derived({
     ...context,
-    translationLanguage: translationLanguage.trim(),
+    translationLanguage,
     level,
     count: count ?? 0,
     examples,
@@ -96,22 +99,12 @@
 </script>
 
 <div class="meaning-fields">
-  <p>
-    <strong>{languageName} · {context.topic}</strong>{#if context.language !== languageName}
-      <span class="caption">({context.language})</span>{/if}
-  </p>
   {#if unavailable || !provider}
-    <p>{unavailable ?? "Connect ChatGPT in Lexicon settings to generate vocabulary."}</p>
+    <p>{unavailable ?? "Connect ChatGPT in Lexicon settings to generate words."}</p>
+    <div class="actions dialog-footer">
+      <button onclick={close}>Cancel</button>
+    </div>
   {:else}
-    <p class="caption">
-      Using ChatGPT plan · <a
-        href="https://chatgpt.com/settings/usage"
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        Manage usage
-      </a>
-    </p>
     {#if $request}
       <div class="actions">
         <p role="status">Generating… {available} of {count} words available</p>
@@ -142,6 +135,7 @@
           {vocabulary}
           disabled={saving || $request}
           {saving}
+          language={context.language}
           onRegenerate={generate}
           onCancel={close}
           onConfirm={async (entries) => {
@@ -152,54 +146,55 @@
       {/key}
     {:else}
       <form
-        class="stack editor"
+        class="stack editor generation-options"
         onsubmit={(e) => {
           e.preventDefault();
           void generate();
         }}
       >
+        <TranslationLanguage
+          value={translationLanguage}
+          disabled={$request}
+          autofocus
+          change={(value) => (translationLanguage = value)}
+        />
         <label class="field">
-          Translation language
-          <input
-            required
-            maxlength="128"
-            bind:value={translationLanguage}
-            disabled={$request}
-            data-dialog-focus
-          />
-        </label>
-        <label class="field">
-          CEFR level
+          {proficiency.system} level
           <select bind:value={level} disabled={$request}>
-            {#each levels as choice (choice)}<option value={choice}>{choice}</option>{/each}
+            <option value={undefined}>Any level</option>
+            {#each proficiency.levels as choice (choice)}<option value={choice}>
+                {choice}
+              </option>{/each}
           </select>
         </label>
-        <label class="field">
-          Number of words
-          <input
-            type="number"
-            min="1"
-            max={maxTopicCount}
-            required
-            bind:value={count}
-            disabled={$request}
-          />
-        </label>
-        <div class="actions word-count-presets" role="group" aria-label="Word count presets">
-          {#each topicWordPresets as preset (preset)}
-            <button
-              type="button"
-              aria-pressed={count === preset}
+        <div class="word-count">
+          <label class="field">
+            Number of words
+            <input
+              type="number"
+              min="1"
+              max={maxTopicCount}
+              required
+              bind:value={count}
               disabled={$request}
-              onclick={() => (count = preset)}
-            >
-              {preset}
-            </button>
-          {/each}
+            />
+          </label>
+          <div class="actions word-count-presets" role="group" aria-label="Word count presets">
+            {#each topicWordPresets as preset (preset)}
+              <button
+                type="button"
+                aria-pressed={count === preset}
+                disabled={$request}
+                onclick={() => (count = preset)}
+              >
+                {preset}
+              </button>
+            {/each}
+          </div>
         </div>
         <label class="delete-confirmation">
           <input type="checkbox" bind:checked={examples} disabled={$request} />
-          <span>Generate example sentences</span>
+          <span>Include examples</span>
         </label>
         <label class="field">
           Additional instructions (optional)
@@ -210,10 +205,23 @@
             disabled={$request}
             placeholder="Use European Spanish and prioritize everyday vocabulary."></textarea>
         </label>
-        <button class="primary" disabled={$request || !validTopicOptions(options)}>
-          Generate words
-        </button>
+        <div class="actions dialog-footer">
+          <button type="button" onclick={cancelSetup}>Cancel</button>
+          <button class="primary" disabled={$request || !validTopicOptions(options)}>
+            Generate {count ?? ""}
+            {count === 1 ? "word" : "words"}
+          </button>
+        </div>
       </form>
     {/if}
+    <p class="caption">
+      Using ChatGPT plan · <a
+        href="https://chatgpt.com/settings/usage"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Manage usage
+      </a>
+    </p>
   {/if}
 </div>

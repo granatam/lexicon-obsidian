@@ -1361,6 +1361,28 @@
 .pf .meaning-fields .actions {
   justify-content: flex-start;
 }
+.pf .actions.dialog-footer {
+  width: 100%;
+  justify-content: flex-end;
+}
+.pf .generation-context {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+.pf .generation-options {
+  justify-items: stretch;
+}
+.pf .word-count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-8);
+}
+.pf .word-count .field {
+  flex: 1 1 9rem;
+  min-width: 0;
+}
 .pf .word-count-presets button[aria-pressed="true"] {
   background: var(--nav-active);
   border-color: var(--accent);

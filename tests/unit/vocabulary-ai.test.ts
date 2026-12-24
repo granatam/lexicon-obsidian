@@ -248,6 +248,35 @@ describe("bidirectional vocabulary generation", () => {
 
 describe("topic vocabulary generation", () => {
   const signal = new AbortController().signal;
+  it("uses the study language's proficiency system and persists its levels", async () => {
+    const generate = vi.fn().mockResolvedValue(
+      JSON.stringify({
+        entries: [{ word: "车", translations: ["car"], examples: [], context: "", level: null }],
+      }),
+    );
+    const input = {
+      ...topicOptions,
+      count: 1,
+      examples: false,
+      language: "zh-CN",
+      level: "HSK 2" as const,
+    };
+    expect(validTopicOptions({ ...input, level: "A2" })).toBe(false);
+    const result = await generateTopic({ generate }, input, [], signal, () => {});
+    expect(JSON.parse(generate.mock.calls[0][1])).toMatchObject({
+      proficiencySystem: "HSK",
+      level: "HSK 2",
+    });
+    expect(card({ pf_meanings: [{ ...result.entries[0], id }] }).meanings[0].level).toBe("HSK 2");
+    const any = await generateTopic(
+      { generate },
+      { ...input, level: undefined },
+      [],
+      signal,
+      () => {},
+    );
+    expect(any.entries[0].level).toBeUndefined();
+  });
   it("uses bounded batches and reports the requested number of distinct words", async () => {
     let word = 0;
     const generate = vi.fn(async (_: string, input: string) => {

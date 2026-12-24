@@ -1,8 +1,5 @@
 import { markdownPreview } from "./card-markdown";
-
-export const levels = ["A1", "A2", "B1", "B2", "C1", "C2"] as const;
-export type Level = (typeof levels)[number];
-export const isLevel = (value: unknown): value is Level => levels.some((level) => level === value);
+import type { Level } from "./languages";
 export const meaningLimit = 32;
 export const translationLimit = 8;
 export const exampleLimit = 6;

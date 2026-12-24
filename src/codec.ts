@@ -2,10 +2,10 @@ import { parseDocument, stringify } from "yaml";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { config, ratings, type Grade } from "./scheduler";
+import { isCefrLevel, isLevel } from "./languages";
 import {
   cleanMeaning,
   exampleLimit,
-  isLevel,
   meaningLimit,
   normalizeVocabulary,
   translationLimit,
@@ -353,7 +353,7 @@ export function note(path: string, raw: string) {
       language: deckLanguage(name, f.front_language),
       studyLanguage: languageTag(f.front_language),
       answerLanguage: languageTag(f.back_language),
-      level: isLevel(f.cefr_level) ? f.cefr_level : undefined,
+      level: isCefrLevel(f.cefr_level) ? f.cefr_level : undefined,
       archived,
       path,
       raw,

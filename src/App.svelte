@@ -525,7 +525,7 @@
       case "study-discard":
         return "Leave without confirming this answer?";
       case "generate":
-        return "Generate topic vocabulary";
+        return "Generate words";
       case "import":
         return "Import words";
       case "delete-language":
@@ -1678,6 +1678,10 @@
         {/if}
       {:else if dialog.kind === "generate"}
         {const bulkTarget = $derived(dialog.deck)}
+        {const code = $derived(bulkTarget.language ?? unassigned)}
+        <p class="generation-context">
+          {@render flag(code)} <strong>{languageName(code)} · {bulkTarget.name}</strong>
+        </p>
         <TopicGeneration
           context={{
             language: bulkTarget.studyLanguage ?? bulkTarget.language ?? "",
@@ -1685,7 +1689,6 @@
             topic: bulkTarget.name,
             level: bulkTarget.level,
           }}
-          languageName={languageName(bulkTarget.language ?? unassigned)}
           provider={aiConnected && bulkTarget.language ? chatGPT.provider : undefined}
           unavailable={chatGPT.reason ??
             (!bulkTarget.language
@@ -1695,6 +1698,7 @@
           saving={busy}
           bind:dirty={bulkDirty}
           persist={saveTopicSuggestions}
+          cancelSetup={requestDialogClose}
           close={closeDialog}
         />
       {:else if dialog.kind === "rename"}

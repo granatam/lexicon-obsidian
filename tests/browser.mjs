@@ -578,6 +578,8 @@ try {
     "French",
     "German",
     "Italian",
+    "Japanese",
+    "Korean",
     "Spanish",
   ]);
   await languageSearch.fill("not a real language");
@@ -1392,14 +1394,14 @@ try {
   await openTopic("Travel phrases");
   await button("Edit cab").waitFor();
   await button("Generate").click();
-  await heading("Generate topic vocabulary");
+  await heading("Generate words");
   await capture("bulk");
-  await page.getByLabel("Translation language").fill("Spanish");
+  await page.getByLabel("Translate into").selectOption("es");
   await page.getByLabel("CEFR level").selectOption("B1");
   await button("25").click();
   await page.getByLabel("Additional instructions (optional)").fill("Focus on buses and trains.");
-  assert(await page.getByLabel("Generate example sentences").isChecked());
-  await button("Generate words").click();
+  assert(await page.getByLabel("Include examples").isChecked());
+  await button("Generate 25 words").click();
   await heading("Review generated vocabulary");
   await text("25 of 25 requested words have new vocabulary.");
   await text("· Duplicate");
@@ -1416,8 +1418,8 @@ try {
 
   await button("Generate").click();
   await page.getByLabel("Number of words").fill("2");
-  await page.getByLabel("Generate example sentences").uncheck();
-  await button("Generate words").click();
+  await page.getByLabel("Include examples").uncheck();
+  await button("Generate 2 words").click();
   await heading("Review generated vocabulary");
   await button("Deselect all").click();
   const firstSuggestion = page.locator(".suggestion-list li").filter({ hasText: "travel term 1" });

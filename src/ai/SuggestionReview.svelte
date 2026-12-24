@@ -1,10 +1,12 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import { proficiencyLabel } from "../languages";
   import { cleanMeaning, sameSuggestion, suggestionIndex, type Suggestion } from "../meanings";
   import MeaningFields from "./MeaningFields.svelte";
 
   let {
     suggestions,
+    language,
     vocabulary = [],
     onConfirm,
     onCancel,
@@ -15,6 +17,7 @@
     chooseWord = false,
   }: {
     suggestions: Suggestion[];
+    language: string;
     vocabulary?: readonly Suggestion[];
     onConfirm: (selected: Suggestion[]) => void;
     onCancel: () => void;
@@ -107,7 +110,7 @@
         {#if row.entry.exampleTranslation}<p>{row.entry.exampleTranslation}</p>{/if}
         {#if row.entry.hint}<p>Hint: {row.entry.hint}</p>{/if}
         {#if row.entry.context}<p class="caption">{row.entry.context}</p>{/if}
-        {#if row.entry.level}<p class="caption">{row.entry.level}</p>{/if}
+        {#if row.entry.level}<p class="caption">{proficiencyLabel(row.entry.level)}</p>{/if}
         <div class="actions">
           <button
             type="button"
@@ -129,7 +132,7 @@
             </label>
             <label class="field">Hint<input maxlength="800" bind:value={row.entry.hint} /></label>
           {/if}
-          <MeaningFields bind:meaning={row.entry} {disabled} />
+          <MeaningFields bind:meaning={row.entry} {language} {disabled} />
         {/if}
       </li>
     {/each}

@@ -680,7 +680,7 @@ it("keeps decks available when two synced language notes claim the same code", a
 it("adds a catalog language once without seeding topics or accepting custom codes", async () => {
   const { service, lib } = await setup();
   await expect(service.addLanguage("xyz")).rejects.toThrow("invalid");
-  await expect(service.addLanguage("ja")).rejects.toThrow("invalid");
+  await expect(service.addLanguage("nl")).rejects.toThrow("invalid");
   await expect(service.addLanguage("es")).rejects.toThrow("duplicate");
   const added = service.addLanguage("fr");
   await expect(service.addLanguage("fr")).rejects.toThrow("busy");

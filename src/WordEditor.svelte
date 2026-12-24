@@ -166,6 +166,7 @@
     {#if aiError}<p role="alert">{aiError}</p>{/if}
     <SuggestionReview
       suggestions={aiReview}
+      {language}
       draft
       chooseWord={!draft.front.trim()}
       disabled={busy}
@@ -265,6 +266,7 @@
           {#if draft.meanings.length > 1}<legend>Meaning {index + 1}</legend>{/if}
           <MeaningFields
             editor
+            {language}
             bind:meaning={draft.meanings[index]}
             disabled={busy}
             actions={draft.meanings.length === 1 ? wordActions : undefined}

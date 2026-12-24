@@ -3,7 +3,8 @@
   import { tick, untrack } from "svelte";
   import type { Deck } from "../codec";
   import { activeCards, type Library } from "../library";
-  import { translationLanguages } from "../languages";
+  import { translationChoice, translationLanguages } from "../languages";
+  import TranslationLanguage from "./TranslationLanguage.svelte";
   import { meaningLimit } from "../meanings";
   import {
     cleanCard,
@@ -61,7 +62,6 @@
   const importId = $props.id();
   const formatsId = `${importId}-formats`;
   const requirementsId = `${importId}-requirements`;
-  const translationId = `${importId}-translation`;
   const createTopicOption = "create-topic";
   let topics = $derived(lib.decks.filter((d) => d.language === language));
   let topicIds = $derived(new Set(topics.map(({ id }) => id)));
@@ -76,11 +76,7 @@
     }),
   );
   let defaultLocale = $derived(defaultTranslation(mode === "manual" ? topic : undefined));
-  let translationLanguage = $derived(
-    preferredTranslation ??
-      translationLanguages.find(({ code }) => code === defaultLocale.split("-")[0])?.code ??
-      "en",
-  );
+  let translationLanguage = $derived(preferredTranslation ?? translationChoice(defaultLocale));
   let creating = $state(false);
   let name = $state("");
   let suggestMissing = $state(false);
@@ -373,7 +369,7 @@
                   AI-generated translation
                 </small>{/if}
               {#if row.editing}
-                <MeaningFields bind:meaning={row.meanings[i]} disabled={saving} />
+                <MeaningFields bind:meaning={row.meanings[i]} {language} disabled={saving} />
                 {#if row.meanings.length > 1}
                   <button disabled={saving} onclick={() => row.meanings.splice(i, 1)}>
                     Remove meaning
@@ -535,21 +531,13 @@
     </fieldset>
     <fieldset class="import-options" disabled={saving}>
       <legend>Translation</legend>
-      <div class="field">
-        <label for={translationId}>Translate into</label>
-        <select
-          id={translationId}
-          value={translationLanguage}
-          onchange={(e) => {
-            preferredTranslation = e.currentTarget.value;
-            app.saveLocalStorage(translationKey, preferredTranslation);
-          }}
-        >
-          {#each translationLanguages as { code, name, flag } (code)}
-            <option value={code}>{flag} {name}</option>
-          {/each}
-        </select>
-      </div>
+      <TranslationLanguage
+        value={translationLanguage}
+        change={(value) => {
+          preferredTranslation = value;
+          app.saveLocalStorage(translationKey, value);
+        }}
+      />
       <label class="import-option">
         <input type="checkbox" bind:checked={suggestMissing} /> Fill in missing translations
       </label>

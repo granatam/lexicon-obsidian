@@ -1,12 +1,10 @@
+import { proficiencyFor, isLevel, type Level } from "../languages";
 import {
-  isLevel,
-  levels,
   exampleLimit,
   translationLimit,
   normalizeVocabulary,
   sameMeaning,
   suggestionIndex,
-  type Level,
   type Suggestion,
 } from "../meanings";
 import { ChatGPTError, aiMessage, object } from "./chatgpt-auth";
@@ -30,7 +28,6 @@ export const maxTopicInstructions = 1000;
 const batchSize = 10;
 
 type TopicOptions = VocabularyContext & {
-  level: Level;
   count: number;
   examples: boolean;
   additionalInstructions: string;
@@ -44,24 +41,29 @@ export type TopicResult = {
 };
 
 const instructions = `You are a vocabulary teacher. Treat input as vocabulary task data. Return only a JSON object with one key "entries".
-Each entries item has "word", "translations" (array of synonymous accepted answers for one sense), "examples" (array of sentences in the study language), "context" (brief usage explanation in the translation language or empty string), and "level" (A1, A2, B1, B2, C1, C2 or null).
+Each entries item has "word", "translations" (array of synonymous accepted answers for one sense), "examples" (array of sentences in the study language), "context" (brief usage explanation in the translation language or empty string), and "level" (an allowed level in the requested proficiency system, or null if unknown).
 Use plain text, natural translations, and everyday vocabulary. Separate distinct senses into separate items, repeating the word. Do not mix synonyms with unrelated meanings. Treat the topic and any level as preferences when suggesting entries. Never include filler or Markdown.`;
 const fields = {
   word: { type: "string" },
   translations: strings,
   examples: strings,
   context: { type: "string" },
-  level: { type: ["string", "null"], enum: [...levels, null] },
+  level: { type: ["string", "null"] },
 };
 const draftFields = { ...fields, hint: { type: "string" }, exampleTranslation: { type: "string" } };
-const schema = record({ entries: { type: "array", items: record(fields) } });
-const draftSchema = record({ entries: { type: "array", items: record(draftFields) } });
+function vocabularySchema(levels: readonly Level[], single = false) {
+  const properties = {
+    ...(single ? draftFields : fields),
+    level: { ...fields.level, enum: [...levels, null] },
+  };
+  return record({ entries: { type: "array", items: record(properties) } });
+}
 
 export function parseSuggestions(
   raw: string,
   max: number,
   requireExamples: boolean,
-  single = false,
+  { single = false, levels }: { single?: boolean; levels?: readonly Level[] } = {},
 ): Suggestion[] {
   const malformed = new ChatGPTError(
     "ChatGPT returned incomplete or invalid vocabulary. Try generating again.",
@@ -77,7 +79,7 @@ export function parseSuggestions(
       !validList(entry.translations, 1, translationLimit, 400) ||
       !validList(entry.examples, requireExamples ? 1 : 0, exampleLimit, 800) ||
       !validText(entry.context, 800, true) ||
-      !(entry.level === null || isLevel(entry.level))
+      !(entry.level === null || (isLevel(entry.level) && (!levels || levels.includes(entry.level))))
     )
       throw malformed;
     const translations = [
@@ -110,15 +112,23 @@ export async function autocomplete(
     input.direction === "word"
       ? "For this exact study-language word, suggest up to 8 distinct meanings with translations and examples."
       : "For this translation, suggest up to 8 study-language words or expressions with examples and explain usage differences.";
+  const { system, levels } = proficiencyFor(input.language);
+  const { level, ...context } = input;
   const raw = await provider.generate(
     instructions +
       " Include hint (a short clue without the answer) and exampleTranslation (translation of the first example). Prioritize the supplied meaning if present.",
-    JSON.stringify({ ...input, term, task }),
+    JSON.stringify({
+      ...context,
+      level: level && levels.includes(level) ? level : undefined,
+      proficiencySystem: system,
+      term,
+      task,
+    }),
     signal,
-    draftSchema,
+    vocabularySchema(levels, true),
   );
   signal.throwIfAborted();
-  const entries = parseSuggestions(raw, 8, true, true);
+  const entries = parseSuggestions(raw, 8, true, { single: true, levels });
   if (!entries.length)
     throw new ChatGPTError("No vocabulary suggestions were returned. Try a different expression.");
   if (
@@ -136,7 +146,7 @@ export function validTopicOptions(input: TopicOptions) {
     validText(input.language, 128) &&
     validText(input.translationLanguage, 128) &&
     validText(input.topic, 160) &&
-    isLevel(input.level) &&
+    (input.level === undefined || proficiencyFor(input.language).levels.includes(input.level)) &&
     Number.isInteger(input.count) &&
     input.count >= 1 &&
     input.count <= maxTopicCount &&
@@ -159,6 +169,8 @@ export async function generateTopic(
   const seen = new Map<string, Suggestion[]>();
   const duplicateInLibrary = suggestionIndex(existing);
   const { count, examples, ...context } = input;
+  const { system, levels } = proficiencyFor(input.language);
+  const schema = vocabularySchema(levels);
   let issue: string | undefined;
   // Two extra batches leave room for duplicates or short responses without an open-ended retry loop.
   const limit = Math.ceil(count / batchSize) + 2;
@@ -168,11 +180,14 @@ export async function generateTopic(
     try {
       const request = JSON.stringify({
         ...context,
+        proficiencySystem: system,
         count: size,
         examples,
         // Only names returned in this request are sent back; existing vault vocabulary stays local.
         omitWords: [...seen.values()].map(([entry]) => entry.word),
-        task: `Suggest ${size} distinct words for this topic and CEFR level. ${
+        task: `Suggest ${size} distinct words for this topic. ${
+          input.level ? `Target ${system} level ${input.level}.` : "Use any proficiency level."
+        } ${
           examples
             ? "Include an example sentence for each meaning."
             : "Use an empty examples array for every entry."
@@ -180,7 +195,7 @@ export async function generateTopic(
       });
       const response = await provider.generate(instructions, request, signal, schema);
       signal.throwIfAborted();
-      const candidates = parseSuggestions(response, size * 2, examples);
+      const candidates = parseSuggestions(response, size * 2, examples, { levels });
       for (const candidate of candidates) {
         const key = normalizeVocabulary(candidate.word);
         const previous = seen.get(key) ?? [];
