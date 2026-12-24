@@ -1,7 +1,13 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { proficiencyLabel } from "../languages";
-  import { cleanMeaning, sameSuggestion, suggestionIndex, type Suggestion } from "../meanings";
+  import {
+    cleanMeaning,
+    sameSuggestion,
+    suggestionIndex,
+    uniqueTranslations,
+    type Suggestion,
+  } from "../meanings";
   import MeaningFields from "./MeaningFields.svelte";
 
   let {
@@ -56,7 +62,7 @@
           ...entry,
           ...cleaned,
           word: entry.word.trim(),
-          translations: [...new Set(cleaned.translations)],
+          translations: uniqueTranslations(cleaned.translations),
         };
       }),
     );

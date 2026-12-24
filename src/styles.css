@@ -527,10 +527,15 @@
   gap: var(--space-4);
   border-radius: var(--radius);
 }
-.pf .word-item .word-edit {
+.pf .word-item :is(.word-edit, .word-open) {
   position: absolute;
   inset-inline-end: 36px;
   color: var(--muted);
+}
+@media (hover: hover) and (pointer: fine) {
+  .pf .dictionary-list li:not(:hover, :focus-within, :has([aria-expanded="true"])) .word-edit {
+    opacity: 0;
+  }
 }
 .pf .word-item .word-row {
   display: grid;
@@ -576,8 +581,13 @@
   gap: var(--space-4);
   margin-inline: var(--space-16);
   border-top: 1px solid var(--line);
-  color: var(--muted);
-  padding-block: var(--space-12);
+  padding-block: var(--space-8);
+}
+.pf .word-details .meaning-summary {
+  gap: var(--space-4);
+}
+.pf .word-details .meaning-summary .card-markdown {
+  font-style: italic;
 }
 .pf .dictionary-word {
   font-size: 1.08em;
@@ -1505,6 +1515,10 @@
   margin-top: var(--space-8);
   padding-top: var(--space-8);
   border-top: 1px solid var(--line);
+}
+.pf .word-details .meaning-summary + .meaning-summary {
+  margin-top: 0;
+  padding-top: var(--space-4);
 }
 @media (pointer: coarse), (max-width: 600px) {
   .lexicon-dialog .pf :is(input, textarea, select) {

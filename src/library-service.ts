@@ -33,6 +33,7 @@ import {
   meaningLimit,
   normalizeVocabulary,
   sameMeaning,
+  uniqueTranslations,
   type Meaning,
   type Suggestion,
 } from "./meanings";
@@ -315,6 +316,7 @@ export class LibraryService {
       let duplicates = 0;
       for (const { word, ...content } of suggestions) {
         text(word, 300);
+        content.translations = uniqueTranslations(content.translations);
         const [meaning] = readMeanings([{ ...content, id: this.id() }]);
         const key = normalizeVocabulary(word);
         const existing = cards.get(key) ?? [];

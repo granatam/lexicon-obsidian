@@ -20,6 +20,16 @@ export type Suggestion = MeaningContent & {
 export const normalizeVocabulary = (value: string) =>
   markdownPreview(value).normalize("NFC").toLowerCase();
 
+export function uniqueTranslations(translations: readonly string[]) {
+  const seen = new Set<string>();
+  return translations.filter((translation) => {
+    const key = normalizeVocabulary(translation);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function cleanMeaning({
   translations,
   examples,

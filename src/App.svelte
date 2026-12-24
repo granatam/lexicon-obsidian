@@ -1585,7 +1585,7 @@
         {@render editWord(item, front)}
       {:else}
         <button
-          class="quiet icon word-edit"
+          class="quiet icon word-open"
           aria-label={`Open ${front} in ${deckNames.get(item.card.deck)}`}
           {@attach iconTooltip}
           onclick={() => findWord(item)}

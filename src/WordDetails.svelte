@@ -9,13 +9,9 @@
 
 <Disclosure class="word-disclosure" {expanded}>
   <div class="word-details">
-    {#if card.structured}<MeaningSummary {card} />{/if}
-    {#if (!card.structured && card.example) || card.exampleTranslation}
-      <p class="caption">Example</p>
-      {#if !card.structured && card.example}<CardMarkdown source={card.example} />{/if}
-      {#if card.exampleTranslation}
-        <div class="caption"><CardMarkdown source={card.exampleTranslation} /></div>
-      {/if}
+    <MeaningSummary {card} showTranslations={card.meanings.length > 1} />
+    {#if card.exampleTranslation}
+      <div class="caption"><CardMarkdown source={card.exampleTranslation} /></div>
     {/if}
     {#if card.hint}<p class="caption">Hint: {card.hint}</p>{/if}
   </div>

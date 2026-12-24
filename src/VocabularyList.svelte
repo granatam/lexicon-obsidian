@@ -37,7 +37,11 @@
     {#each rows as row (row.item.card.id)}
       {const card = $derived(row.item.card)}
       {const expandable = $derived(
-        !!(card.structured || card.example || card.exampleTranslation || card.hint),
+        card.meanings.length > 1 ||
+          card.meanings.some(
+            ({ examples, context, level }) => examples.length || context || level,
+          ) ||
+          !!(card.exampleTranslation || card.hint),
       )}
       {const expanded = $derived(expandable && card.id === inspected)}
       {#snippet wordColumns()}
@@ -45,7 +49,9 @@
           {row.front}
           {#if topicName}<small>{topicName(card.deck)}</small>{/if}
         </span>
-        <span class="dictionary-meaning">{row.back}</span>
+        {#if !expanded || card.meanings.length === 1}
+          <span class="dictionary-meaning">{row.back}</span>
+        {/if}
         {#if expandable}<Icon name="chevron" />{/if}
       {/snippet}
       <li>

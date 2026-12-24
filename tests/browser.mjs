@@ -1220,10 +1220,8 @@ try {
   assert.equal(await topicSearch.inputValue(), "CAFE\u0301 HELADO");
   const searchWords = searchDialog.getByRole("list", { name: "Words" });
   await searchWords.locator(".word-row").click();
-  await searchWords
-    .locator(".word-details strong")
-    .getByText("café helado", { exact: true })
-    .waitFor();
+  await searchWords.getByText("café helado", { exact: true }).waitFor();
+  assert.equal(await searchWords.getByText("café helado", { exact: true }).count(), 1);
   await text("An iced coffee, please.");
   assert.equal(await searchWords.locator("img").count(), 0);
   await button("Edit Café helado ☕").click();
@@ -1371,6 +1369,11 @@ try {
   await page.getByRole("button", { name: "cab taxi, taxicab · truck cabin" }).click();
   await capture("meanings");
   await text("truck cabin");
+  assert.equal(await page.getByText("truck cabin", { exact: true }).count(), 1);
+  assert.equal(
+    await page.locator('.word-row[aria-expanded="true"] .dictionary-meaning').count(),
+    0,
+  );
   await button("Edit cab").click();
   assert.equal(await page.getByLabel("Synonym 1").inputValue(), "taxicab");
   await button("Close dialog").click();

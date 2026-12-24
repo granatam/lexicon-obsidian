@@ -279,7 +279,11 @@ it("adds generated senses without changing an existing card ID, topic, or schedu
   const [before] = (await scan(service)).items;
   const suggestions = [
     { word: "¿Qué? ñ", translations: ["что"], examples: [] },
-    { word: "¿Qué? ñ", translations: ["pardon", "what was that"], examples: ["¿Qué? No te oigo."] },
+    {
+      word: "¿Qué? ñ",
+      translations: ["pardon", " **Pardon** ", "what was that"],
+      examples: ["¿Qué? No te oigo."],
+    },
     { word: "perdón", translations: ["pardon"], examples: [] },
   ];
   expect(await service.saveGenerated(deck, "es", suggestions)).toEqual({

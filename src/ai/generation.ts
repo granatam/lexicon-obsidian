@@ -5,6 +5,7 @@ import {
   normalizeVocabulary,
   sameMeaning,
   suggestionIndex,
+  uniqueTranslations,
   type Suggestion,
 } from "../meanings";
 import { ChatGPTError, aiMessage, object } from "./chatgpt-auth";
@@ -82,11 +83,7 @@ export function parseSuggestions(
       !(entry.level === null || (isLevel(entry.level) && (!levels || levels.includes(entry.level))))
     )
       throw malformed;
-    const translations = [
-      ...new Map(
-        entry.translations.map((value) => [normalizeVocabulary(value), value.trim()]),
-      ).values(),
-    ];
+    const translations = uniqueTranslations(entry.translations.map((value) => value.trim()));
     return {
       word: entry.word.trim(),
       ...(entry.hint ? { hint: entry.hint.trim() } : {}),

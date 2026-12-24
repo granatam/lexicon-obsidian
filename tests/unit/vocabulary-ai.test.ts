@@ -217,6 +217,12 @@ describe("bidirectional vocabulary generation", () => {
     });
     expect(generate.mock.calls[0][2]).toBe(signal);
   });
+  it("keeps the first spelling of repeated translations in an AI response", () => {
+    const raw = JSON.stringify({
+      entries: [{ ...banco, translations: ["bank", "**Bank**", "financial institution"] }],
+    });
+    expect(parseSuggestions(raw, 8, true)[0].translations).toEqual(banco.translations);
+  });
   it("returns separate foreign words for a reverse request and rejects a different forward word", async () => {
     const generate = vi
       .fn()
