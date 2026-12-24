@@ -20,7 +20,8 @@
       | "undo"
       | "sparkles"
       | "file-upload"
-      | "sort"
+      | "arrow-down-up"
+      | "sliders-horizontal"
       | "play"
       | "flame";
   } = $props();
@@ -35,7 +36,10 @@
   stroke-linejoin="round"
   aria-hidden="true"
 >
-  {#if name === "sort"}<path d="M7 20V4m-4 4 4-4 4 4m6-4v16m-4-4 4 4 4-4" />
+  {#if name === "arrow-down-up"}
+    <path d="m3 16 4 4 4-4M7 20V4m14 4-4-4-4 4m4-4v16" />
+  {:else if name === "sliders-horizontal"}
+    <path d="M21 4h-7m-4 0H3m18 8h-9m-4 0H3m18 8h-5m-4 0H3m11-18v4m-6 4v4m8 4v4" />
   {:else if name === "sparkles"}
     <path d="M12 3 14.4 9.6 21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z" />
     <path d="M19 3v4m-2-2h4" />

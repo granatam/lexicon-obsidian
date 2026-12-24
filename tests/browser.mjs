@@ -749,19 +749,16 @@ try {
     });
     console.log("Topic spacing", width, gaps);
     assert.deepEqual(gaps, [16, 24, 24, 24, 0]);
-    const generate = await button("Generate words").boundingBox();
-    const importWords = await button("Import words").boundingBox();
-    assert.equal(generate.y, importWords.y);
-    assert.equal(generate.width, importWords.width);
+    await page.locator(".words-toolbar-divider").waitFor();
     const toolbarButtons = await page.locator(".words-toolbar .actions button").evaluateAll((els) =>
       els.map((el) => ({
-        label: el.getAttribute("aria-label"),
+        label: el.getAttribute("aria-label") ?? el.textContent.trim(),
         top: el.getBoundingClientRect().top,
       })),
     );
     assert.deepEqual(
       toolbarButtons.map(({ label }) => label),
-      ["Search words", "Filter", "Sort", "Add word"],
+      ["Search words", "Filter", "Sort", "Generate", "Add word"],
     );
     assert.equal(new Set(toolbarButtons.map(({ top }) => top)).size, 1);
     await fit();
@@ -1357,7 +1354,7 @@ try {
   await openLanguage("English");
   await openTopic("Travel phrases");
   await button("Edit cab").waitFor();
-  await button("Generate words").click();
+  await button("Generate").click();
   await heading("Generate topic vocabulary");
   await capture("bulk");
   await page.getByLabel("Translation language").fill("Spanish");
@@ -1380,7 +1377,7 @@ try {
     0,
   );
 
-  await button("Generate words").click();
+  await button("Generate").click();
   await page.getByLabel("Number of words").fill("2");
   await page.getByLabel("Generate example sentences").uncheck();
   await button("Generate words").click();

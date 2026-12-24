@@ -709,12 +709,21 @@
 .pf .topic-word-actions svg {
   color: var(--accent-text);
 }
-.pf .words-toolbar,
 .pf .words-toolbar .actions {
   flex-wrap: nowrap;
-}
-.pf .words-toolbar .actions {
   gap: 0;
+}
+.pf .words-toolbar-divider {
+  height: 20px;
+  border-inline-start: 1px solid var(--line);
+  margin-inline: var(--space-4);
+}
+.pf .generate-words {
+  gap: var(--space-4);
+  padding-inline: var(--space-4);
+}
+.pf .generate-words svg {
+  color: var(--accent-text);
 }
 .pf .dictionary-tools {
   margin: var(--space-12) var(--gutter) var(--space-8);

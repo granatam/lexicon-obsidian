@@ -907,7 +907,7 @@
       {@attach (button) => setTooltip(button, label)}
       onclick={() => toggleBrowse(panel)}
     >
-      <Icon name={filtering ? "settings" : "sort"} />
+      <Icon name={filtering ? "sliders-horizontal" : "arrow-down-up"} />
     </button>
   {/each}
 {/snippet}
@@ -1451,9 +1451,6 @@
           <div class="page-grid topic-study">
             {@render studySummary(ready, { deckId: topic.id }, topic.name, "Study topic")}
             <div class="topic-word-actions">
-              <button onclick={(e) => openBulk(e.currentTarget)}>
-                <Icon name="sparkles" /> Generate words
-              </button>
               <button onclick={openImport}>
                 <Icon name="file-upload" /> Import words
               </button>
@@ -1471,6 +1468,10 @@
               <div class="actions">
                 {@render searchButton()}
                 {@render browseButtons()}
+                <span class="words-toolbar-divider" aria-hidden="true"></span>
+                <button class="quiet generate-words" onclick={(e) => openBulk(e.currentTarget)}>
+                  <Icon name="sparkles" /> Generate
+                </button>
                 <button
                   class="quiet icon"
                   aria-label="Add word"
