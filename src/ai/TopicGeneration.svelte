@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { proficiencyFor, proficiencyLabel, type Level } from "../languages";
+  import { proficiencyFor, type Level } from "../languages";
   import type { Suggestion } from "../meanings";
   import { vocabularyRequest } from "./vocabulary-request";
   import type { VocabularyProvider } from "./chatgpt-provider";
@@ -13,8 +13,12 @@
     type TopicResult,
     type VocabularyContext,
   } from "./generation";
+  import ProficiencyLevel from "./ProficiencyLevel.svelte";
   import SuggestionReview from "./SuggestionReview.svelte";
   import TranslationLanguage from "./TranslationLanguage.svelte";
+
+  const defaultQuantity = topicWordPresets[0];
+  const quantities = [...topicWordPresets, "Custom"] as const;
 
   let {
     context,
@@ -42,12 +46,13 @@
     close: () => void;
   } = $props();
 
-  let proficiency = $derived(proficiencyFor(context.language));
   const initialLevel = untrack(() =>
-    context.level && proficiency.levels.includes(context.level) ? context.level : undefined,
+    proficiencyFor(context.language).levels.find((choice) => choice === context.level),
   );
   let level = $state<Level | undefined>(initialLevel);
-  let count = $state<number | undefined>(10);
+  let quantity = $state<(typeof quantities)[number]>(defaultQuantity);
+  let customCount = $state<number | undefined>(defaultQuantity);
+  let count = $derived(quantity === "Custom" ? customCount : quantity);
   let examples = $state(true);
   let additionalInstructions = $state("");
   let options = $derived({
@@ -69,7 +74,7 @@
     dirty =
       !!result ||
       level !== initialLevel ||
-      count !== 10 ||
+      quantity !== defaultQuantity ||
       !examples ||
       !!additionalInstructions.trim();
   });
@@ -99,6 +104,18 @@
   }
 </script>
 
+{#snippet usage()}
+  <p class="caption">
+    Using ChatGPT plan · <a
+      href="https://chatgpt.com/settings/usage"
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      Manage usage
+    </a>
+  </p>
+{/snippet}
+
 <div class="meaning-fields">
   {#if unavailable || !provider}
     <p>{unavailable ?? "Connect ChatGPT in Lexicon settings to generate words."}</p>
@@ -118,6 +135,7 @@
       <h3 bind:this={reviewTitle} tabindex="-1">Review generated vocabulary</h3>
       <p>{result.available} of {result.requested} requested words have new vocabulary.</p>
       {#if result.issue}<p role="status">{result.issue}</p>{/if}
+      {@render usage()}
       <div class="actions">
         <button
           type="button"
@@ -159,40 +177,29 @@
           autofocus
           change={chooseTranslation}
         />
-        <label class="field">
-          Level
-          <select bind:value={level} disabled={$request}>
-            <option value={undefined}>Any level</option>
-            {#each proficiency.levels as choice (choice)}<option value={choice}>
-                {proficiencyLabel(choice)}
-              </option>{/each}
-          </select>
-        </label>
-        <div class="word-count">
-          <label class="field">
-            Number of words
-            <input
-              type="number"
-              min="1"
-              max={maxTopicCount}
-              required
-              bind:value={count}
-              disabled={$request}
-            />
-          </label>
-          <div class="actions word-count-presets" role="group" aria-label="Word count presets">
-            {#each topicWordPresets as preset (preset)}
-              <button
-                type="button"
-                aria-pressed={count === preset}
-                disabled={$request}
-                onclick={() => (count = preset)}
-              >
-                {preset}
-              </button>
+        <ProficiencyLevel
+          language={context.language}
+          bind:value={level}
+          disabled={$request}
+          emptyLabel="Any level"
+        />
+        <fieldset class="choice-group" disabled={$request}>
+          <legend>Quantity</legend>
+          <div class="segments quantity-options">
+            {#each quantities as value (value)}
+              <label class="mode-choice">
+                <span>{value}</span>
+                <input type="radio" name="generation-quantity" {value} bind:group={quantity} />
+              </label>
             {/each}
           </div>
-        </div>
+          {#if quantity === "Custom"}
+            <label class="field custom-quantity">
+              Number of words
+              <input type="number" min="1" max={maxTopicCount} required bind:value={customCount} />
+            </label>
+          {/if}
+        </fieldset>
         <label class="delete-confirmation">
           <input type="checkbox" bind:checked={examples} disabled={$request} />
           <span>Include examples</span>
@@ -200,12 +207,13 @@
         <label class="field">
           Additional instructions (optional)
           <textarea
-            rows="3"
+            rows="2"
             maxlength={maxTopicInstructions}
             bind:value={additionalInstructions}
             disabled={$request}
-            placeholder="Use European Spanish and prioritize everyday vocabulary."></textarea>
+            placeholder="Prioritize everyday vocabulary."></textarea>
         </label>
+        {@render usage()}
         <div class="actions dialog-footer">
           <button type="button" onclick={cancelSetup}>Cancel</button>
           <button class="primary" disabled={$request || !validTopicOptions(options)}>
@@ -215,14 +223,5 @@
         </div>
       </form>
     {/if}
-    <p class="caption">
-      Using ChatGPT plan · <a
-        href="https://chatgpt.com/settings/usage"
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        Manage usage
-      </a>
-    </p>
   {/if}
 </div>

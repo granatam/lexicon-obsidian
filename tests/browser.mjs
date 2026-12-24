@@ -1604,14 +1604,26 @@ try {
   await button("Edit cab").waitFor();
   await button("Generate").click();
   await heading("Generate words");
+  await text("English · Travel phrases");
+  const quantity = page.getByRole("group", { name: "Quantity" });
+  const quantityChoice = (name) => quantity.getByRole("radio", { name, exact: true });
+  const customQuantity = quantity.getByRole("spinbutton", { name: "Number of words" });
+  assert(await quantityChoice("10").isChecked());
+  assert.equal(await customQuantity.count(), 0);
   assert.equal(await translateInto.inputValue(), "");
   assert(await button("Generate 10 words").isDisabled());
   await capture("bulk");
   await translateInto.selectOption("es");
   const level = page.getByRole("combobox", { name: "Level", exact: true });
   await level.selectOption({ label: "CEFR B1" });
-  await button("25").click();
-  await page.getByLabel("Additional instructions (optional)").fill("Focus on buses and trains.");
+  for (const preset of ["50", "100", "25"]) {
+    await quantityChoice(preset).check();
+    assert(await button(`Generate ${preset} words`).isEnabled());
+    assert.equal(await customQuantity.count(), 0);
+  }
+  const instructions = page.getByLabel("Additional instructions (optional)");
+  assert.equal(await instructions.getAttribute("placeholder"), "Prioritize everyday vocabulary.");
+  await instructions.fill("Focus on buses and trains.");
   assert(await page.getByLabel("Include examples").isChecked());
   await button("Generate 25 words").click();
   await heading("Review generated vocabulary");
@@ -1629,7 +1641,18 @@ try {
   );
 
   await button("Generate").click();
-  await page.getByLabel("Number of words").fill("2");
+  await quantityChoice("Custom").check();
+  await narrowDialog("bulk-custom-mobile");
+  for (const invalid of ["0", "101", "2.5", ""]) {
+    await customQuantity.fill(invalid);
+    assert(await page.getByRole("button", { name: /^Generate.*words$/ }).isDisabled());
+  }
+  await customQuantity.fill("1");
+  assert(await button("Generate 1 word").isEnabled());
+  await customQuantity.fill("100");
+  assert(await quantityChoice("Custom").isChecked());
+  assert(await button("Generate 100 words").isEnabled());
+  await customQuantity.fill("2");
   await page.getByLabel("Include examples").uncheck();
   await button("Generate 2 words").click();
   await heading("Review generated vocabulary");

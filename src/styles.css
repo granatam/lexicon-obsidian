@@ -1385,25 +1385,22 @@
 .pf :is(.generation-options, .topic-limits) {
   justify-items: stretch;
 }
+.pf .generation-options {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-12);
+}
 .pf .topic-limit {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
   align-items: end;
   gap: var(--space-8);
 }
-.pf .word-count {
-  display: flex;
+.pf .quantity-options {
   flex-wrap: wrap;
-  align-items: end;
-  gap: var(--space-8);
 }
-.pf .word-count .field {
-  flex: 1 1 9rem;
-  min-width: 0;
-}
-.pf .word-count-presets button[aria-pressed="true"] {
-  background: var(--nav-active);
-  border-color: var(--accent);
+.pf .custom-quantity {
+  margin-block-start: var(--space-8);
+  max-width: 9rem;
 }
 .pf :is(fieldset.meaning-fields, .suggestion-list > li) {
   padding: var(--space-12);
@@ -1561,18 +1558,18 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-16);
 }
-.pf .study-mode-choices {
+.pf .choice-group {
   padding: 0;
   margin: 0;
   border: none;
   width: 100%;
   min-width: 0;
 }
-.pf .study-mode-choices legend {
+.pf .choice-group legend {
   padding: 0 0 var(--space-8);
   font-weight: var(--weight-heading);
 }
-.pf .setup-choices {
+.pf :is(.setup-choices, .segments) {
   background: var(--sidebar);
   border-radius: var(--group-radius);
   padding-inline: var(--space-12);
@@ -1590,6 +1587,9 @@
   text-align: center;
   padding: 2px;
   border-radius: 6px;
+}
+.pf .quantity-options .mode-choice {
+  flex-basis: 3.25rem;
 }
 .pf .mode-choice svg {
   color: var(--accent-text);

@@ -67,7 +67,7 @@
       {number.format(queue.due.length)} to practice · {number.format(queue.fresh.length)} new
     </p>
   </div>
-  <fieldset class="study-mode-choices" disabled={busy}>
+  <fieldset class="choice-group" disabled={busy}>
     <legend>Mode</legend>
     <div class="setup-choices segments">
       {#each modeChoices as { value, label, description } (value)}
@@ -84,7 +84,7 @@
       {/each}
     </div>
   </fieldset>
-  <fieldset class="study-mode-choices" disabled={busy}>
+  <fieldset class="choice-group" disabled={busy}>
     <legend>Direction</legend>
     <div class="setup-choices">
       {#each directionChoices as { value, label, description } (value)}
@@ -102,7 +102,7 @@
       {/each}
     </div>
   </fieldset>
-  <fieldset class="study-mode-choices" disabled={busy}>
+  <fieldset class="choice-group" disabled={busy}>
     <legend>Vocabulary</legend>
     <div class="setup-choices">
       {#each vocabularyChoices as { value, label }}
@@ -123,7 +123,7 @@
       {/each}
     </div>
   </fieldset>
-  <fieldset class="study-mode-choices" disabled={busy}>
+  <fieldset class="choice-group" disabled={busy}>
     <legend>Session size</legend>
     <div class="setup-choices segments">
       {#each sessionSizes as value}
