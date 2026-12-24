@@ -988,6 +988,8 @@ try {
   const collapsedToggle = await button("Show sidebar").boundingBox();
   assert.equal((await page.locator(".page-title").boundingBox()).y, titleY);
   assert.equal(collapsedToggle.y, expandedToggle.y);
+  assert.equal(collapsedToggle.width, expandedToggle.width);
+  assert(collapsedToggle.x >= (await page.locator(".pf-workspace").boundingBox()).x + 12);
   assert(collapsedToggle.x < expandedToggle.x);
   await button("Show sidebar").filter({ visible: true }).press("Enter");
   await page.waitForFunction(

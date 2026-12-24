@@ -301,9 +301,11 @@
   font-size: 1.3em;
   line-height: 1;
 }
-.pf .sidebar-toggle {
+.pf-host .pf .sidebar-toggle {
   position: absolute;
   grid-column: 1 / 2;
+  /* The toggle stays usable even when its grid column shrinks to zero. */
+  max-width: none;
   inset-block-start: var(--sidebar-top);
   inset-inline-start: max(var(--space-12), 100% - var(--control) - var(--space-12));
   z-index: 1;
