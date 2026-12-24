@@ -560,6 +560,8 @@
 .pf .word-row svg {
   grid-column: -2;
   grid-row: 1;
+}
+.pf :is(.word-row, .words-toggle) svg {
   transition: transform var(--dock-motion);
 }
 .pf .word-item button.word-row:focus:not(:focus-visible) {
@@ -568,15 +570,16 @@
 .pf :is(.word-row, .words-toggle)[aria-expanded="true"] svg {
   transform: rotate(90deg);
 }
-.pf .word-disclosure {
+.pf .disclosure {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 1fr;
   transition: grid-template-rows var(--dock-motion);
 }
-.pf .word-disclosure[inert] {
+.pf .disclosure[inert] {
   grid-template-rows: 0fr;
 }
-.pf .word-disclosure > div {
+.pf .disclosure > div {
   min-height: 0;
   overflow: clip;
 }
@@ -618,7 +621,9 @@
   border-radius: var(--group-radius);
   padding-inline: var(--space-12);
 }
-.pf .plain-list li + li {
+.pf .plain-list li + li,
+.pf .topic-row + .topic-row,
+.pf .disclosure .topic-row:first-child {
   border-block-start: 1px solid var(--line);
 }
 .pf :is(.daily-language-link, .topic-link) strong {
@@ -698,7 +703,7 @@
 .pf .library-header:has(.searchbar) ~ .topic-vocabulary .word-row {
   padding-inline-start: 0;
 }
-.pf .topic-vocabulary > .empty {
+.pf .topic-vocabulary .empty {
   padding: var(--space-16) var(--gutter);
 }
 

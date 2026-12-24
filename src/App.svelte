@@ -23,6 +23,7 @@
   import WordEditor from "./WordEditor.svelte";
   import { number, wordCount, duration } from "./format";
   import WordDetails from "./WordDetails.svelte";
+  import Disclosure from "./Disclosure.svelte";
   import ContextMenu from "./ContextMenu.svelte";
   import { anchored } from "./popover";
   import Dialog from "./Dialog.svelte";
@@ -1397,30 +1398,38 @@
                 </div>
               </div>
               {#if languageDecks.length}
-                <ul class="plain-list" role="list">
-                  {#each topicsExpanded ? languageDecks : languageDecks.slice(0, 5) as d (d.id)}
-                    {const count = $derived(lib.study.get(d.id)?.cardCount ?? 0)}
-                    {const available = $derived(queues.get({ deckId: d.id }).all.length)}
-                    <li class="topic-row">
-                      <button class="quiet topic-link" onclick={() => openDeck(d)}>
-                        <span class="topic-icon"><Icon name="deck" /></span>
-                        <span>
-                          <strong>{d.name}</strong>
-                          <small>{wordCount(count)}</small>
-                        </span>
-                        <small
-                          class="topic-available"
-                          title={available
-                            ? `${number.format(available)} available to study`
-                            : undefined}
-                        >
-                          {available ? number.format(available) : ""}
-                        </small>
-                        <Icon name="chevron" />
-                      </button>
-                    </li>
-                  {/each}
-                </ul>
+                <div class="plain-list" role="list">
+                  {#snippet topicRows(decks: Deck[])}
+                    {#each decks as d (d.id)}
+                      {const count = $derived(lib?.study.get(d.id)?.cardCount ?? 0)}
+                      {const available = $derived(queues.get({ deckId: d.id }).all.length)}
+                      <div class="topic-row" role="listitem">
+                        <button class="quiet topic-link" onclick={() => openDeck(d)}>
+                          <span class="topic-icon"><Icon name="deck" /></span>
+                          <span>
+                            <strong>{d.name}</strong>
+                            <small>{wordCount(count)}</small>
+                          </span>
+                          <small
+                            class="topic-available"
+                            title={available
+                              ? `${number.format(available)} available to study`
+                              : undefined}
+                          >
+                            {available ? number.format(available) : ""}
+                          </small>
+                          <Icon name="chevron" />
+                        </button>
+                      </div>
+                    {/each}
+                  {/snippet}
+                  {@render topicRows(languageDecks.slice(0, 5))}
+                  {#if languageDecks.length > 5}
+                    <Disclosure expanded={topicsExpanded}>
+                      {@render topicRows(languageDecks.slice(5))}
+                    </Disclosure>
+                  {/if}
+                </div>
               {/if}
             </section>
             <ActivityHeatmap
@@ -1572,103 +1581,105 @@
           </div>
         {/if}
         {#if topic || search}
-          <div class="topic-vocabulary" id={topicWordsId} hidden={!showVocabulary}>
-            {#if showVocabulary && (pool.length || search)}
-              <div class="dictionary-tools toolbar">
-                <span class="caption" role="status">
-                  {#if search}
-                    {number.format(matches.length)} {matches.length === 1 ? "card" : "cards"}
-                  {:else if filterCount}
-                    {number.format(matches.length)} of {wordCount(pool.length)}
-                  {/if}
-                </span>
-                {#if filterCount}<button class="quiet" onclick={clearFilters}>
-                    Clear filters
-                  </button>{/if}
-                {@render browseControls()}
-              </div>
-            {/if}
-            {#if showVocabulary && matches.length}
-              <ul class="dictionary-list" role="list" aria-label="Words">
-                {#each rows as { item, front: frontPreview, back: backPreview } (item.card.id)}
-                  {const card = $derived(item.card)}
-                  {const expandable = $derived(
-                    !!(card.structured || card.example || card.exampleTranslation || card.hint),
-                  )}
-                  {const expanded = $derived(expandable && card.id === workspace.inspected)}
-                  {#snippet wordColumns()}
-                    <span class="dictionary-word">
-                      {frontPreview}
-                      {#if !topic}<small>{deckNames.get(card.deck)}</small>{/if}
-                    </span>
-                    <span class="dictionary-meaning">{backPreview}</span>
-                    {#if expandable}<Icon name="chevron" />{:else}<span></span>{/if}
-                  {/snippet}
-                  <li>
-                    <div class="word-item">
-                      {#if expandable}
-                        <button
-                          class="quiet word-row"
-                          aria-expanded={expanded}
-                          data-card-id={card.id}
-                          onclick={() => toggleWord(card.id)}
-                        >
-                          {@render wordColumns()}
-                        </button>
-                      {:else}
-                        <div class="word-row" data-card-id={card.id} tabindex="-1">
-                          {@render wordColumns()}
-                        </div>
-                      {/if}
-                      {#if topic}
-                        <button
-                          class="quiet icon word-edit"
-                          aria-label={`Edit ${frontPreview}`}
-                          {@attach iconTooltip}
-                          onclick={(e) => editor(card, e.currentTarget)}
-                        >
-                          <Icon name="edit" />
-                        </button>
-                      {:else}
-                        <button
-                          class="quiet icon word-edit"
-                          aria-label={`Open ${frontPreview} in ${deckNames.get(card.deck)}`}
-                          {@attach iconTooltip}
-                          onclick={() => findWord(item)}
-                        >
-                          <Icon name="deck" />
-                        </button>
-                      {/if}
-                    </div>
-                    {#if expandable}
-                      <WordDetails {card} {expanded} />
+          {#key !!search}
+            <Disclosure class="topic-vocabulary" id={topicWordsId} expanded={showVocabulary}>
+              {#if pool.length || search}
+                <div class="dictionary-tools toolbar">
+                  <span class="caption" role="status">
+                    {#if search}
+                      {number.format(matches.length)} {matches.length === 1 ? "card" : "cards"}
+                    {:else if filterCount}
+                      {number.format(matches.length)} of {wordCount(pool.length)}
                     {/if}
-                  </li>
-                {/each}
-              </ul>
-              {#if pageCount > 1}
-                <div class="dictionary-more actions">
-                  <button class="quiet" disabled={!page} onclick={() => changePage(page - 1)}>
-                    Previous
-                  </button>
-                  <span class="caption">{page + 1} / {pageCount}</span>
-                  <button
-                    class="quiet"
-                    disabled={page + 1 >= pageCount}
-                    onclick={() => changePage(page + 1)}
-                  >
-                    Next
-                  </button>
+                  </span>
+                  {#if filterCount}<button class="quiet" onclick={clearFilters}>
+                      Clear filters
+                    </button>{/if}
+                  {@render browseControls()}
                 </div>
               {/if}
-            {:else if showVocabulary && !pool.length}
-              <p class="empty">
-                {topic ? "No words in this topic yet." : "No words in this language yet."}
-              </p>
-            {:else if showVocabulary}
-              <p class="empty">No matching words.</p>
-            {/if}
-          </div>
+              {#if matches.length}
+                <ul class="dictionary-list" role="list" aria-label="Words">
+                  {#each rows as { item, front: frontPreview, back: backPreview } (item.card.id)}
+                    {const card = $derived(item.card)}
+                    {const expandable = $derived(
+                      !!(card.structured || card.example || card.exampleTranslation || card.hint),
+                    )}
+                    {const expanded = $derived(expandable && card.id === workspace.inspected)}
+                    {#snippet wordColumns()}
+                      <span class="dictionary-word">
+                        {frontPreview}
+                        {#if !topic}<small>{deckNames.get(card.deck)}</small>{/if}
+                      </span>
+                      <span class="dictionary-meaning">{backPreview}</span>
+                      {#if expandable}<Icon name="chevron" />{:else}<span></span>{/if}
+                    {/snippet}
+                    <li>
+                      <div class="word-item">
+                        {#if expandable}
+                          <button
+                            class="quiet word-row"
+                            aria-expanded={expanded}
+                            data-card-id={card.id}
+                            onclick={() => toggleWord(card.id)}
+                          >
+                            {@render wordColumns()}
+                          </button>
+                        {:else}
+                          <div class="word-row" data-card-id={card.id} tabindex="-1">
+                            {@render wordColumns()}
+                          </div>
+                        {/if}
+                        {#if topic}
+                          <button
+                            class="quiet icon word-edit"
+                            aria-label={`Edit ${frontPreview}`}
+                            {@attach iconTooltip}
+                            onclick={(e) => editor(card, e.currentTarget)}
+                          >
+                            <Icon name="edit" />
+                          </button>
+                        {:else}
+                          <button
+                            class="quiet icon word-edit"
+                            aria-label={`Open ${frontPreview} in ${deckNames.get(card.deck)}`}
+                            {@attach iconTooltip}
+                            onclick={() => findWord(item)}
+                          >
+                            <Icon name="deck" />
+                          </button>
+                        {/if}
+                      </div>
+                      {#if expandable}
+                        <WordDetails {card} {expanded} />
+                      {/if}
+                    </li>
+                  {/each}
+                </ul>
+                {#if pageCount > 1}
+                  <div class="dictionary-more actions">
+                    <button class="quiet" disabled={!page} onclick={() => changePage(page - 1)}>
+                      Previous
+                    </button>
+                    <span class="caption">{page + 1} / {pageCount}</span>
+                    <button
+                      class="quiet"
+                      disabled={page + 1 >= pageCount}
+                      onclick={() => changePage(page + 1)}
+                    >
+                      Next
+                    </button>
+                  </div>
+                {/if}
+              {:else if !pool.length}
+                <p class="empty">
+                  {topic ? "No words in this topic yet." : "No words in this language yet."}
+                </p>
+              {:else}
+                <p class="empty">No matching words.</p>
+              {/if}
+            </Disclosure>
+          {/key}
         {/if}
       </section>
       <nav class="mobile-nav" aria-labelledby={`${sidebarId}-mobile`}>

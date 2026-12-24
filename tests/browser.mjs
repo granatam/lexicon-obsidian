@@ -569,6 +569,31 @@ try {
     await addTopic(name);
   }
   await button("Spanish").click();
+  async function checkListMotion(toggle, selector) {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    for (const opening of [true, false]) {
+      const state = await toggle.evaluate(async (button, selector) => {
+        const panel = document.querySelector(selector);
+        const before = panel.offsetHeight;
+        button.click();
+        await new Promise(requestAnimationFrame);
+        const motion = panel
+          .getAnimations()
+          .find((a) => a.transitionProperty === "grid-template-rows");
+        motion.pause();
+        motion.currentTime = motion.effect.getTiming().duration / 2;
+        const middle = panel.offsetHeight;
+        motion.finish();
+        return { before, middle, after: panel.offsetHeight, inert: panel.inert };
+      }, selector);
+      const { before, middle, after, inert } = state;
+      assert.equal(inert, !opening);
+      assert.equal(opening ? before : after, 0);
+      assert(middle > 0 && middle < Math.max(before, after));
+    }
+    await page.emulateMedia({ reducedMotion: "reduce" });
+  }
+  await checkListMotion(page.locator(".topic-see-all"), ".plain-list .disclosure");
   await button("See all (6)").click();
   await measure("topics");
   assert.equal(await page.locator(".topic-link").count(), 6);
@@ -581,7 +606,8 @@ try {
   await openLanguage("Spanish");
   await openTopic("Food & drinks");
   await measure("topic");
-  assert.equal(await page.locator(".topic-vocabulary").boundingBox(), null);
+  assert.equal((await page.locator(".topic-vocabulary").boundingBox()).height, 0);
+  await checkListMotion(wordsToggle(), ".topic-vocabulary");
   await openLanguage("Spanish");
   assert.equal(await page.locator(".topic-link").count(), 5);
   await button("Search words").click();
