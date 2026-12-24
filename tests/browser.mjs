@@ -589,7 +589,12 @@ try {
       const { before, middle, after, inert } = state;
       assert.equal(inert, !opening);
       assert.equal(opening ? before : after, 0);
-      assert(middle > 0 && middle < Math.max(before, after));
+      const fullHeight = Math.max(before, after);
+      assert(fullHeight > 0);
+      assert(
+        Math.abs(middle - fullHeight / 2) <= 1,
+        `${selector} ${opening ? "opening" : "closing"} should be half-height halfway through`,
+      );
     }
     await page.emulateMedia({ reducedMotion: "reduce" });
   }

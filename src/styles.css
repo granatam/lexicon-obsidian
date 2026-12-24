@@ -246,8 +246,9 @@
   display: grid;
   --navigation-width: 220px;
   --sidebar-top: 22px;
-  --dock-motion: var(--anim-duration-fast, 140ms)
-    var(--anim-motion-swing, cubic-bezier(0, 0.55, 0.45, 1));
+  --motion-duration: var(--anim-duration-fast, 140ms);
+  --dock-motion: var(--motion-duration) var(--anim-motion-swing, cubic-bezier(0, 0.55, 0.45, 1));
+  --disclosure-motion: var(--motion-duration) ease-in-out;
   grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
@@ -528,7 +529,7 @@
 }
 .pf .dictionary-list li {
   border-radius: var(--group-radius);
-  transition: background-color var(--dock-motion);
+  transition: background-color var(--disclosure-motion);
 }
 .pf .dictionary-list li:has(.word-row[aria-expanded="true"]) {
   background: var(--sidebar);
@@ -562,7 +563,7 @@
   grid-row: 1;
 }
 .pf :is(.word-row, .words-toggle) svg {
-  transition: transform var(--dock-motion);
+  transition: transform var(--disclosure-motion);
 }
 .pf .word-item button.word-row:focus:not(:focus-visible) {
   outline: none;
@@ -574,7 +575,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 1fr;
-  transition: grid-template-rows var(--dock-motion);
+  transition: grid-template-rows var(--disclosure-motion);
 }
 .pf .disclosure[inert] {
   grid-template-rows: 0fr;
@@ -1763,7 +1764,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .pf .pf-workspace {
-    --dock-motion: 0s;
+    --motion-duration: 0s;
   }
   .pf :is(button, input, textarea, select) {
     transition: none;
