@@ -1020,6 +1020,7 @@ try {
   await addWord("bonjour", "hello");
   await addWord("merci", "thanks");
   await home();
+  assert(await button("Study: French").locator('svg[aria-hidden="true"]').isVisible());
   await start("Study: French");
   assert(await page.getByRole("radio", { name: "Meaning to word" }).isChecked());
   await button("Cancel").click();

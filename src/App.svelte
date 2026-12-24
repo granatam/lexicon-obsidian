@@ -981,7 +981,7 @@
     {disabled}
     onclick={(e) => configureStudy(scope, name, e.currentTarget)}
   >
-    {#if summaryLabel}<Icon name="play" />{/if}
+    <Icon name="play" />
     Study
   </button>
 {/snippet}
