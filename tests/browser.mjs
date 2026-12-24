@@ -637,6 +637,16 @@ try {
   await openTopic("Food & drinks");
   await measure("topic");
   assert.equal((await page.locator(".topic-vocabulary").boundingBox()).height, 0);
+  assert.equal(await button("Filter").count(), 0);
+  assert.equal(await button("Sort").count(), 0);
+  assert.equal(await button("Add word").getAttribute("data-host-tooltip"), "Add word");
+  await button("Import words").click();
+  await heading("Import with AI");
+  await text(
+    "ChatGPT sign-in needs a desktop loopback listener. AI is unavailable on Obsidian mobile.",
+  );
+  await button("Close dialog").click();
+  assert(await button("Import words").evaluate((el) => el === document.activeElement));
   await checkListMotion(wordsToggle(), ".topic-vocabulary");
   await openLanguage("Spanish");
   assert.equal(await page.locator(".topic-link").count(), 5);
@@ -705,19 +715,25 @@ try {
         ".topic-back",
         ".library-header .toolbar",
         ".practice-hero",
-        ".topic-study .toolbar",
-        ".dictionary-tools",
+        ".topic-word-actions",
+        ".words-toolbar",
         ".dictionary-list",
       ].map((s) => el.querySelector(s).getBoundingClientRect());
       return rects.slice(1).map((r, i) => r.top - rects[i].bottom);
     });
     console.log("Topic spacing", width, gaps);
-    assert.deepEqual(gaps, [16, 24, 24, 12, 8]);
+    assert.deepEqual(gaps, [16, 24, 24, 24, 0]);
+    const generate = await button("Generate words").boundingBox();
+    const importWords = await button("Import words").boundingBox();
+    assert.equal(generate.y, importWords.y);
+    assert.equal(generate.width, importWords.width);
     await fit();
   }
   await resizePane(390);
   const listTop = async () => (await page.locator(".dictionary-list").boundingBox()).y;
   const y = await listTop();
+  assert.equal(await button("Sort").getAttribute("data-host-tooltip"), "Sort");
+  assert.equal(await button("Filter").getAttribute("data-host-tooltip"), "Filter");
   await button("Sort").click();
   await capture("sort");
   assert.equal(await listTop(), y);
@@ -736,6 +752,7 @@ try {
   await text("2 of 2 words");
   await capture("filter");
   await button("Done").click();
+  assert.equal(await button("Filter (1)").getAttribute("data-host-tooltip"), "Filter (1)");
   await button("Search words").click();
   const topicSearch = page.getByRole("searchbox", { name: "Search words in Food & drinks" });
   await topicSearch.fill("queso");
@@ -1376,12 +1393,13 @@ try {
   await button("Edit train").click();
   await page.getByLabel("Hint", { exact: true }).fill("My own clue");
   await button("Fill with AI").click();
-  await button("Apply selected").click();
+  await button("Apply selected").press("Enter");
   assert.equal(await page.getByLabel("Hint", { exact: true }).inputValue(), "My own clue");
   await button("Save changes").click();
   await button("Edit train").waitFor();
   const beforeImport = await markdown("Flashcards/Cards/");
-  await button("Import with AI").click();
+  await wordsToggle().click();
+  await button("Import words").click();
   await heading("Import with AI");
   assert.equal(await page.getByLabel("Target language").inputValue(), "en");
   assert.equal(
@@ -1443,7 +1461,7 @@ try {
       ["edited fare", "precio", "tarifa", "A lower fare."].every((v) => raw.includes(v)),
     ),
   );
-  await button("Import with AI").click();
+  await button("Import words").click();
   await button("+ Add topic").click();
   await page.getByLabel("Topic name").fill("Imported on the road");
   await button("Create topic").click();

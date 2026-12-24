@@ -19,6 +19,7 @@
       | "chevron"
       | "undo"
       | "sparkles"
+      | "file-upload"
       | "sort"
       | "flame";
   } = $props();
@@ -37,6 +38,9 @@
   {:else if name === "sparkles"}
     <path d="M12 3 14.4 9.6 21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z" />
     <path d="M19 3v4m-2-2h4" />
+  {:else if name === "file-upload"}
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6" />
+    <path d="M12 18v-6m-3 3 3-3 3 3" />
   {:else if name === "language" || name === "home"}
     <path d="M12 7c-3-3-6-3-9-2v14c3-1 6-1 9 2 3-3 6-3 9-2V5c-3-1-6-1-9 2v14" />
   {:else if name === "sidebar"}

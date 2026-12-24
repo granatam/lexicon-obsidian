@@ -508,12 +508,8 @@
   display: flex;
   color: var(--accent-text);
 }
-.pf .dictionary-tools button.quiet.active:not(:disabled),
-.pf .dictionary-tools button.quiet[aria-expanded="true"]:not(:disabled) {
+.pf button.quiet[data-browse]:is(.active, [aria-expanded="true"]):not(:disabled) {
   background: var(--nav-active);
-  color: var(--accent-text);
-}
-.pf .topic-study .generate {
   color: var(--accent-text);
 }
 .pf .dictionary-list {
@@ -688,6 +684,21 @@
 }
 .pf .page-grid.topic-study {
   padding-bottom: 0;
+}
+.pf .topic-word-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-8);
+}
+.pf .topic-word-actions button {
+  background: transparent;
+}
+.pf .topic-word-actions svg {
+  color: var(--accent-text);
+}
+.pf .words-toolbar .actions {
+  gap: 0;
+  flex-wrap: nowrap;
 }
 .pf button.words-toggle {
   justify-content: flex-start;

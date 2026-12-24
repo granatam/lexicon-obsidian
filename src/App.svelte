@@ -553,6 +553,10 @@
     bulkSummary = undefined;
     showDialog({ kind: "generate", deck: topic }, trigger);
   }
+  function openImport(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
+    bulkDirty = false;
+    showDialog({ kind: "import" }, event.currentTarget);
+  }
   async function saveTopicSuggestions(selected: Suggestion[]) {
     if (dialog?.kind !== "generate") return;
     const { id, language } = dialog.deck;
@@ -889,7 +893,7 @@
       if (!(event.target instanceof Element)) return;
       if (
         browsePanel &&
-        !main?.querySelector(".dictionary-tools .context-panel")?.contains(event.target) &&
+        !main?.ownerDocument.getElementById(browseOptionsId)?.contains(event.target) &&
         !event.target.closest("[data-browse]")
       )
         browsePanel = undefined;
@@ -935,26 +939,31 @@
   });
 </script>
 
-{#snippet browseControls()}
-  <div class="actions">
-    {#each browsePanels as panel}
-      {const filtering = $derived(panel === "filter")}
-      {const label = $derived(
-        filtering ? (filterCount ? `Filter (${filterCount})` : "Filter") : "Sort",
-      )}
-      <button
-        class={["quiet", { active: filtering ? filterCount > 0 : workspace.sort !== "Default" }]}
-        data-browse={panel}
-        aria-label={label}
-        aria-expanded={browsePanel === panel}
-        aria-controls={browsePanel === panel ? browseOptionsId : undefined}
-        onclick={() => toggleBrowse(panel)}
-      >
-        <Icon name={filtering ? "settings" : "sort"} />
-        <span>{label}</span>
-      </button>
-    {/each}
-  </div>
+{#snippet browseButtons(iconOnly = false)}
+  {#each browsePanels as panel}
+    {const filtering = $derived(panel === "filter")}
+    {const label = $derived(
+      filtering ? (filterCount ? `Filter (${filterCount})` : "Filter") : "Sort",
+    )}
+    <button
+      class={[
+        "quiet",
+        { icon: iconOnly, active: filtering ? filterCount > 0 : workspace.sort !== "Default" },
+      ]}
+      data-browse={panel}
+      aria-label={label}
+      aria-expanded={browsePanel === panel}
+      aria-controls={browsePanel === panel ? browseOptionsId : undefined}
+      {@attach (button) => setTooltip(button, label)}
+      onclick={() => toggleBrowse(panel)}
+    >
+      <Icon name={filtering ? "settings" : "sort"} />
+      {#if !iconOnly}<span>{label}</span>{/if}
+    </button>
+  {/each}
+{/snippet}
+
+{#snippet browseOptions()}
   {#if browsePanel === "sort"}
     <div
       id={browseOptionsId}
@@ -1037,20 +1046,6 @@
       {label}
     </button>
   </div>
-{/snippet}
-
-{#snippet importAction()}
-  {#if aiConnected && chatGPT.provider && language}
-    <button
-      class="quiet"
-      onclick={(e) => {
-        bulkDirty = false;
-        showDialog({ kind: "import" }, e.currentTarget);
-      }}
-    >
-      Import with AI
-    </button>
-  {/if}
 {/snippet}
 
 {#snippet topicOptions(d: Deck)}
@@ -1373,7 +1368,9 @@
               <div class="toolbar">
                 <h2>Topics</h2>
                 <div class="actions">
-                  {@render importAction()}
+                  {#if aiConnected && chatGPT.provider && language}
+                    <button class="quiet" onclick={openImport}>Import with AI</button>
+                  {/if}
                   {#if languageDecks.length > 5}
                     <button
                       class="quiet topic-see-all"
@@ -1543,7 +1540,18 @@
         {#if topic && ready && !search}
           <div class="page-grid topic-study">
             {@render studyCard(ready, { deckId: topic.id }, topic.name, "Study topic")}
-            <div class="toolbar">
+            <div class="topic-word-actions">
+              <button onclick={(e) => openBulk(e.currentTarget)}>
+                <Icon name="sparkles" /> Generate words
+              </button>
+              <button onclick={openImport}>
+                <Icon name="file-upload" /> Import words
+              </button>
+            </div>
+            {#if bulkSummary?.topic === topic.id}
+              <p class="caption" role="status">{bulkSummary.message}</p>
+            {/if}
+            <div class="toolbar words-toolbar">
               <h2>
                 <button
                   type="button"
@@ -1562,28 +1570,24 @@
                 </button>
               </h2>
               <div class="actions">
+                {#if wordsExpanded}{@render browseButtons(true)}{/if}
                 <button
-                  class="quiet generate"
-                  aria-label="Generate words"
-                  onclick={(e) => openBulk(e.currentTarget)}
+                  class="quiet icon"
+                  aria-label="Add word"
+                  {@attach iconTooltip}
+                  onclick={(e) => editor(undefined, e.currentTarget)}
                 >
-                  <Icon name="sparkles" /> Generate
-                </button>
-                {@render importAction()}
-                <button onclick={(e) => editor(undefined, e.currentTarget)}>
-                  <Icon name="add" /> Add word
+                  <Icon name="add" />
                 </button>
               </div>
+              {#if wordsExpanded}{@render browseOptions()}{/if}
             </div>
-            {#if bulkSummary?.topic === topic.id}
-              <p class="caption" role="status">{bulkSummary.message}</p>
-            {/if}
           </div>
         {/if}
         {#if topic || search}
           {#key !!search}
             <Disclosure class="topic-vocabulary" id={topicWordsId} expanded={showVocabulary}>
-              {#if pool.length || search}
+              {#if search || filterCount}
                 <div class="dictionary-tools toolbar">
                   <span class="caption" role="status">
                     {#if search}
@@ -1595,7 +1599,10 @@
                   {#if filterCount}<button class="quiet" onclick={clearFilters}>
                       Clear filters
                     </button>{/if}
-                  {@render browseControls()}
+                  {#if search}
+                    <div class="actions">{@render browseButtons()}</div>
+                    {@render browseOptions()}
+                  {/if}
                 </div>
               {/if}
               {#if matches.length}
@@ -1801,27 +1808,36 @@
           </a>
           <button class="primary" data-dialog-focus onclick={closeDialog}>Got it</button>
         </div>
-      {:else if dialog.kind === "import" && chatGPT.provider}
-        {#if blocked}<button disabled={reloading} onclick={reload}>Reload library</button>{/if}
-        <AiImport
-          provider={chatGPT.provider}
-          {lib}
-          languages={languages.filter(Boolean)}
-          {languageName}
-          initialLanguage={language}
-          initialTopic={topic}
-          {defaultTranslation}
-          {createTopic}
-          persist={(deck, code, cards) => save(() => service.importCards(deck, code, cards))}
-          saving={busy || blocked}
-          bind:dirty={bulkDirty}
-          close={requestDialogClose}
-          open={(destination) => {
-            closeDialog();
-            openDeck(destination);
-            wordsExpanded = true;
-          }}
-        />
+      {:else if dialog.kind === "import"}
+        {#if aiConnected && chatGPT.provider && language}
+          {#if blocked}<button disabled={reloading} onclick={reload}>Reload library</button>{/if}
+          <AiImport
+            provider={chatGPT.provider}
+            {lib}
+            languages={languages.filter(Boolean)}
+            {languageName}
+            initialLanguage={language}
+            initialTopic={topic}
+            {defaultTranslation}
+            {createTopic}
+            persist={(deck, code, cards) => save(() => service.importCards(deck, code, cards))}
+            saving={busy || blocked}
+            bind:dirty={bulkDirty}
+            close={requestDialogClose}
+            open={(destination) => {
+              closeDialog();
+              openDeck(destination);
+              wordsExpanded = true;
+            }}
+          />
+        {:else}
+          <p>
+            {chatGPT.reason ??
+              (!language
+                ? "Move this topic to a language to import vocabulary."
+                : "Connect ChatGPT in Settings to import vocabulary.")}
+          </p>
+        {/if}
       {:else if dialog.kind === "generate"}
         {const bulkTarget = $derived(dialog.deck)}
         <TopicGeneration
