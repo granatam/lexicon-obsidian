@@ -4,7 +4,6 @@
   }: {
     name:
       | "home"
-      | "catalog"
       | "language"
       | "settings"
       | "deck"
@@ -79,7 +78,7 @@
     <path d="M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10M11 4v4m5 2v4M8 16v4" />
   {:else if name === "deck"}
     <rect x="7" y="3" width="13" height="16" rx="2" /><path d="M4 7v12a2 2 0 0 0 2 2h10" />
-  {:else if name === "add" || name === "catalog"}
+  {:else if name === "add"}
     <path d="M12 5v14M5 12h14" />
   {:else if name === "search"}
     <circle cx="10.5" cy="10.5" r="5.5" /><path d="m15 15 4 4" />

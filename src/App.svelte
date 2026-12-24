@@ -23,7 +23,7 @@
     type Profile,
     type Review,
   } from "./codec";
-  import { catalogByCode, searchLanguages } from "./languages";
+  import { catalogByCode } from "./languages";
   import { ratings, type Grade } from "./scheduler";
   import ActivityHeatmap from "./ActivityHeatmap.svelte";
   import Icon from "./Icon.svelte";
@@ -34,6 +34,7 @@
   import { number, wordCount, duration } from "./format";
   import VocabularyList from "./VocabularyList.svelte";
   import SearchModal from "./SearchModal.svelte";
+  import LanguagePicker from "./LanguagePicker.svelte";
   import Disclosure from "./Disclosure.svelte";
   import ContextMenu from "./ContextMenu.svelte";
   import { anchored } from "./popover";
@@ -82,10 +83,8 @@
   const browseOptionsId = `${libraryTitle}-options`;
   const sections = {
     home: "Home",
-    catalog: "Add language",
     settings: "Settings",
   };
-  const mobileSections = ["home", "catalog", "settings"] as const;
   type Section = keyof typeof sections | "language";
   type Workspace = {
     topic?: string;
@@ -118,8 +117,6 @@
   let language = $state("en");
   let sidebarCollapsed = $state(false);
   let sidebarLabel = $derived(sidebarCollapsed ? "Show sidebar" : "Hide sidebar");
-  let catalogQuery = $state("");
-  let catalogRows = $derived(searchLanguages(catalogQuery));
   let searchTrigger = $state.raw<HTMLButtonElement>();
   let topicsExpanded = $state(false);
   const browsePanels = ["filter", "sort"] as const;
@@ -140,7 +137,7 @@
       }
     | { kind: "rename" | "limits" | "generate"; deck: Deck }
     | { kind: "import"; language: string }
-    | { kind: "deck" | "study-discard" | "ai-welcome" };
+    | { kind: "deck" | "study-discard" | "ai-welcome" | "add-language" };
   let dialog = $state.raw<DialogState>();
   let wordDraft = $derived(
     dialog?.kind === "edit"
@@ -316,13 +313,8 @@
     workspace.inspected = undefined;
     searchTrigger = undefined;
     section = destination;
-    if (destination === "catalog") catalogQuery = "";
     if (destination === "settings") readStudyDefaults();
     list();
-  }
-  function openLanguageCatalog() {
-    navigate("catalog");
-    focus(".catalog-search");
   }
   function readStudyDefaults() {
     if (savingDefaults) return;
@@ -422,6 +414,18 @@
     if (menu) menu.open = false;
     error = "";
     dialog = next;
+  }
+  function openLanguagePicker(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
+    showDialog({ kind: "add-language" }, event.currentTarget);
+  }
+  function addLanguage(code: string) {
+    return save(
+      () => service.addLanguage(code),
+      () => {
+        closeDialog();
+        openLanguage(code);
+      },
+    );
   }
   function newDeck(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
     name = "";
@@ -526,6 +530,8 @@
         return "Generate words";
       case "import":
         return "Import words";
+      case "add-language":
+        return "Add language";
       case "delete-language":
         return `Delete ${languageName(dialog.plan.code)}?`;
       case "delete-vocabulary":
@@ -1054,6 +1060,34 @@
   {/if}
 {/snippet}
 
+{#snippet addLanguageButton(mobile = false)}
+  <button
+    class={mobile ? "quiet" : "quiet icon"}
+    aria-label="Add language"
+    aria-haspopup="dialog"
+    {@attach iconTooltip}
+    onclick={openLanguagePicker}
+  >
+    <Icon name="add" />
+    {#if mobile}Add language{/if}
+  </button>
+{/snippet}
+
+{#snippet mobileNavButton(destination: keyof typeof sections, label: string)}
+  <button
+    class={[
+      "quiet",
+      { active: section === destination || (destination === "home" && section === "language") },
+    ]}
+    aria-current={section === destination ? "page" : undefined}
+    aria-label={destination === "home" ? "Lexicon — Home" : undefined}
+    onclick={() => navigate(destination)}
+  >
+    <Icon name={destination} />
+    {label}
+  </button>
+{/snippet}
+
 <main
   class="pf"
   bind:this={main}
@@ -1093,15 +1127,7 @@
           <div class="language-nav">
             <div class="language-nav-header">
               <span class="caption section-heading">Languages</span>
-              <button
-                class="quiet icon"
-                aria-label="Add language"
-                {@attach iconTooltip}
-                aria-current={section === "catalog" ? "page" : undefined}
-                onclick={openLanguageCatalog}
-              >
-                <Icon name="add" />
-              </button>
+              {@render addLanguageButton()}
             </div>
             <div class="language-nav-list">
               {#each languages as code (code)}
@@ -1138,11 +1164,6 @@
 
       <section class="library" aria-labelledby={libraryTitle}>
         <header class="library-header">
-          {#if section === "catalog"}
-            <button class="quiet" onclick={() => navigate("home")}>
-              <Icon name="back" /> Home
-            </button>
-          {/if}
           {#if topic}
             <button class="quiet topic-back" onclick={() => openLanguage(language)}>
               <Icon name="back" />
@@ -1191,14 +1212,7 @@
             <section class="panel-section" aria-labelledby={myLanguagesTitle}>
               <div class="toolbar">
                 <h2 id={myLanguagesTitle}>My languages</h2>
-                <button
-                  class="quiet icon"
-                  aria-label="Add language"
-                  {@attach iconTooltip}
-                  onclick={openLanguageCatalog}
-                >
-                  <Icon name="add" />
-                </button>
+                {@render addLanguageButton()}
               </div>
               <ul class="plain-list" role="list">
                 {#each languages as code (code)}
@@ -1237,48 +1251,6 @@
               counts={homeActivity}
               scope={{ studiedToday: cardsStudiedToday(lib.activity, todayDate, now), streak }}
             />
-          </div>
-        {:else if section === "catalog"}
-          <div class="catalog page-grid">
-            <label class="field">
-              <input
-                class="catalog-search"
-                type="search"
-                aria-label="Search languages"
-                placeholder="Search languages…"
-                bind:value={catalogQuery}
-              />
-            </label>
-            <p class="caption" role="status">
-              {catalogRows.length}
-              {catalogRows.length === 1 ? "language" : "languages"}
-            </p>
-            <ul class="plain-list" role="list">
-              {#each catalogRows as entry (entry.code)}
-                {const added = $derived(lib.languageCodes.has(entry.code))}
-                <li>
-                  <button
-                    class="quiet catalog-row"
-                    disabled={added || busy}
-                    onclick={() =>
-                      save(
-                        () => service.addLanguage(entry.code),
-                        () => openLanguage(entry.code),
-                      )}
-                  >
-                    {@render flag(entry.code)}
-                    <span class="catalog-meta">
-                      <strong>{entry.name}</strong><small>{entry.autonym}</small>
-                    </span>
-                    {#if added}
-                      <small class="catalog-added"><Icon name="check" /> Added</small>
-                    {:else}<small>Add</small>{/if}
-                  </button>
-                </li>
-              {:else}
-                <li class="empty">No matching languages.</li>
-              {/each}
-            </ul>
           </div>
         {:else if overview}
           <div class="language-overview page-grid">
@@ -1507,23 +1479,9 @@
       </section>
       <nav class="mobile-nav" aria-labelledby={`${sidebarId}-mobile`}>
         <span id={`${sidebarId}-mobile`} hidden>Navigation</span>
-        {#each mobileSections as destination (destination)}
-          <button
-            class={[
-              "quiet",
-              {
-                active:
-                  section === destination || (destination === "home" && section === "language"),
-              },
-            ]}
-            aria-current={section === destination ? "page" : undefined}
-            aria-label={destination === "home" ? "Lexicon — Home" : sections[destination]}
-            onclick={() => navigate(destination)}
-          >
-            <Icon name={destination} />
-            {destination === "home" ? "Lexicon" : sections[destination]}
-          </button>
-        {/each}
+        {@render mobileNavButton("home", "Lexicon")}
+        {@render addLanguageButton(true)}
+        {@render mobileNavButton("settings", sections.settings)}
       </nav>
     </div>
   {:else}
@@ -1611,6 +1569,9 @@
     fallbackFocus={() => (screen === "list" ? main?.querySelector("h1") : undefined)}
   >
     {#if error && !endingStudy}<p class="problem" role="alert">{error}</p>{/if}
+    {#if dialog.kind === "add-language"}
+      <LanguagePicker addedCodes={lib.languageCodes} {busy} add={addLanguage} />
+    {/if}
     {#if discard || endingStudy}
       <div class="actions">
         <button data-dialog-focus onclick={() => (endingStudy ? closeDialog() : (discard = false))}>
@@ -1630,7 +1591,7 @@
         </button>
       </div>
     {/if}
-    <div class="dialog-draft" hidden={discard || endingStudy}>
+    <div class="dialog-draft" hidden={discard || endingStudy || dialog.kind === "add-language"}>
       {#if dialog.kind === "study-options" && queues}
         <StudySetup
           context={studyContext(dialog.scope, dialog.name)}

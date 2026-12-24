@@ -567,13 +567,15 @@ try {
   await checkHeatmap();
   await scrollToOldest();
 
-  // Home opens the catalog even at widths where the sidebar is hidden.
+  // Home opens the picker even at widths where the sidebar is hidden.
   await touchSize(homeAddLanguage);
+  await page.setViewportSize({ width: 320, height: 360 });
   await homeAddLanguage.click();
-  await heading("Add language");
-  const languageSearch = page.getByRole("searchbox", { name: "Search languages" });
+  const languageDialog = page.getByRole("dialog", { name: "Add language", exact: true });
+  const languageSearch = languageDialog.getByRole("searchbox", { name: "Search languages" });
+  const languageResults = languageDialog.getByRole("list", { name: "Languages" });
   assert(await languageSearch.evaluate((el) => el === el.ownerDocument.activeElement));
-  assert.deepEqual(await page.locator(".catalog-row strong").allTextContents(), [
+  assert.deepEqual(await languageResults.locator("strong").allTextContents(), [
     "Arabic",
     "Chinese",
     "English",
@@ -584,12 +586,42 @@ try {
     "Korean",
     "Spanish",
   ]);
+  const english = languageResults.getByRole("listitem").filter({ hasText: "English" });
+  assert.equal(await english.locator(".flag").textContent(), "🇬🇧");
+  assert.equal(await english.locator("small").count(), 0);
+  assert.match(
+    await languageResults.getByRole("button", { name: "Add French" }).innerText(),
+    /🇫🇷\s+French\s+Français/,
+  );
+  assert.equal(await languageDialog.getByRole("status").count(), 0);
+  const pickerBounds = await languageDialog.boundingBox();
+  assert(
+    pickerBounds.x >= 0 &&
+      pickerBounds.y >= 0 &&
+      pickerBounds.x + pickerBounds.width <= 321 &&
+      pickerBounds.y + pickerBounds.height <= 361,
+  );
+  const searchTop = (await languageSearch.boundingBox()).y;
+  assert(
+    await languageResults.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+      return el.scrollTop > 0;
+    }),
+  );
+  assert.equal((await languageSearch.boundingBox()).y, searchTop);
+  await languageDialog.getByRole("button", { name: "Close dialog" }).click();
+  await languageDialog.waitFor({ state: "hidden" });
+  await heading("Home");
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await homeAddLanguage.click();
   await languageSearch.fill("not a real language");
   await text("No matching languages.");
   await languageSearch.fill("Franc\u0327ais");
-  const french = page.locator(".catalog-row").filter({ hasText: "French" });
-  assert.equal(await page.locator(".catalog-row").count(), 1);
+  const french = languageResults.getByRole("button", { name: "Add French", exact: true });
+  assert.equal(await languageResults.getByRole("listitem").count(), 1);
+  const availableIcon = await french.locator("svg path").getAttribute("d");
   await french.click();
+  await languageDialog.waitFor({ state: "hidden" });
   await heading("French");
   await checkHeatmap();
   await scrollToOldest();
@@ -602,14 +634,24 @@ try {
   await heading("Home");
   await checkHeatmap();
   assert.equal((await markdown("Flashcards/Languages/")).length, 0);
+  await resizePane(1024);
+  const sidebarAddLanguage = page.locator(".sidebar").getByRole("button", { name: "Add language" });
   await addLanguage();
+  await languageDialog.waitFor();
   await french.click();
+  await languageDialog.waitFor({ state: "hidden" });
   await heading("French");
   await addLanguage();
   await languageSearch.fill("French");
-  assert(await french.isDisabled());
-  assert.match(await french.innerText(), /Added/);
+  const addedFrench = languageResults.getByRole("button", { name: "French (added)", exact: true });
+  assert(await addedFrench.isDisabled());
+  assert.notEqual(await addedFrench.locator("svg path").getAttribute("d"), availableIcon);
+  await page.keyboard.press("Escape");
+  await languageDialog.waitFor({ state: "hidden" });
+  await heading("French");
+  assert(await sidebarAddLanguage.evaluate((el) => el === el.ownerDocument.activeElement));
   assert.equal((await markdown("Flashcards/Languages/")).length, 1);
+  await resizePane(375);
 
   await openLanguage("English");
   await addTopic("Greetings");
@@ -1358,7 +1400,7 @@ try {
   );
   assert.deepEqual(await ratings(), reviewsBeforeDeletion);
   await addLanguage();
-  await page.locator(".catalog-row").filter({ hasText: "English" }).click();
+  await languageResults.getByRole("button", { name: "Add English", exact: true }).click();
   await heading("English");
   assert.equal(await page.locator(".topic-link").count(), 0);
   await addTopic("Travel phrases");

@@ -365,32 +365,11 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.pf .activity-streak,
-.pf .catalog-added {
+.pf .activity-streak {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-.pf .activity-streak {
   white-space: nowrap;
-}
-.pf .catalog-meta small {
-  display: block;
-}
-.pf button.catalog-row {
-  width: 100%;
-  min-height: 58px;
-  justify-content: flex-start;
-  text-align: start;
-  border: 0;
-  border-radius: 0;
-  border-bottom: 1px solid var(--line);
-}
-.pf button.catalog-row:disabled {
-  background: transparent;
-}
-.pf .catalog-meta {
-  flex: 1;
 }
 
 .pf .library,
@@ -1241,6 +1220,43 @@
 .pf.dialog-body h2 {
   font-size: 1.43em;
   padding-inline-end: var(--space-32);
+}
+.lexicon-dialog .modal:has(.language-results) {
+  width: min(28rem, calc(100% - 2rem));
+  max-height: min(calc(100dvh - 2rem), calc(100vh - var(--keyboard-height, 0px) - 2rem));
+}
+.lexicon-dialog .modal-content:has(.language-results) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.pf.dialog-body:has(.language-results) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: var(--space-8);
+}
+.pf .language-results {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.pf .language-results button.list-row-link {
+  min-height: max(44px, var(--control));
+  padding-block: var(--space-4);
+  justify-content: start;
+}
+.pf .language-results button:disabled {
+  background: transparent;
+}
+.pf .language-results .list-row-label {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-8);
+}
+.pf .language-results small {
+  font-weight: 400;
 }
 .lexicon-dialog.lexicon-search {
   position: fixed;
