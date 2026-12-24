@@ -1005,14 +1005,6 @@
   margin-inline-end: auto;
   font-size: 1em;
 }
-.pf .introduced {
-  display: flex;
-  align-items: center;
-  gap: var(--space-12);
-}
-.pf .introduced small {
-  white-space: nowrap;
-}
 .pf .activity-legend i {
   flex: none;
   width: clamp(12px, 1.6cqi, 16px);

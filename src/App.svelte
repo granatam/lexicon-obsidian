@@ -227,7 +227,8 @@
   let languageItems = $derived(
     lib?.items.filter(({ card }) => languageDeckIds.has(card.deck)) ?? [],
   );
-  let scopeProgress = $derived(studyProgress(topic ? pool : languageItems, now));
+  let languageIntroduced = $derived(languageItems.filter(({ state }) => state).length);
+  let topicProgress = $derived(studyProgress(pool, now));
   let aiVocabulary = $derived(
     lib && dialog?.kind === "generate"
       ? activeCards(lib, language).flatMap((card) =>
@@ -1024,15 +1025,25 @@
       </dl>
       {@render reviewButton(scope, name, !queue.all.length, label)}
     </div>
-    <ProgressMeter
-      fraction={scopeProgress.introduced ? scopeProgress.notDue / scopeProgress.introduced : 0}
-      label="Introduced words not due"
-    />
-    <p class="caption">
-      {scopeProgress.introduced
-        ? `${number.format(scopeProgress.notDue)} of ${number.format(scopeProgress.introduced)} introduced ${scopeProgress.introduced === 1 ? "word" : "words"} not due`
-        : "No introduced words yet"}
-    </p>
+    {#if "language" in scope}
+      <ProgressMeter
+        fraction={languageWordCount ? languageIntroduced / languageWordCount : 0}
+        label="Introduced words"
+      />
+      <p class="caption">
+        {number.format(languageIntroduced)} of {wordCount(languageWordCount)} introduced
+      </p>
+    {:else}
+      <ProgressMeter
+        fraction={topicProgress.introduced ? topicProgress.notDue / topicProgress.introduced : 0}
+        label="Introduced words not due"
+      />
+      <p class="caption">
+        {topicProgress.introduced
+          ? `${number.format(topicProgress.notDue)} of ${number.format(topicProgress.introduced)} introduced ${topicProgress.introduced === 1 ? "word" : "words"} not due`
+          : "No introduced words yet"}
+      </p>
+    {/if}
   </section>
 {/snippet}
 
@@ -1331,7 +1342,7 @@
             <ActivityHeatmap
               today={todayDate}
               counts={studyActivityCounts(lib.activity, now, language)}
-              scope={{ language, total: languageWordCount, introduced: scopeProgress.introduced }}
+              scope={{ language }}
             />
           </div>
         {:else if section === "settings"}

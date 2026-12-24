@@ -655,6 +655,8 @@ try {
   }
   await checkListMotion(page.locator(".topic-see-all"), ".plain-list .disclosure");
   await heading("Topics 6");
+  await checkStudySummary("0", "2", "0", "0 of 2 words introduced");
+  assert.equal(await page.getByRole("progressbar").count(), 1);
   assert.equal(await button("Add topic").getAttribute("data-host-tooltip"), null);
   const foodTopic = page.locator(".topic-link").filter({ hasText: "Food & drinks" });
   assert.equal(await foodTopic.innerText(), "Food & drinks\n2 words");
@@ -922,7 +924,7 @@ try {
   await checkStudySummary("0", "0", "1", "2 of 2 introduced words not due");
   assert(await button("Study topic: Food & drinks").isDisabled());
   await openLanguage("Spanish");
-  await checkStudySummary("0", "0", "1", "2 of 2 introduced words not due");
+  await checkStudySummary("0", "0", "1", "2 of 2 words introduced");
   await openTopic("Food & drinks");
   await heading("Food & drinks");
   const card = (await markdown("Flashcards/Cards/")).find(({ raw }) =>
@@ -956,7 +958,6 @@ try {
   assert.match((await markdown(card.path))[0].raw, /coffee with milk/);
   assert.deepEqual(await ratings(), originalRatings);
   await button("Spanish").click();
-  assert.match(await activity.locator(".introduced").innerText(), /2 \/ 2/);
   await answerCount(3);
 
   await openLanguage("English");
@@ -1233,6 +1234,11 @@ try {
   assert.match(raw, /morning ☀️/);
   assert.match(raw, /Body stays unchanged 📝\n$/);
   await fit();
+  await button("Spanish").click();
+  await studySummary.getByText("2 of 2,003 words introduced", { exact: true }).waitFor();
+  const introducedMeter = studySummary.getByRole("progressbar", { name: "Introduced words" });
+  assert.equal(Number(await introducedMeter.getAttribute("value")), 2 / 2003);
+  await openTopic("Food & drinks");
 
   const malformed = "Flashcards/Cards/invalid.md";
   await page.evaluate((path) => window.vault.create(path, "Invalid synthetic note"), malformed);

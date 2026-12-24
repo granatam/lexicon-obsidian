@@ -1,14 +1,11 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
-  import ProgressMeter from "./ProgressMeter.svelte";
   import { activityCalendar, activityLevelMaximums, activityStart } from "./activity";
 
   interface Props {
     today: string;
     counts: ReadonlyMap<string, number>;
-    scope:
-      | { studiedToday: number; streak: number }
-      | { language: string; introduced: number; total: number };
+    scope: { studiedToday: number; streak: number } | { language: string };
   }
 
   let { today, counts, scope }: Props = $props();
@@ -131,14 +128,4 @@
     {/each}
     <span>More</span>
   </div>
-  {#if "language" in scope}
-    <h3>Introduced words</h3>
-    <div class="introduced">
-      <ProgressMeter
-        fraction={scope.total ? scope.introduced / scope.total : 0}
-        label="Introduced words"
-      />
-      <small>{numberFormat.format(scope.introduced)} / {numberFormat.format(scope.total)}</small>
-    </div>
-  {/if}
 </section>
