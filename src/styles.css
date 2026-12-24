@@ -456,28 +456,6 @@
   color: var(--muted);
   opacity: 1;
 }
-.pf .vocabulary-controls {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-12);
-  width: 260px;
-}
-.pf .vocabulary-controls button.reset {
-  width: auto;
-  color: var(--accent-text);
-}
-.pf .sort-panel {
-  width: 220px;
-}
-.pf .sort-panel button span {
-  width: 16px;
-  display: flex;
-  color: var(--accent-text);
-}
-.pf button.quiet[data-browse]:is(.active, [aria-expanded="true"]):not(:disabled) {
-  background: var(--nav-active);
-  color: var(--accent-text);
-}
 .pf .dictionary-list {
   list-style: none;
   padding: 0 var(--gutter);
@@ -731,25 +709,25 @@
 .pf .context-actions > summary:hover {
   background: var(--hover);
 }
+.pf .context-actions > summary.active {
+  background: var(--nav-active);
+  color: var(--accent-text);
+}
 .pf .context-panel {
   position: fixed;
   inset: auto;
   margin: 0;
   overflow: auto;
   color: var(--ink);
-  padding: var(--space-8);
-  padding-bottom: max(var(--space-8), env(safe-area-inset-bottom));
+  width: 178px;
+  padding: var(--space-4);
+  padding-bottom: max(var(--space-4), env(safe-area-inset-bottom));
   z-index: 4;
   min-width: 0;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--group-radius);
   box-shadow: var(--raised-shadow);
-}
-.pf .context-actions .context-panel {
-  width: 178px;
-  padding: var(--space-4);
-  padding-bottom: max(var(--space-4), env(safe-area-inset-bottom));
 }
 .pf .context-panel button.context-danger {
   color: var(--error);
@@ -764,13 +742,15 @@
   inset: calc(-1 * var(--space-4)) 0 auto;
   border-block-start: 1px solid var(--line);
 }
-.pf .context-panel button:not(.primary, .reset) {
+.pf .context-panel button {
   justify-content: flex-start;
   text-align: start;
   width: 100%;
 }
-.pf .context-panel button.primary {
-  margin-top: var(--space-8);
+.pf .context-check {
+  width: 16px;
+  display: flex;
+  color: var(--accent-text);
 }
 .pf .preferences > section {
   width: min(100%, var(--reading-width));

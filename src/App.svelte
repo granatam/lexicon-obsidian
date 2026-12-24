@@ -36,7 +36,6 @@
   import SearchModal from "./SearchModal.svelte";
   import LanguagePicker from "./LanguagePicker.svelte";
   import ContextMenu from "./ContextMenu.svelte";
-  import { anchored } from "./popover";
   import Dialog from "./Dialog.svelte";
   import ProgressMeter from "./ProgressMeter.svelte";
   import {
@@ -82,7 +81,6 @@
   const topicsTitle = `${libraryTitle}-topics`;
   const topicListId = `${libraryTitle}-topic-list`;
   const topicPreviewSize = 5;
-  const browseOptionsId = `${libraryTitle}-options`;
   const sections = {
     home: "Home",
     settings: "Settings",
@@ -121,8 +119,6 @@
   let sidebarLabel = $derived(sidebarCollapsed ? "Show sidebar" : "Hide sidebar");
   let searchTrigger = $state.raw<HTMLButtonElement>();
   let topicsExpanded = $state(false);
-  const browsePanels = ["filter", "sort"] as const;
-  let browsePanel = $state<"filter" | "sort">();
   let workspaces = $state<Record<string, Workspace>>({ ":en": newWorkspace() });
   let workspace = $derived(workspaces[`:${language}`]);
   type WordDialog = { kind: "edit"; deckId: string; card?: Card };
@@ -245,12 +241,6 @@
     () => new Set(workspace.status === "To practice" ? ready?.due.map(({ card }) => card.id) : []),
   );
   let matches = $derived(filterVocabulary(ordered, workspace.status, practiceIds));
-  function applySort(value: VocabularySort) {
-    workspace.sort = value;
-    resetResults();
-    browsePanel = undefined;
-    focus('[data-browse="sort"]');
-  }
   let filtered = $derived(workspace.status !== "All");
   let queues = $derived(lib ? new StudyQueues(lib, now) : undefined);
   let todayDate = $derived(lib ? localDay(lib.profile.day, now) : "");
@@ -306,7 +296,6 @@
   }
   function navigate(destination: Exclude<Section, "language">) {
     rememberVocabularyScroll();
-    browsePanel = undefined;
     workspace.inspected = undefined;
     searchTrigger = undefined;
     section = destination;
@@ -359,7 +348,6 @@
   }
   function openLanguage(code: string, deckId?: string) {
     rememberVocabularyScroll();
-    browsePanel = undefined;
     if (language !== code) workspace.inspected = undefined;
     const key = `:${code}`;
     if (!workspaces[key]) workspaces[key] = newWorkspace();
@@ -382,7 +370,6 @@
     focus(`#${topicListId} > li:nth-child(${topicPreviewSize + 1}) > button`);
   }
   function openSearch(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
-    browsePanel = undefined;
     const trigger = event.currentTarget;
     flushSync(() => (searchTrigger = trigger));
   }
@@ -404,10 +391,7 @@
     workspace.status = "All";
     workspace.sort = "Default";
     resetResults();
-    if (!browsePanel) focus('[data-browse="filter"]');
-  }
-  function toggleBrowse(panel: "filter" | "sort") {
-    browsePanel = browsePanel === panel ? undefined : panel;
+    focus('.words-toolbar summary[aria-label="Filter"]');
   }
   function showDialog(next: DialogState, trigger?: HTMLElement) {
     const menu = trigger?.closest("details");
@@ -491,7 +475,6 @@
   function editor(card: Card | undefined, trigger: HTMLElement) {
     if (!topic) return;
     rememberVocabularyScroll();
-    browsePanel = undefined;
     showDialog({ kind: "edit", card, deckId: topic.id }, trigger);
   }
   function defaultTranslation(deck?: Deck) {
@@ -777,13 +760,6 @@
         return;
       }
     }
-    if (e.key === "Escape" && browsePanel && screen === "list") {
-      const panel = browsePanel;
-      browsePanel = undefined;
-      focus(`[data-browse="${panel}"]`);
-      e.preventDefault();
-      return;
-    }
     if (
       screen !== "study" ||
       busy ||
@@ -833,12 +809,6 @@
     target.addEventListener("keydown", keyboard);
     const dismissOutside = (event: Event) => {
       if (!(event.target instanceof Element)) return;
-      if (
-        browsePanel &&
-        !main?.ownerDocument.getElementById(browseOptionsId)?.contains(event.target) &&
-        !event.target.closest("[data-browse]")
-      )
-        browsePanel = undefined;
       for (const menu of main?.querySelectorAll<HTMLDetailsElement>(".context-actions[open]") ?? [])
         if (!menu.contains(event.target)) menu.open = false;
     };
@@ -898,77 +868,46 @@
   </button>
 {/snippet}
 
-{#snippet browseButtons()}
-  {#each browsePanels as panel}
-    {const filtering = $derived(panel === "filter")}
-    {const label = $derived(filtering ? (filtered ? "Filter (1)" : "Filter") : "Sort")}
-    <button
-      class={["quiet icon", { active: filtering ? filtered : workspace.sort !== "Default" }]}
-      data-browse={panel}
-      aria-label={label}
-      aria-expanded={browsePanel === panel}
-      aria-controls={browsePanel === panel ? browseOptionsId : undefined}
-      {@attach (button) => setTooltip(button, label)}
-      onclick={() => toggleBrowse(panel)}
-    >
-      <Icon name={filtering ? "sliders-horizontal" : "arrow-down-up"} />
-    </button>
-  {/each}
+{#snippet vocabularyOption(label: string, selected: boolean, select: () => void)}
+  <button class="quiet" aria-pressed={selected} onclick={select}>
+    <span class="context-check">
+      {#if selected}<Icon name="check" />{/if}
+    </span>
+    {label}
+  </button>
 {/snippet}
 
-{#snippet browseOptions()}
-  {#if browsePanel === "sort"}
-    <div
-      id={browseOptionsId}
-      class="context-panel sort-panel"
-      {@attach anchored}
-      role="group"
-      aria-label="Sort by"
-    >
-      <small>Sort by</small>
-      {#each vocabularySorts as sort (sort)}
-        <button
-          class="quiet"
-          aria-pressed={workspace.sort === sort}
-          onclick={() => applySort(sort)}
-        >
-          <span>
-            {#if workspace.sort === sort}<Icon name="check" />{/if}
-          </span>{sort}
-        </button>
+{#snippet vocabularyMenus()}
+  <ContextMenu
+    label={filtered ? "Filter (1)" : "Filter"}
+    icon="sliders-horizontal"
+    active={filtered}
+  >
+    {#snippet children(close)}
+      {#each vocabularyStatuses as status (status)}
+        {@render vocabularyOption(
+          status === "All" ? "All words" : status,
+          workspace.status === status,
+          () => {
+            workspace.status = status;
+            resetResults();
+            close();
+          },
+        )}
       {/each}
-    </div>
-  {:else if browsePanel === "filter"}
-    <div
-      id={browseOptionsId}
-      class="context-panel vocabulary-controls"
-      {@attach anchored}
-      role="group"
-      aria-label="Filter words"
-    >
-      <div class="toolbar">
-        <h3>Filter</h3>
-        <button class="quiet reset" onclick={clearFilters}>Reset</button>
-      </div>
-      <label class="field">
-        Status
-        <select bind:value={workspace.status} onchange={resetResults}>
-          {#each vocabularyStatuses as status (status)}
-            <option>{status}</option>
-          {/each}
-        </select>
-      </label>
-      <button
-        class="primary"
-        onclick={() => {
-          browsePanel = undefined;
-          focus('[data-browse="filter"]');
-        }}
-      >
-        Done
-      </button>
-    </div>
-  {/if}
+    {/snippet}
+  </ContextMenu>
+  <ContextMenu label="Sort" icon="arrow-down-up" active={workspace.sort !== "Default"}>
+    {#snippet children(close)}
+      {#each vocabularySorts as sort (sort)}
+        {@render vocabularyOption(sort, workspace.sort === sort, () => {
+          workspace.sort = sort;
+          resetResults();
+          close();
+        })}
+      {/each}
+    {/snippet}
+  </ContextMenu>
 {/snippet}
 
 {#snippet flag(code: string)}
@@ -1424,7 +1363,7 @@
               </h2>
               <div class="actions">
                 {@render searchButton()}
-                {@render browseButtons()}
+                {@render vocabularyMenus()}
                 <span class="words-toolbar-divider" aria-hidden="true"></span>
                 <button class="quiet generate-words" onclick={(e) => openBulk(e.currentTarget)}>
                   <Icon name="sparkles" /> Generate
@@ -1438,7 +1377,6 @@
                   <Icon name="add" />
                 </button>
               </div>
-              {@render browseOptions()}
             </div>
           </div>
         {/if}

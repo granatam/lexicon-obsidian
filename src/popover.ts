@@ -2,9 +2,7 @@
 export function anchored(panel: HTMLElement) {
   const doc = panel.ownerDocument;
   const view = doc.defaultView;
-  const anchor = panel.parentElement?.querySelector<HTMLElement>(
-    "summary, [data-browse][aria-expanded=true]",
-  );
+  const anchor = panel.parentElement?.querySelector("summary");
   const pane = anchor?.closest(".library");
   if (!view || !anchor || !pane) throw new Error("Missing Lexicon popover anchor");
   panel.popover = "manual";
@@ -22,12 +20,9 @@ export function anchored(panel: HTMLElement) {
     panel.style.top = `${sheet ? box.bottom - panel.offsetHeight - 8 : up ? trigger.top - 8 - panel.offsetHeight : trigger.bottom + 8}px`;
   };
   function arrows(event: KeyboardEvent) {
-    if (event.target instanceof HTMLSelectElement || !["ArrowDown", "ArrowUp"].includes(event.key))
-      return;
+    if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
     event.preventDefault();
-    const items = [
-      ...panel.querySelectorAll<HTMLElement>("button:enabled,input:enabled,select:enabled"),
-    ];
+    const items = [...panel.querySelectorAll<HTMLButtonElement>("button:enabled")];
     const current = items.findIndex((item) => item === doc.activeElement);
     items[(current + (event.key === "ArrowUp" ? -1 : 1) + items.length) % items.length]?.focus();
   }
@@ -40,7 +35,8 @@ export function anchored(panel: HTMLElement) {
   view.addEventListener("resize", position);
   panel.addEventListener("keydown", arrows);
   const initial =
-    panel.querySelector<HTMLElement>("[aria-pressed=true], input") ?? panel.querySelector("button");
+    panel.querySelector<HTMLButtonElement>("button[aria-pressed=true]") ??
+    panel.querySelector<HTMLButtonElement>("button:enabled");
   initial?.focus({ preventScroll: true });
   return () => {
     observer.disconnect();

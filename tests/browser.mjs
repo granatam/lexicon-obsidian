@@ -718,8 +718,8 @@ try {
   await checkStudySummary("0", "2", 0, "0 of 2 words introduced");
   await measure("topic");
   assert.equal(await page.locator(".topic-vocabulary .word-row").count(), 2);
-  assert.equal(await button("Filter").count(), 1);
-  assert.equal(await button("Sort").count(), 1);
+  assert.equal(await page.getByLabel("Filter", { exact: true }).count(), 1);
+  assert.equal(await page.getByLabel("Sort", { exact: true }).count(), 1);
   assert.equal(await button("Add word").getAttribute("data-host-tooltip"), "Add word");
   assert.equal(await button("Import words").count(), 0);
   await openLanguage("Spanish");
@@ -830,12 +830,14 @@ try {
     assert.equal(title.x, (await page.locator(".study-summary").boundingBox()).x);
     assert.equal(title.x, (await page.locator(".word-item").first().boundingBox()).x);
     await page.locator(".words-toolbar-divider").waitFor();
-    const toolbarButtons = await page.locator(".words-toolbar .actions button").evaluateAll((els) =>
-      els.map((el) => ({
-        label: el.getAttribute("aria-label") ?? el.textContent.trim(),
-        top: el.getBoundingClientRect().top,
-      })),
-    );
+    const toolbarButtons = await page
+      .locator(".words-toolbar .actions :is(button, summary)")
+      .evaluateAll((els) =>
+        els.map((el) => ({
+          label: el.getAttribute("aria-label") ?? el.textContent.trim(),
+          top: el.getBoundingClientRect().top,
+        })),
+      );
     assert.deepEqual(
       toolbarButtons.map(({ label }) => label),
       ["Search words", "Filter", "Sort", "Generate", "Add word"],
@@ -846,29 +848,61 @@ try {
   await resizePane(390);
   const listTop = async () => (await page.locator(".dictionary-list").boundingBox()).y;
   const y = await listTop();
-  assert.equal(await button("Sort").getAttribute("data-host-tooltip"), "Sort");
-  assert.equal(await button("Filter").getAttribute("data-host-tooltip"), "Filter");
-  await button("Sort").click();
+  const sortMenu = page.getByLabel("Sort", { exact: true });
+  const filterMenu = page.getByLabel("Filter", { exact: true });
+  const activeFilterMenu = page.getByLabel("Filter (1)", { exact: true });
+  const menuItems = page.locator(".words-toolbar .context-panel button");
+  const selectedItem = menuItems.filter({ has: page.locator(".context-check svg") });
+  const isFocused = (locator) => locator.evaluate((el) => el === document.activeElement);
+  assert.equal(await sortMenu.getAttribute("data-host-tooltip"), "Sort");
+  assert.equal(await filterMenu.getAttribute("data-host-tooltip"), "Filter");
+  await sortMenu.press("Enter");
+  await menuItems.first().waitFor();
   await capture("sort");
   assert.equal(await listTop(), y);
-  await button("Alphabetical").click();
-  await button("Sort").click();
-  assert.equal(await button("Alphabetical").getAttribute("aria-pressed"), "true");
+  assert.deepEqual(
+    (await menuItems.allTextContents()).map((label) => label.trim()),
+    ["Default", "Alphabetical", "Recently added"],
+  );
+  assert.equal((await selectedItem.textContent()).trim(), "Default");
+  assert(await isFocused(button("Default")));
+  await page.keyboard.press("ArrowDown");
+  assert(await isFocused(button("Alphabetical")));
+  await page.keyboard.press("Enter");
+  await menuItems.first().waitFor({ state: "hidden" });
+  assert(await isFocused(sortMenu));
+  assert.match(await sortMenu.getAttribute("class"), /\bactive\b/);
+  await sortMenu.click();
+  assert.equal((await selectedItem.textContent()).trim(), "Alphabetical");
   await page.keyboard.press("Escape");
-  assert(await button("Sort").evaluate((el) => el === document.activeElement));
-  await button("Filter").click();
+  assert(await isFocused(sortMenu));
+  await filterMenu.click();
+  await menuItems.first().waitFor();
   assert.equal(await listTop(), y);
-  const statusFilter = page.getByRole("combobox", { name: "Status" });
-  await statusFilter.selectOption("To practice");
-  await text("No matching words.");
-  await statusFilter.selectOption("New");
+  assert.deepEqual(
+    (await menuItems.allTextContents()).map((label) => label.trim()),
+    ["All words", "New", "To practice", "Introduced"],
+  );
+  assert.equal((await selectedItem.textContent()).trim(), "All words");
+  assert.doesNotMatch((await filterMenu.getAttribute("class")) ?? "", /\bactive\b/);
+  await button("New").click();
   await text("2 of 2 words");
+  await menuItems.first().waitFor({ state: "hidden" });
+  assert(await isFocused(activeFilterMenu));
+  assert.match(await activeFilterMenu.getAttribute("class"), /\bactive\b/);
+  assert.equal(await activeFilterMenu.getAttribute("data-host-tooltip"), "Filter (1)");
+  await activeFilterMenu.click();
+  assert.equal((await selectedItem.textContent()).trim(), "New");
   await capture("filter");
-  await button("Done").click();
-  assert.equal(await button("Filter (1)").getAttribute("data-host-tooltip"), "Filter (1)");
-  await button("Filter (1)").click();
-  await statusFilter.selectOption("To practice");
-  await button("Done").click();
+  await button("All words").click();
+  await menuItems.first().waitFor({ state: "hidden" });
+  assert(await isFocused(filterMenu));
+  assert.doesNotMatch((await filterMenu.getAttribute("class")) ?? "", /\bactive\b/);
+  assert.match(await sortMenu.getAttribute("class"), /\bactive\b/);
+  await filterMenu.click();
+  await button("To practice").click();
+  await text("No matching words.");
+  await menuItems.first().waitFor({ state: "hidden" });
   assert.equal(await host.locator(".topic-vocabulary .word-row").count(), 0);
   await page.evaluate(() => (window.mockPhone = true));
   await page.setViewportSize({ width: 390, height: 740 });
