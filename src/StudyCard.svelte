@@ -5,7 +5,7 @@
   import {
     acceptedAnswers,
     answerHint,
-    matchesAnswer,
+    matchingAnswer,
     translationPrompt,
     type SessionEntry,
     type Answer,
@@ -32,7 +32,7 @@
     pending?: Review;
     busy: boolean;
     previewing: boolean;
-    reveal: (keyboard: boolean) => void;
+    reveal: () => void;
     rate: (grade: Grade) => void;
   } = $props();
   let current = $derived(entry.item);
@@ -62,7 +62,8 @@
     return acceptedAnswers(card, entry.direction, peers);
   });
   let hint = $derived(answerHint(accepted[0] ?? "", reversed ? undefined : current.card.hint));
-  let exactMatch = $derived(matchesAnswer(answer.typed, accepted));
+  let correctAnswer = $derived(typing ? matchingAnswer(answer.typed, accepted) : undefined);
+  let alternateWords = $derived(reversed ? [...new Set(accepted)].slice(1) : []);
 </script>
 
 <p class="caption study-label">
@@ -71,9 +72,6 @@
 <div class="study-body">
   {#key current.card.id}
     <div class="study">
-      <p class="study-instruction caption">
-        {reversed ? "Recall the word" : "Recall the meaning"}
-      </p>
       <div class="study-prompt" role="heading" aria-level="1" tabindex="-1">
         <CardMarkdown source={reversed ? translationPrompt(current.card) : current.card.front} />
       </div>
@@ -83,7 +81,7 @@
           class="study-input"
           onsubmit={(e) => {
             e.preventDefault();
-            void reveal(true);
+            reveal();
           }}
         >
           <input
@@ -115,46 +113,47 @@
         </div>
       {/if}
       {#if answer.intervals.length}
-        <div class="study-answer" role="group" aria-label="Answer" tabindex="-1">
-          {#if typing}
-            <p class="caption your-answer">Your answer: {answer.typed.trim() || "—"}</p>
-            {#if answer.typed.trim()}
-              <p class={exactMatch ? "exact-match" : "mismatch"} role="status">
-                {exactMatch ? "Exact match" : "No exact match · Rate your answer"}
-              </p>
+        <div
+          class={["study-answer", { "flashcard-answer": !typing }]}
+          role="group"
+          aria-label="Answer"
+          tabindex="-1"
+        >
+          {#if correctAnswer}
+            <p class="caption correct" role="status">Correct</p>
+            <div class="answer-value">{correctAnswer}</div>
+          {:else}
+            {#if typing}
+              {#if answer.typed.trim()}
+                <p class="caption mismatch" role="status">No exact match</p>
+              {/if}
+              <p class="caption">Your answer: {answer.typed.trim() || "—"}</p>
+              <p class="caption">Expected answer</p>
             {/if}
-            <p class="caption">Expected answer</p>
-          {/if}
-          <div class="expected-answer">
-            {#if !reversed && current.card.structured}
-              {current.card.meanings
-                .map((meaning) => meaning.translations.map(markdownPreview).join(", "))
-                .join(" · ")}
-            {:else}
-              <CardMarkdown source={reversed ? current.card.front : current.card.back} />
+            <div class="answer-value">
+              {#if !reversed && current.card.structured}
+                {current.card.meanings
+                  .map((meaning) => meaning.translations.map(markdownPreview).join(", "))
+                  .join(" · ")}
+              {:else}
+                <CardMarkdown source={reversed ? current.card.front : current.card.back} />
+              {/if}
+            </div>
+            {#if alternateWords.length}
+              <p class="caption">Also accepted: {alternateWords.join(", ")}</p>
             {/if}
-          </div>
-          {#if reversed && new Set(accepted).size > 1}
-            <p class="caption">
-              Also accepted: {[...new Set(accepted.slice(1))]
-                .filter((value) => value !== accepted[0])
-                .join(", ")}
-            </p>
           {/if}
           {#if answer.hinted && hint}<p class="caption">Hint: {hint}</p>{/if}
-          {#if current.card.structured}
-            <div class="entry-example"><MeaningSummary meanings={current.card.meanings} /></div>
-          {/if}
-          {#if (!current.card.structured && current.card.example) || current.card.exampleTranslation}
-            <div class="entry-example">
-              {#if !current.card.structured && current.card.example}<CardMarkdown
-                  source={current.card.example}
-                />{/if}
-              {#if current.card.exampleTranslation}<CardMarkdown
-                  source={current.card.exampleTranslation}
-                />{/if}
-            </div>
-          {/if}
+          <div class="entry-example">
+            {#if current.card.structured}
+              <MeaningSummary meanings={current.card.meanings} showTranslations={reversed} />
+            {:else if current.card.example}
+              <CardMarkdown source={current.card.example} />
+            {/if}
+            {#if current.card.exampleTranslation}
+              <CardMarkdown source={current.card.exampleTranslation} />
+            {/if}
+          </div>
         </div>
       {/if}
     </div>
@@ -168,6 +167,7 @@
       <div class="grades">
         {#each ratings as grade, i}
           <button
+            type="button"
             disabled={busy}
             data-grade={grade}
             aria-keyshortcuts={`${i + 1}`}
@@ -191,7 +191,7 @@
             class="primary reveal"
             disabled={previewing || busy}
             aria-keyshortcuts="Space"
-            onclick={(event) => reveal(event.detail === 0)}
+            onclick={reveal}
           >
             {previewing ? "Preparing answer…" : "Reveal answer"}
             <kbd aria-hidden="true">␣</kbd>

@@ -3,12 +3,20 @@
   import { markdownPreview } from "./card-markdown";
   import { proficiencyLabel } from "./languages";
   import type { Meaning } from "./meanings";
-  let { meanings }: { meanings: readonly Meaning[] } = $props();
+  let {
+    meanings,
+    showTranslations = true,
+  }: { meanings: readonly Meaning[]; showTranslations?: boolean } = $props();
+  let visibleMeanings = $derived(
+    showTranslations
+      ? meanings
+      : meanings.filter((meaning) => meaning.context || meaning.level || meaning.examples.length),
+  );
 </script>
 
-{#each meanings as meaning (meaning.id)}
+{#each visibleMeanings as meaning (meaning.id)}
   <div class="meaning-summary">
-    {#if meaning.translations.length}
+    {#if showTranslations && meaning.translations.length}
       <strong>{meaning.translations.map(markdownPreview).join(", ")}</strong>
     {/if}
     {#if meaning.context || meaning.level}

@@ -59,9 +59,9 @@ export function acceptedAnswers(
   ];
 }
 
-export function matchesAnswer(value: string, accepted: readonly string[]) {
+export function matchingAnswer(value: string, accepted: readonly string[]): string | undefined {
   const normalized = normalizeAnswer(value);
-  return !!normalized && accepted.some((answer) => normalizeAnswer(answer) === normalized);
+  if (normalized) return accepted.find((answer) => normalizeAnswer(answer) === normalized);
 }
 
 export function answerHint(expected: string, custom?: string) {

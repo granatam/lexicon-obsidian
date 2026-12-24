@@ -1679,7 +1679,7 @@
   flex-direction: column;
   gap: var(--space-12);
   width: min(100%, var(--reading-width));
-  min-height: min(100%, 560px);
+  min-height: min(100%, 600px);
   margin-inline: auto;
   padding: var(--space-16) var(--gutter) max(var(--space-16), env(safe-area-inset-bottom));
 }
@@ -1725,9 +1725,6 @@
   min-width: 0;
   max-width: 100%;
 }
-.pf .study-instruction {
-  margin-block-start: var(--space-8);
-}
 .pf :is(.study-prompt, .study-answer):focus {
   outline: none;
 }
@@ -1742,13 +1739,16 @@
   gap: var(--space-8);
   padding-block-start: var(--space-8);
 }
-.pf .expected-answer {
+.pf .answer-value {
   font-size: 2em;
   font-weight: var(--weight-medium);
 }
 .pf .entry-example {
   margin-top: var(--space-8);
   color: var(--muted);
+}
+.pf .entry-example:empty {
+  display: none;
 }
 .pf .study-input {
   width: min(100%, 420px);
@@ -1764,7 +1764,7 @@
   color: var(--muted);
   white-space: pre-wrap;
 }
-.pf .study-answer:not(:has(.your-answer))::before {
+.pf .flashcard-answer::before {
   content: "";
   width: 40px;
   height: 1px;
@@ -1774,14 +1774,14 @@
 .pf .mismatch {
   color: var(--error);
 }
-.pf .exact-match {
+.pf .correct {
   color: var(--success);
 }
 .pf .review-controls {
+  --grade-height: 6em;
   display: grid;
   justify-items: center;
-  gap: var(--space-4);
-  min-height: 88px;
+  min-height: var(--grade-height);
   align-items: start;
 }
 .pf .answer-tools {
@@ -1810,7 +1810,8 @@
   align-content: center;
   gap: 2px;
   padding: var(--space-8);
-  min-height: 84px;
+  min-width: 0;
+  min-height: var(--grade-height);
   border-radius: 10px;
   border: 0;
   background: var(--grade-bg);
@@ -1844,6 +1845,15 @@
 .pf .grades small {
   color: inherit;
   font-variant-numeric: tabular-nums;
+}
+@container lexicon (width < 33em) {
+  .pf .review-controls {
+    /* Reserve both rows before the answer is revealed. */
+    min-height: calc(2 * var(--grade-height) + var(--space-8));
+  }
+  .pf .grades {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .pf .practice kbd {
   font: inherit;
@@ -1985,11 +1995,6 @@
   }
   .pf .import-action span {
     display: none;
-  }
-}
-@container (max-width: 479px) {
-  .pf .grades {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 @media (pointer: coarse) {

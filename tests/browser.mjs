@@ -1016,6 +1016,15 @@ try {
   await choose("New words");
   await button("Study 2 words").click();
   await prompt("el café");
+  await text("0 of 2 answered");
+  assert.equal(await page.locator(".session-progress").innerText(), "0 of 2 answered");
+  assert.equal(
+    await page.getByRole("progressbar", { name: "Session progress" }).getAttribute("value"),
+    "0",
+  );
+  const question = page.locator(".study-prompt");
+  const revealedAnswer = page.getByRole("group", { name: "Answer", exact: true });
+  const ratingsTop = async () => (await page.locator(".review-controls").boundingBox()).y;
   const input = page.getByRole("textbox", { name: "Your answer" });
   await input.press("1");
   assert.equal((await ratings()).length, 0);
@@ -1033,8 +1042,21 @@ try {
   await capture("hint");
   await button("Hide hint").click();
   assert.match(await input.inputValue(), /CAFE/);
+  const questionTop = (await question.boundingBox()).y;
+  const beforeReveal = await ratingsTop();
   await input.press("Enter");
-  await text("Exact match");
+  await text("Correct");
+  assert(await isFocused(revealedAnswer));
+  await page.keyboard.press("Enter");
+  assert.equal((await ratings()).length, 0);
+  assert(await isFocused(revealedAnswer));
+  assert.equal(await revealedAnswer.getByText("Café con leche", { exact: true }).count(), 1);
+  assert.equal(await revealedAnswer.getByText(/Your answer|Expected answer/).count(), 0);
+  assert.equal((await question.boundingBox()).y, questionTop);
+  assert.equal(await ratingsTop(), beforeReveal);
+  // WebKit on macOS uses Option-Tab to include buttons in the default tab order.
+  await page.keyboard.press(process.platform === "darwin" ? "Alt+Tab" : "Tab");
+  assert(await isFocused(grade("again")));
   await text("Un café, por favor.");
   assert.match(await grade("again").innerText(), /1 min/);
   await touchSize(grade("again"));
@@ -1044,9 +1066,19 @@ try {
   await contrast("[data-grade]");
   await capture("ratings-dark");
   await dark(false);
-  for (const width of [375, 390, 768, 1150]) {
+  for (const width of [320, 375, 390, 768, 1150]) {
     await resizePane(width);
     await fit();
+    const buttons = page.locator(".grades button");
+    assert(
+      await buttons.evaluateAll((elements) =>
+        elements.every((el) => {
+          const label = el.querySelector(".grade-label").getBoundingClientRect();
+          const bounds = el.getBoundingClientRect();
+          return label.left >= bounds.left && label.right <= bounds.right;
+        }),
+      ),
+    );
   }
   await resizePane(375);
   await page.evaluate(() => (window.failReviewWrite = true));
@@ -1060,11 +1092,15 @@ try {
   });
   await prompt("el queso");
   assert.equal((await ratings()).length, 1);
+  await text("1 of 2 answered");
   await button("Show hint").click();
   await text("Hint: c…");
   await input.fill("some dairy");
   await input.press("Enter");
-  await text("No exact match · Rate your answer");
+  await text("No exact match");
+  await text("Your answer: some dairy");
+  await text("Expected answer");
+  await revealedAnswer.getByText("cheese", { exact: true }).waitFor();
   await page.clock.fastForward(61_000);
   await grade("hard").click();
   await prompt("el café");
@@ -1132,7 +1168,8 @@ try {
   await prompt("an opening in a wall");
   await page.locator(".study-prompt").press("Space");
   await text("window");
-  await page.locator(".study-answer").press("4");
+  assert(await isFocused(revealedAnswer));
+  await page.keyboard.press("4");
   await heading("Session complete");
   await button("Done").click();
   await heading("English");

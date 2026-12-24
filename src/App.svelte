@@ -687,7 +687,7 @@
       if (dirty && !pending && !blocked) void refresh();
     }
   }
-  async function reveal(keyboard: boolean) {
+  async function reveal() {
     if (!current || busy || previewing || answer.intervals.length) return;
     const entry = current;
     previewing = true;
@@ -696,14 +696,7 @@
       const values = await service.preview(entry.item);
       if (!closed && entry === current) {
         answer.intervals = values;
-        await tick();
-        const revealed = main?.querySelector<HTMLElement>(".study-answer");
-        const rating = main?.querySelector<HTMLButtonElement>(".grades button");
-        const viewport = main?.querySelector(".review-scroll")?.getBoundingClientRect();
-        const rect = rating?.getBoundingClientRect();
-        const visible =
-          rect && viewport && rect.top >= viewport.top && rect.bottom <= viewport.bottom;
-        (keyboard && visible ? rating : revealed)?.focus({ preventScroll: true });
+        focus(".study-answer", true);
       }
     } catch {
       if (!closed && entry === current) error = messages.invalid;
@@ -785,7 +778,7 @@
     ) {
       e.preventDefault();
       e.stopPropagation();
-      void reveal(true);
+      void reveal();
     }
     if (answer.intervals.length && /^[1-4]$/.test(e.key)) {
       e.preventDefault();
@@ -1717,11 +1710,7 @@
         <ProgressMeter fraction={practiced.size / sessionTotal} label="Session progress" />
         <p class="progress">
           <span>{number.format(practiced.size)} of {number.format(sessionTotal)} answered</span>
-          <span>
-            {practiced.has(current.item.card.id)
-              ? "Repeat practice"
-              : `${number.format(sessionTotal - practiced.size)} remaining`}
-          </span>
+          {#if practiced.has(current.item.card.id)}<span>Repeat practice</span>{/if}
         </p>
       </div>
       <StudyCard

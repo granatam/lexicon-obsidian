@@ -8,7 +8,7 @@ import {
 import { draftContent, editCard, markdown, note, type Card } from "../../src/codec";
 import { proficiencyFor, proficiencyLabel } from "../../src/languages";
 import { sameSuggestion } from "../../src/meanings";
-import { acceptedAnswers, matchesAnswer, translationPrompt } from "../../src/study-session";
+import { acceptedAnswers, matchingAnswer, translationPrompt } from "../../src/study-session";
 import { indexVocabulary, matchVocabulary } from "../../src/vocabulary";
 
 const id = "00000000-0000-4000-8000-000000000001";
@@ -164,15 +164,15 @@ describe("meaning migration and study", () => {
     });
     const forward = acceptedAnswers(word, "forward");
     expect(forward).toEqual(["bank", "financial institution", "bench"]);
-    expect(matchesAnswer(" FINANCIAL  institution ", forward)).toBe(true);
-    expect(matchesAnswer("BENCH", forward)).toBe(true);
-    expect(matchesAnswer("bench.", forward)).toBe(false);
+    expect(matchingAnswer(" FINANCIAL  institution ", forward)).toBe("financial institution");
+    expect(matchingAnswer("BENCH", forward)).toBe("bench");
+    expect(matchingAnswer("bench.", forward)).toBeUndefined();
     expect(translationPrompt(word)).toBe("bank");
     const alternative = card({ id, front: "entidad bancaria" });
     const unrelated = card({ id, front: "banquero", back: "banker" });
     const reverse = acceptedAnswers(word, "reverse", [alternative, unrelated]);
-    expect(matchesAnswer("Entidad Bancaria", reverse)).toBe(true);
-    expect(matchesAnswer("banquero", reverse)).toBe(false);
+    expect(matchingAnswer("Entidad Bancaria", reverse)).toBe("entidad bancaria");
+    expect(matchingAnswer("banquero", reverse)).toBeUndefined();
   });
 
   it("finds normalized duplicates without conflating different senses or words", () => {
