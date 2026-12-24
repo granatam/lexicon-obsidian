@@ -238,6 +238,7 @@ try {
                       return `data: ${JSON.stringify({ type: "response.output_text.delta", delta: window.invalidAI ? "{}" : JSON.stringify({ cards }) })}\n\ndata: {"type":"response.completed"}\n\n`;
                     }
                     if (input.direction) {
+                      (window.fillRequests ??= []).push(input);
                       const entries = (
                         input.direction === "word" ? [input.term] : ["train", "railway"]
                       ).map((word) => ({
@@ -1490,7 +1491,18 @@ try {
     "ChatGPT sign-in needs a desktop loopback listener. AI is unavailable on Obsidian mobile.",
   );
 
+  await openLanguage("Spanish");
+  await openTopic("Directions");
+  await addWord("la entrada", "билет");
   await page.evaluate(async () => {
+    const colors = window.vault
+      .getMarkdownFiles()
+      .find((file) => file.raw.includes("name: Colors"));
+    window.vault.process(colors, (raw) =>
+      raw.replace("front_language: es", "front_language: es-ES\nback_language: pt-BR"),
+    );
+    // The old import preference cannot be assigned to a study language.
+    localStorage.setItem("lexicon:import-translation-language", JSON.stringify("en"));
     await window.view.onClose();
     window.mockAI = true;
     new window.module.exports.default().onload();
@@ -1501,13 +1513,51 @@ try {
   await resizePane(1024);
   await capture("connected");
   await resizePane(390);
+  const translateInto = page.getByRole("combobox", { name: "Translate into" });
+  await openLanguage("Spanish");
+  await openTopic("Colors");
+  await button("Generate").click();
+  assert.equal(await translateInto.locator("option:checked").innerText(), "🇵🇹 Portuguese");
+  await button("Cancel").click();
+  await openLanguage("Spanish");
+  await openTopic("Directions");
+  await button("Edit la entrada").click();
+  const beforeTranslationChoice = await markdown("Flashcards/Cards/");
+  assert.equal(await page.getByLabel("Meaning", { exact: true }).inputValue(), "билет");
+  assert.equal(await translateInto.inputValue(), "");
+  assert(await button("Fill with AI").isDisabled());
+  await translateInto.selectOption({ label: "🇷🇺 Russian" });
+  await button("Fill with AI").click();
+  await heading("Review suggestions");
+  assert.equal(await page.evaluate(() => window.fillRequests.at(-1).translationLanguage), "ru");
+  await button("Cancel preview").click();
+  await button("Close dialog").click();
+  assert.deepEqual(await markdown("Flashcards/Cards/"), beforeTranslationChoice);
+  await reload();
+  await openLanguage("Spanish");
+  await openTopic("Colors");
+  await button("Generate").click();
+  assert.equal(await translateInto.inputValue(), "ru");
+  await button("Cancel").click();
+  await openLanguage("Spanish");
+  await button("Import words").click();
+  assert.equal(await translateInto.inputValue(), "ru");
+  await translateInto.selectOption({ label: "🇵🇹 Portuguese" });
+  await button("Cancel").click();
+  await openTopic("Directions");
+  await button("Add word").click();
+  assert.equal(await translateInto.inputValue(), "pt");
+  await button("Close dialog").click();
+
   await openLanguage("English");
   await openTopic("Travel phrases");
   await button("Edit cab").waitFor();
   await button("Generate").click();
   await heading("Generate words");
+  assert.equal(await translateInto.inputValue(), "");
+  assert(await button("Generate 10 words").isDisabled());
   await capture("bulk");
-  await page.getByLabel("Translate into").selectOption("es");
+  await translateInto.selectOption("es");
   await page.getByLabel("CEFR level").selectOption("B1");
   await button("25").click();
   await page.getByLabel("Additional instructions (optional)").fill("Focus on buses and trains.");
@@ -1542,10 +1592,12 @@ try {
   await text("single ticket");
   assert.equal(await page.getByText("travel term 2", { exact: true }).count(), 0);
   const [firstRequest] = await page.evaluate(() => window.generatedRequests);
+  assert.equal(firstRequest.translationLanguage, "es");
   assert.equal(firstRequest.count, 10);
   assert.equal(firstRequest.level, "B1");
   assert.equal(firstRequest.additionalInstructions, "Focus on buses and trains.");
   await button("Add word").click();
+  assert.equal(await translateInto.inputValue(), "es");
   assert(await button("Fill with AI").isDisabled());
   await page.getByLabel("Meaning", { exact: true }).fill("tren");
   await page.evaluate(() => {
@@ -1579,9 +1631,17 @@ try {
   assert(!(await markdown("Flashcards/Cards/")).some((f) => f.raw.includes("On rails")));
   await button("Add word").click();
   await button("Edit train").click();
+  await translateInto.selectOption({ label: "🇬🇧 English" });
   await page.getByLabel("Hint", { exact: true }).fill("My own clue");
   await button("Fill with AI").click();
   await button("Apply selected").press("Enter");
+  assert.deepEqual(
+    await page.evaluate(() => {
+      const { language, translationLanguage } = window.fillRequests.at(-1);
+      return { language, translationLanguage };
+    }),
+    { language: "en", translationLanguage: "en" },
+  );
   assert.equal(await page.getByLabel("Hint", { exact: true }).inputValue(), "My own clue");
   await button("Save changes").click();
   await button("Edit train").waitFor();
@@ -1596,6 +1656,7 @@ try {
   const manual = importDialog.getByRole("radio", { name: "Choose a topic" });
   const targetTopic = importDialog.getByRole("combobox", { name: "Destination topic" });
   const translationLanguage = importDialog.getByLabel("Translate into");
+  assert.equal(await translationLanguage.inputValue(), "en");
   const topicDisclosure = importDialog.getByText(
     "Automatic assignment also sends existing topic names.",
   );

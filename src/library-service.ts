@@ -150,7 +150,7 @@ export class LibraryService {
   addLanguage(code: string) {
     return this.writeLibrary(async () => {
       const entry = catalogByCode.get(code);
-      check(entry);
+      check(entry?.autonym);
       if (this.addingLanguages.has(code)) throw new Problem("busy");
       this.addingLanguages.add(code);
       try {

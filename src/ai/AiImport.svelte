@@ -1,9 +1,8 @@
 <script lang="ts">
-  import { loadPdfJs, type App } from "obsidian";
-  import { tick, untrack } from "svelte";
+  import { loadPdfJs } from "obsidian";
+  import { tick } from "svelte";
   import type { Deck } from "../codec";
   import { activeCards, type Library } from "../library";
-  import { translationChoice, translationLanguages } from "../languages";
   import TranslationLanguage from "./TranslationLanguage.svelte";
   import { meaningLimit } from "../meanings";
   import {
@@ -23,12 +22,12 @@
   import Icon from "../Icon.svelte";
 
   let {
-    app,
     provider,
     lib,
     language,
     languageName,
-    defaultTranslation,
+    translationFor,
+    chooseTranslation,
     createTopic,
     persist,
     open,
@@ -36,12 +35,12 @@
     saving,
     dirty = $bindable(false),
   }: {
-    app: App;
     provider: VocabularyProvider;
     lib: Library;
     language: string;
     languageName: string;
-    defaultTranslation: (topic?: Deck) => string;
+    translationFor: (topic?: Deck) => string;
+    chooseTranslation: (value: string) => void;
     createTopic: (name: string, language: string) => Promise<string | undefined>;
     persist: (cards: ConfirmedCard[]) => Promise<ImportResult | undefined>;
     open: (deck: Deck) => void;
@@ -58,7 +57,6 @@
     failure?: string;
   };
   const pageSize = 10;
-  const translationKey = "lexicon:import-translation-language";
   const importId = $props.id();
   const formatsId = `${importId}-formats`;
   const requirementsId = `${importId}-requirements`;
@@ -69,14 +67,7 @@
   let automaticTopics = $derived(mode === "automatic" ? topics : []);
   let topicId = $state("");
   let topic = $derived(topics.find((d) => d.id === topicId));
-  let preferredTranslation = $state(
-    untrack(() => {
-      const saved: unknown = app.loadLocalStorage(translationKey);
-      return translationLanguages.find(({ code }) => code === saved)?.code;
-    }),
-  );
-  let defaultLocale = $derived(defaultTranslation(mode === "manual" ? topic : undefined));
-  let translationLanguage = $derived(preferredTranslation ?? translationChoice(defaultLocale));
+  let translationLanguage = $derived(translationFor(mode === "manual" ? topic : undefined));
   let creating = $state(false);
   let name = $state("");
   let suggestMissing = $state(false);
@@ -186,7 +177,14 @@
   async function extract() {
     const source = file;
     const manualTopic = mode === "manual" ? topic : undefined;
-    if (!source || saving || $request || (mode === "manual" && !manualTopic)) return;
+    if (
+      !source ||
+      !translationLanguage ||
+      saving ||
+      $request ||
+      (mode === "manual" && !manualTopic)
+    )
+      return;
     // Keep indexes tied to the exact topic list authorized for this request.
     const candidates = automaticTopics;
     const options = {
@@ -531,13 +529,7 @@
     </fieldset>
     <fieldset class="import-options" disabled={saving}>
       <legend>Translation</legend>
-      <TranslationLanguage
-        value={translationLanguage}
-        change={(value) => {
-          preferredTranslation = value;
-          app.saveLocalStorage(translationKey, value);
-        }}
-      />
+      <TranslationLanguage value={translationLanguage} change={chooseTranslation} />
       <label class="import-option">
         <input type="checkbox" bind:checked={suggestMissing} /> Fill in missing translations
       </label>
@@ -556,7 +548,7 @@
       <button class="quiet" onclick={close}>Cancel</button>
       <button
         class="primary"
-        disabled={saving || !file || (mode === "manual" && !topic)}
+        disabled={saving || !file || !translationLanguage || (mode === "manual" && !topic)}
         onclick={extract}
       >
         Extract words

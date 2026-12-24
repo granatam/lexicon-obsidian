@@ -13,26 +13,42 @@ export const isLevel = (value: unknown): value is Level =>
 export const isCefrLevel = (value: unknown): value is (typeof proficiencySystems.CEFR)[number] =>
   proficiencySystems.CEFR.some((level) => level === value);
 
-const languageCatalog: readonly [string, string, string, string, ProficiencySystem?][] = [
-  ["ar", "Arabic", "العربية", "🇸🇦"],
-  ["zh", "Chinese", "中文", "🇨🇳", "HSK"],
-  ["en", "English", "English", "🇬🇧"],
-  ["fr", "French", "Français", "🇫🇷"],
-  ["de", "German", "Deutsch", "🇩🇪"],
-  ["it", "Italian", "Italiano", "🇮🇹"],
-  ["ja", "Japanese", "日本語", "🇯🇵", "JLPT"],
-  ["ko", "Korean", "한국어", "🇰🇷", "TOPIK"],
-  ["es", "Spanish", "Español", "🇪🇸"],
+// Only entries with an autonym are offered by Add language.
+const languageCatalog: readonly [
+  code: string,
+  name: string,
+  flag: string,
+  autonym?: string,
+  system?: ProficiencySystem,
+][] = [
+  ["ar", "Arabic", "🇸🇦", "العربية"],
+  ["zh", "Chinese", "🇨🇳", "中文", "HSK"],
+  ["nl", "Dutch", "🇳🇱"],
+  ["en", "English", "🇬🇧", "English"],
+  ["fr", "French", "🇫🇷", "Français"],
+  ["de", "German", "🇩🇪", "Deutsch"],
+  ["hi", "Hindi", "🇮🇳"],
+  ["it", "Italian", "🇮🇹", "Italiano"],
+  ["ja", "Japanese", "🇯🇵", "日本語", "JLPT"],
+  ["ko", "Korean", "🇰🇷", "한국어", "TOPIK"],
+  ["pl", "Polish", "🇵🇱"],
+  ["pt", "Portuguese", "🇵🇹"],
+  ["ru", "Russian", "🇷🇺"],
+  ["es", "Spanish", "🇪🇸", "Español"],
+  ["sv", "Swedish", "🇸🇪"],
+  ["tr", "Turkish", "🇹🇷"],
+  ["uk", "Ukrainian", "🇺🇦"],
+  ["vi", "Vietnamese", "🇻🇳"],
 ];
 
-const languages = languageCatalog.map(([code, name, autonym, flag, system]) => ({
+export const translationLanguages = languageCatalog.map(([code, name, flag, autonym, system]) => ({
   code,
   name,
   autonym,
   flag,
   system: system ?? ("CEFR" as const),
 }));
-export const catalogByCode = new Map(languages.map((entry) => [entry.code, entry]));
+export const catalogByCode = new Map(translationLanguages.map((entry) => [entry.code, entry]));
 
 export function proficiencyFor(language: string) {
   const system = catalogByCode.get(language.split("-")[0].toLowerCase())?.system ?? "CEFR";
@@ -46,28 +62,10 @@ export function proficiencyLabel(level: Level) {
   return level;
 }
 
-export const translationLanguages = [
-  ...languages,
-  ...[
-    ["hi", "Hindi", "🇮🇳"],
-    ["nl", "Dutch", "🇳🇱"],
-    ["pl", "Polish", "🇵🇱"],
-    ["pt", "Portuguese", "🇵🇹"],
-    ["ru", "Russian", "🇷🇺"],
-    ["sv", "Swedish", "🇸🇪"],
-    ["tr", "Turkish", "🇹🇷"],
-    ["uk", "Ukrainian", "🇺🇦"],
-    ["vi", "Vietnamese", "🇻🇳"],
-  ].map(([code, name, flag]) => ({ code, name, flag })),
-].sort((a, b) => a.name.localeCompare(b.name, "en"));
-
-export function translationChoice(locale: string) {
-  return translationLanguages.find(({ code }) => code === locale.split("-")[0])?.code ?? "en";
-}
-
 export function searchLanguages(query: string) {
   const search = query.trim().normalize("NFC").toLowerCase();
-  return languages.filter(({ name, autonym }) =>
-    `${name} ${autonym}`.normalize("NFC").toLowerCase().includes(search),
+  return translationLanguages.filter(
+    ({ name, autonym }) =>
+      autonym && `${name} ${autonym}`.normalize("NFC").toLowerCase().includes(search),
   );
 }

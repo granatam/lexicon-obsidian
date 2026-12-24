@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { proficiencyFor, translationChoice, type Level } from "../languages";
+  import { proficiencyFor, type Level } from "../languages";
   import type { Suggestion } from "../meanings";
   import { vocabularyRequest } from "./vocabulary-request";
   import type { VocabularyProvider } from "./chatgpt-provider";
@@ -18,6 +18,8 @@
 
   let {
     context,
+    translationLanguage,
+    chooseTranslation,
     provider,
     unavailable,
     vocabulary,
@@ -27,7 +29,9 @@
     cancelSetup,
     close,
   }: {
-    context: VocabularyContext;
+    context: Omit<VocabularyContext, "translationLanguage">;
+    translationLanguage: string;
+    chooseTranslation: (value: string) => void;
     provider?: VocabularyProvider;
     unavailable?: string;
     vocabulary: readonly Suggestion[];
@@ -39,12 +43,10 @@
   } = $props();
 
   let proficiency = $derived(proficiencyFor(context.language));
-  const defaults = untrack(() => ({
-    translationLanguage: translationChoice(context.translationLanguage),
-    level: context.level && proficiency.levels.includes(context.level) ? context.level : undefined,
-  }));
-  let translationLanguage = $state(defaults.translationLanguage);
-  let level = $state<Level | undefined>(defaults.level);
+  const initialLevel = untrack(() =>
+    context.level && proficiency.levels.includes(context.level) ? context.level : undefined,
+  );
+  let level = $state<Level | undefined>(initialLevel);
   let count = $state<number | undefined>(10);
   let examples = $state(true);
   let additionalInstructions = $state("");
@@ -66,8 +68,7 @@
   $effect(() => {
     dirty =
       !!result ||
-      translationLanguage !== defaults.translationLanguage ||
-      level !== defaults.level ||
+      level !== initialLevel ||
       count !== 10 ||
       !examples ||
       !!additionalInstructions.trim();
@@ -156,7 +157,7 @@
           value={translationLanguage}
           disabled={$request}
           autofocus
-          change={(value) => (translationLanguage = value)}
+          change={chooseTranslation}
         />
         <label class="field">
           {proficiency.system} level

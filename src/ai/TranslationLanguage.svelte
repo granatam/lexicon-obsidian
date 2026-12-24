@@ -22,6 +22,7 @@
     data-dialog-focus={autofocus ? "" : undefined}
     onchange={(event) => change(event.currentTarget.value)}
   >
+    <option value="" disabled>Choose a language</option>
     {#each translationLanguages as { code, name, flag } (code)}
       <option value={code}>{flag} {name}</option>
     {/each}

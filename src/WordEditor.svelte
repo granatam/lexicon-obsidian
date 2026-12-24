@@ -17,13 +17,15 @@
   import AiSettings from "./ai/AiSettings.svelte";
   import MeaningFields from "./ai/MeaningFields.svelte";
   import SuggestionReview from "./ai/SuggestionReview.svelte";
+  import TranslationLanguage from "./ai/TranslationLanguage.svelte";
   import Icon from "./Icon.svelte";
   let {
     editing,
     topic,
     language,
     languageName,
-    initialTranslation,
+    translationLanguage,
+    chooseTranslation,
     chatGPT,
     aiConnected = $bindable(),
     busy,
@@ -37,7 +39,8 @@
     topic?: Deck;
     language: string;
     languageName: string;
-    initialTranslation: string;
+    translationLanguage: string;
+    chooseTranslation: (value: string) => void;
     chatGPT: ReturnType<typeof desktopChatGPT>;
     aiConnected: boolean;
     busy: boolean;
@@ -57,7 +60,6 @@
     })),
   );
   const original = JSON.stringify(draft);
-  let translationLanguage = $state(untrack(() => initialTranslation));
   let reviewTitle = $state<HTMLElement>();
   export function hasChanges() {
     return !!aiReview || JSON.stringify(draft) !== original;
@@ -80,9 +82,8 @@
       connectPanel = true;
       return;
     }
-    const translated = translationLanguage.trim();
     const { provider } = chatGPT;
-    if (!topic || !translated || !provider || $request) return;
+    if (!topic || !translationLanguage || !provider || $request) return;
     aiNotice = "";
     const fromWord = !!draft.front.trim();
     const suggestions = await request.run((signal) =>
@@ -93,7 +94,7 @@
           term: fromWord ? draft.front : back,
           meaning: fromWord ? back.trim() || undefined : undefined,
           language: topic.studyLanguage ?? language,
-          translationLanguage: translated,
+          translationLanguage,
           topic: topic.name,
           level: topic.level,
         },
@@ -205,6 +206,13 @@
           data-dialog-focus></textarea>
       </label>
       {#snippet wordActions()}
+        {#if aiConnected && language}
+          <TranslationLanguage
+            value={translationLanguage}
+            disabled={busy || $request}
+            change={chooseTranslation}
+          />
+        {/if}
         <div class="toolbar">
           <button
             type="button"
@@ -220,25 +228,15 @@
             disabled={busy ||
               $request ||
               (!draft.front.trim() && !back.trim()) ||
-              !translationLanguage.trim()}
+              (aiConnected && !!language && !translationLanguage)}
             onclick={generateAutocomplete}
           >
             <Icon name="sparkles" />Fill with AI
           </button>
         </div>
-        {#if aiConnected}
-          <details>
-            <summary>Translation language: {translationLanguage}</summary>
-            <label class="field">
-              Translation language<input
-                bind:value={translationLanguage}
-                maxlength="128"
-                disabled={busy || $request}
-              />
-            </label>
-          </details>
+        {#if aiConnected && language}
           <small>
-            Using ChatGPT plan · <a
+            Translation language is used for AI suggestions · <a
               href="https://chatgpt.com/settings/usage"
               target="_blank"
               rel="noopener noreferrer"

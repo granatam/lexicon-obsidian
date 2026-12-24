@@ -16,7 +16,7 @@
   import type { LibraryService } from "./library-service";
   import {
     Problem,
-    languageTag,
+    languageCode,
     validLimit,
     type Card,
     type Deck,
@@ -137,6 +137,12 @@
     | { kind: "import"; language: string }
     | { kind: "deck" | "study-discard" | "ai-welcome" | "add-language" };
   let dialog = $state.raw<DialogState>();
+  const translationKey = (code: string) => `lexicon:translation-language:${code}`;
+  const translationChoice = (value: unknown) =>
+    catalogByCode.get(languageCode(value) ?? "")?.code ?? "";
+  let preferredTranslation = $derived(
+    dialog && language ? translationChoice(app.loadLocalStorage(translationKey(language))) : "",
+  );
   let wordDraft = $derived(
     dialog?.kind === "edit"
       ? dialog
@@ -477,8 +483,13 @@
     rememberVocabularyScroll();
     showDialog({ kind: "edit", card, deckId: topic.id }, trigger);
   }
-  function defaultTranslation(deck?: Deck) {
-    return deck?.answerLanguage ?? languageTag(navigator.language) ?? "en";
+  function translationFor(deck?: Deck) {
+    return preferredTranslation || translationChoice(deck?.answerLanguage);
+  }
+  function chooseTranslation(value: string) {
+    if (!language || !catalogByCode.has(value)) return;
+    app.saveLocalStorage(translationKey(language), value);
+    preferredTranslation = value;
   }
   function openBulk(trigger: HTMLElement) {
     if (!topic) return;
@@ -1544,12 +1555,12 @@
         {#if aiConnected && chatGPT.provider}
           {#if blocked}<button disabled={reloading} onclick={reload}>Reload library</button>{/if}
           <AiImport
-            {app}
             provider={chatGPT.provider}
             {lib}
             language={importLanguage}
             languageName={languageName(importLanguage)}
-            {defaultTranslation}
+            {translationFor}
+            {chooseTranslation}
             {createTopic}
             persist={(cards) => save(() => service.importCards(importLanguage, cards))}
             saving={busy || blocked}
@@ -1574,10 +1585,11 @@
         <TopicGeneration
           context={{
             language: bulkTarget.studyLanguage ?? bulkTarget.language ?? "",
-            translationLanguage: defaultTranslation(bulkTarget),
             topic: bulkTarget.name,
             level: bulkTarget.level,
           }}
+          translationLanguage={translationFor(bulkTarget)}
+          {chooseTranslation}
           provider={aiConnected && bulkTarget.language ? chatGPT.provider : undefined}
           unavailable={chatGPT.reason ??
             (!bulkTarget.language
@@ -1696,13 +1708,15 @@
       {/if}
       {#if wordDraft}
         {const { card, deckId } = $derived(wordDraft)}
+        {const wordTopic = $derived(languageDecks.find((d) => d.id === deckId))}
         <WordEditor
           bind:this={wordEditor}
           editing={card}
-          topic={languageDecks.find((d) => d.id === deckId)}
+          topic={wordTopic}
           {language}
           languageName={languageName(language)}
-          initialTranslation={defaultTranslation(topic)}
+          translationLanguage={translationFor(wordTopic)}
+          {chooseTranslation}
           {chatGPT}
           bind:aiConnected
           {busy}
