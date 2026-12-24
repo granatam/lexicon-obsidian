@@ -714,6 +714,7 @@ try {
   await measure("settings");
   await openLanguage("Spanish");
   await openTopic("Food & drinks");
+  assert.equal(await page.locator(".page-title svg").count(), 0);
   await checkStudySummary("0", "2", 0, "0 of 2 words introduced");
   await measure("topic");
   assert.equal(await page.locator(".topic-vocabulary .word-row").count(), 2);
@@ -825,6 +826,9 @@ try {
     });
     console.log("Topic spacing", width, gaps);
     assert.deepEqual(gaps, [16, 24, 24, 0]);
+    const title = await page.locator(".page-title").boundingBox();
+    assert.equal(title.x, (await page.locator(".study-summary").boundingBox()).x);
+    assert.equal(title.x, (await page.locator(".word-item").first().boundingBox()).x);
     await page.locator(".words-toolbar-divider").waitFor();
     const toolbarButtons = await page.locator(".words-toolbar .actions button").evaluateAll((els) =>
       els.map((el) => ({
@@ -1682,6 +1686,13 @@ try {
   await openTopic("Travel phrases");
   await button("Edit stop 5").waitFor();
   await page.getByLabel("Topic options: Travel phrases").click();
+  await button("Study limits").waitFor();
+  assert.deepEqual(
+    (await page.locator(".library-header .context-panel button").allTextContents()).map((label) =>
+      label.trim(),
+    ),
+    ["Rename topic", "Study limits", "Delete topic"],
+  );
   await capture("context");
   await button("Study limits").click();
   const limits = page.getByRole("dialog", { name: "Study limits" });
@@ -1709,6 +1720,11 @@ try {
   await button("Save name").click();
   await heading(longName);
   await resizePane(320);
+  const longTitle = await page.locator(".page-title").boundingBox();
+  const longTitleMenu = await page.getByLabel(`Topic options: ${longName}`).boundingBox();
+  assert(
+    Math.abs(longTitle.y + longTitle.height / 2 - (longTitleMenu.y + longTitleMenu.height / 2)) < 1,
+  );
   await addWord(longName + "Phrase", longName + "Translation");
   await fit();
   await button("English").click();

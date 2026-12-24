@@ -419,6 +419,9 @@
 .pf .toolbar .actions {
   margin-inline-start: auto;
 }
+.pf .toolbar.topic-title-row {
+  flex-wrap: nowrap;
+}
 .pf button.import-action {
   padding-inline: var(--space-8);
   white-space: nowrap;
@@ -633,16 +636,6 @@
 .pf button.topic-see-all {
   justify-self: start;
   color: var(--accent-text);
-}
-.pf .page-title .topic-icon {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 42px;
-  height: 42px;
-  border-radius: 7px;
-  background: var(--sidebar);
-  color: var(--muted);
 }
 .pf .page-title {
   display: flex;

@@ -1163,12 +1163,10 @@
               {languageName(language)}
             </button>
           {/if}
-          <div class="toolbar">
+          <div class={["toolbar", { "topic-title-row": topic }]}>
             <h1 class="page-title" id={libraryTitle} tabindex="-1">
               {#if overview}
                 {@render flag(language)}
-              {:else if topic}
-                <span class="topic-icon"><Icon name="deck" /></span>
               {/if}
               {topic
                 ? topic.name
