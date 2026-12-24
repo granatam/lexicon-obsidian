@@ -1912,27 +1912,79 @@ try {
     ),
     ["Rename topic", "Study limits", "Delete topic"],
   );
+  const eligibleNew = () => studySummary.locator("dd").nth(1).textContent();
+  assert.equal(await eligibleNew(), "3");
   await capture("context");
   await button("Study limits").click();
   const limits = page.getByRole("dialog", { name: "Study limits" });
   const newLimit = limits.getByRole("combobox", { name: "New words per day" });
   const practiceLimit = limits.getByRole("combobox", { name: "Practice answers per day" });
-  assert.equal(await newLimit.inputValue(), "default");
+  const customNew = limits.getByRole("spinbutton", { name: "Custom new words per day" });
+  const customPractice = limits.getByRole("spinbutton", {
+    name: "Custom practice answers per day",
+  });
+  const saveLimits = limits.getByRole("button", { name: "Save limits" });
+  const topicOptions = page.getByLabel("Topic options: Travel phrases");
+  const saveAndReopenLimits = async (expectedNew) => {
+    await saveLimits.click();
+    await limits.waitFor({ state: "hidden" });
+    assert.equal(await eligibleNew(), expectedNew);
+    await topicOptions.click();
+    await button("Study limits").click();
+  };
   assert.equal(await limits.getByRole("spinbutton").count(), 0);
-  await newLimit.selectOption("unlimited");
-  await practiceLimit.selectOption("custom");
-  await limits.getByRole("spinbutton", { name: "Custom practice answers per day" }).fill("0");
-  await button("Save limits").click();
-  await page.getByLabel("Topic options: Travel phrases").click();
-  await button("Study limits").click();
-  assert.equal(await newLimit.inputValue(), "unlimited");
+  for (const [selector, inherited] of [
+    [newLimit, 3],
+    [practiceLimit, 8],
+  ]) {
+    assert.deepEqual(await selector.getByRole("option").allTextContents(), [
+      `Default (${inherited})`,
+      "Unlimited",
+      "Custom",
+      "Paused",
+    ]);
+    assert.equal(await selector.inputValue(), "default");
+    await selector.selectOption("custom");
+  }
+  assert.equal(await customNew.inputValue(), "3");
+  assert.equal(await customPractice.inputValue(), "8");
+  for (const [selector, input] of [
+    [newLimit, customNew],
+    [practiceLimit, customPractice],
+  ]) {
+    const selectBox = await selector.boundingBox();
+    const inputBox = await input.boundingBox();
+    assert.equal(inputBox.x, selectBox.x);
+    assert(inputBox.y >= selectBox.y + selectBox.height);
+  }
+  await narrowDialog("study-limits");
+  await customNew.fill("0");
+  assert(await saveLimits.isDisabled());
+  await customNew.fill("2");
+  const largeLimit = String(Number.MAX_SAFE_INTEGER);
+  await customPractice.fill(largeLimit);
+  await saveAndReopenLimits("2");
+  assert.equal(await newLimit.inputValue(), "custom");
   assert.equal(await practiceLimit.inputValue(), "custom");
-  assert.equal(await limits.getByRole("spinbutton").inputValue(), "0");
+  assert.equal(await customNew.inputValue(), "2");
+  assert.equal(await customPractice.inputValue(), largeLimit);
+
+  await newLimit.selectOption("paused");
+  await practiceLimit.selectOption("unlimited");
+  assert.equal(await limits.getByRole("spinbutton").count(), 0);
+  await saveAndReopenLimits("0");
+  assert.equal(await newLimit.inputValue(), "paused");
+  assert.equal(await practiceLimit.inputValue(), "unlimited");
+  assert.equal(await limits.getByRole("spinbutton").count(), 0);
+
   await newLimit.selectOption("default");
   await practiceLimit.selectOption("default");
   assert.equal(await limits.getByRole("spinbutton").count(), 0);
-  await button("Save limits").click();
-  await page.getByLabel("Topic options: Travel phrases").click();
+  await saveAndReopenLimits("3");
+  assert.equal(await newLimit.inputValue(), "default");
+  assert.equal(await practiceLimit.inputValue(), "default");
+  await limits.getByRole("button", { name: "Cancel" }).click();
+  await topicOptions.click();
   await button("Rename topic").click();
   const longName = "Long".repeat(34);
   await page.getByLabel("Name", { exact: true }).fill(longName);

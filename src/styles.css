@@ -1391,8 +1391,7 @@
 }
 .pf .topic-limit {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-  align-items: end;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-8);
 }
 .pf .quantity-options {

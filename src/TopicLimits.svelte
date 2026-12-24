@@ -22,13 +22,17 @@
     { key: "newPerDay", label: "New words per day" },
     { key: "reviewPerDay", label: "Practice answers per day" },
   ] as const;
-  type DraftLimit = { mode: "default" | "unlimited" | "custom"; value: number | undefined };
+  type DraftLimit = {
+    mode: "default" | "unlimited" | "custom" | "paused";
+    value: number | undefined;
+  };
 
   function draftLimit(limit: TopicLimit | undefined, fallback: number | undefined): DraftLimit {
-    return {
-      mode: limit === undefined ? "default" : limit === "unlimited" ? "unlimited" : "custom",
-      value: typeof limit === "number" ? limit : fallback,
-    };
+    const value = fallback === 0 ? undefined : fallback;
+    if (limit === undefined) return { mode: "default", value };
+    if (limit === "unlimited") return { mode: "unlimited", value };
+    if (limit === 0) return { mode: "paused", value };
+    return { mode: "custom", value: limit };
   }
 
   const draft = $state(
@@ -38,12 +42,17 @@
     })),
   );
   const invalid = $derived(
-    fields.some(({ key }) => draft[key].mode === "custom" && !validLimit(draft[key].value)),
+    fields.some(({ key }) => {
+      const { mode, value } = draft[key];
+      return mode === "custom" && (!validLimit(value) || value === 0);
+    }),
   );
 
   function selected({ mode, value }: DraftLimit): TopicLimit | undefined {
     if (mode === "custom") return value;
-    return mode === "unlimited" ? "unlimited" : undefined;
+    if (mode === "paused") return 0;
+    if (mode === "unlimited") return "unlimited";
+    return undefined;
   }
 
   $effect(() => {
@@ -65,9 +74,10 @@
       <label class="field">
         {label}
         <select bind:value={draft[key].mode} disabled={busy}>
-          <option value="default">Default ({defaults[key] ?? "unlimited"})</option>
+          <option value="default">Default ({defaults[key] ?? "Unlimited"})</option>
           <option value="unlimited">Unlimited</option>
           <option value="custom">Custom</option>
+          <option value="paused">Paused</option>
         </select>
       </label>
       {#if draft[key].mode === "custom"}
@@ -75,7 +85,7 @@
           Daily limit
           <input
             type="number"
-            min="0"
+            min="1"
             max={Number.MAX_SAFE_INTEGER}
             required
             bind:value={draft[key].value}
@@ -86,7 +96,7 @@
       {/if}
     </div>
   {/each}
-  <p class="caption">Use 0 to pause. Practice counts after the first answer.</p>
+  <p class="caption">The first answer counts as a new word. Later answers count as practice.</p>
   <div class="actions dialog-footer">
     <button type="button" disabled={busy} onclick={cancel}>Cancel</button>
     <button class="primary" disabled={busy || invalid}>{busy ? "Saving…" : "Save limits"}</button>
