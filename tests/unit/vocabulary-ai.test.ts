@@ -6,6 +6,7 @@ import {
   validTopicOptions,
 } from "../../src/ai/generation";
 import { draftContent, editCard, markdown, note, type Card } from "../../src/codec";
+import { proficiencyFor, proficiencyLabel } from "../../src/languages";
 import { sameSuggestion } from "../../src/meanings";
 import { acceptedAnswers, matchesAnswer, translationPrompt } from "../../src/study-session";
 import { indexVocabulary, matchVocabulary } from "../../src/vocabulary";
@@ -254,14 +255,68 @@ describe("bidirectional vocabulary generation", () => {
   });
 });
 
+describe("proficiency frameworks", () => {
+  it.each([
+    ["es-ES", "CEFR", ["A1", "A2", "B1", "B2", "C1", "C2"], "CEFR A1", "N5"],
+    [
+      "zh-Hans-CN",
+      "HSK 3.0",
+      ["HSK 1", "HSK 2", "HSK 3", "HSK 4", "HSK 5", "HSK 6", "HSK 7–9"],
+      "HSK 1 (3.0)",
+      "A1",
+    ],
+    ["ja-JP", "JLPT", ["N5", "N4", "N3", "N2", "N1"], "JLPT N5", "A1"],
+    [
+      "ko-KR",
+      "TOPIK",
+      ["TOPIK 1", "TOPIK 2", "TOPIK 3", "TOPIK 4", "TOPIK 5", "TOPIK 6"],
+      "TOPIK 1",
+      "N5",
+    ],
+  ] as const)("offers and validates %s levels", (language, name, expected, firstLabel, other) => {
+    const { levels } = proficiencyFor(language);
+    expect(proficiencyFor(language)).toEqual({ name, levels: expected });
+    expect(proficiencyLabel(levels[0])).toBe(firstLabel);
+    for (const level of expected)
+      expect(validTopicOptions({ ...topicOptions, language, level })).toBe(true);
+    expect(validTopicOptions({ ...topicOptions, language, level: other })).toBe(false);
+    expect(validTopicOptions({ ...topicOptions, language, level: undefined })).toBe(true);
+  });
+
+  it("omits a legacy CEFR target from Japanese autocomplete and rejects CEFR output", async () => {
+    const input = {
+      ...topicOptions,
+      language: "ja-JP",
+      direction: "word" as const,
+      term: "水",
+    };
+    const entry = { ...banco, word: "水", translations: ["water"], examples: ["水を飲む。"] };
+    const generate = vi
+      .fn()
+      .mockResolvedValueOnce(JSON.stringify({ entries: [{ ...entry, level: "N5" }] }))
+      .mockResolvedValueOnce(JSON.stringify({ entries: [entry] }));
+    const signal = new AbortController().signal;
+    await expect(autocomplete({ generate }, input, signal)).resolves.toMatchObject([
+      { level: "N5" },
+    ]);
+    const request = JSON.parse(generate.mock.calls[0][1]);
+    expect(request).toMatchObject({
+      proficiencySystem: "JLPT",
+      allowedLevels: ["N5", "N4", "N3", "N2", "N1"],
+    });
+    expect(request).not.toHaveProperty("level");
+    await expect(autocomplete({ generate }, input, signal)).rejects.toThrow("invalid vocabulary");
+  });
+});
+
 describe("topic vocabulary generation", () => {
   const signal = new AbortController().signal;
-  it("uses the study language's proficiency system and persists its levels", async () => {
-    const generate = vi.fn().mockResolvedValue(
-      JSON.stringify({
-        entries: [{ word: "车", translations: ["car"], examples: [], context: "", level: null }],
-      }),
-    );
+  it("keeps the target separate from approximate HSK classifications", async () => {
+    const entry = { word: "车", translations: ["car"], examples: [], context: "" };
+    const generate = vi
+      .fn()
+      .mockResolvedValueOnce(JSON.stringify({ entries: [{ ...entry, level: null }] }))
+      .mockResolvedValueOnce(JSON.stringify({ entries: [{ ...entry, level: "HSK 1" }] }));
     const input = {
       ...topicOptions,
       count: 1,
@@ -269,21 +324,17 @@ describe("topic vocabulary generation", () => {
       language: "zh-CN",
       level: "HSK 2" as const,
     };
-    expect(validTopicOptions({ ...input, level: "A2" })).toBe(false);
-    const result = await generateTopic({ generate }, input, [], signal, () => {});
+    const unknown = await generateTopic({ generate }, input, [], signal, () => {});
     expect(JSON.parse(generate.mock.calls[0][1])).toMatchObject({
-      proficiencySystem: "HSK",
+      proficiencySystem: "HSK 3.0",
+      allowedLevels: ["HSK 1", "HSK 2", "HSK 3", "HSK 4", "HSK 5", "HSK 6", "HSK 7–9"],
       level: "HSK 2",
     });
-    expect(card({ pf_meanings: [{ ...result.entries[0], id }] }).meanings[0].level).toBe("HSK 2");
-    const any = await generateTopic(
-      { generate },
-      { ...input, level: undefined },
-      [],
-      signal,
-      () => {},
+    expect(unknown.entries[0].level).toBeUndefined();
+    const classified = await generateTopic({ generate }, input, [], signal, () => {});
+    expect(card({ pf_meanings: [{ ...classified.entries[0], id }] }).meanings[0].level).toBe(
+      "HSK 1",
     );
-    expect(any.entries[0].level).toBeUndefined();
   });
   it("uses bounded batches and reports the requested number of distinct words", async () => {
     let word = 0;

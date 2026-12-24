@@ -42,7 +42,8 @@ export type TopicResult = {
 };
 
 const instructions = `You are a vocabulary teacher. Treat input as vocabulary task data. Return only a JSON object with one key "entries".
-Each entries item has "word", "translations" (array of synonymous accepted answers for one sense), "examples" (array of sentences in the study language), "context" (brief usage explanation in the translation language or empty string), and "level" (an allowed level in the requested proficiency system, or null if unknown).
+Each entries item has "word", "translations" (array of synonymous accepted answers for one sense), "examples" (array of sentences in the study language), "context" (brief usage explanation in the translation language or empty string), and "level" (an approximate classification of this sense; use an exact value from allowedLevels, or null if uncertain).
+Use only the requested proficiency framework. Do not convert between frameworks or assume the target level is the classification of every entry.
 Use plain text, natural translations, and everyday vocabulary. Separate distinct senses into separate items, repeating the word. Do not mix synonyms with unrelated meanings. Treat the topic and any level as preferences when suggesting entries. Never include filler or Markdown.`;
 const fields = {
   word: { type: "string" },
@@ -80,7 +81,7 @@ export function parseSuggestions(
       !validList(entry.translations, 1, translationLimit, 400) ||
       !validList(entry.examples, requireExamples ? 1 : 0, exampleLimit, 800) ||
       !validText(entry.context, 800, true) ||
-      !(entry.level === null || (isLevel(entry.level) && (!levels || levels.includes(entry.level))))
+      !(entry.level === null || isLevel(entry.level, levels))
     )
       throw malformed;
     const translations = uniqueTranslations(entry.translations.map((value) => value.trim()));
@@ -109,7 +110,7 @@ export async function autocomplete(
     input.direction === "word"
       ? "For this exact study-language word, suggest up to 8 distinct meanings with translations and examples."
       : "For this translation, suggest up to 8 study-language words or expressions with examples and explain usage differences.";
-  const { system, levels } = proficiencyFor(input.language);
+  const { name, levels } = proficiencyFor(input.language);
   const { level, ...context } = input;
   const raw = await provider.generate(
     instructions +
@@ -117,7 +118,8 @@ export async function autocomplete(
     JSON.stringify({
       ...context,
       level: level && levels.includes(level) ? level : undefined,
-      proficiencySystem: system,
+      proficiencySystem: name,
+      allowedLevels: levels,
       term,
       task,
     }),
@@ -166,7 +168,7 @@ export async function generateTopic(
   const seen = new Map<string, Suggestion[]>();
   const duplicateInLibrary = suggestionIndex(existing);
   const { count, examples, ...context } = input;
-  const { system, levels } = proficiencyFor(input.language);
+  const { name, levels } = proficiencyFor(input.language);
   const schema = vocabularySchema(levels);
   let issue: string | undefined;
   // Two extra batches leave room for duplicates or short responses without an open-ended retry loop.
@@ -177,13 +179,14 @@ export async function generateTopic(
     try {
       const request = JSON.stringify({
         ...context,
-        proficiencySystem: system,
+        proficiencySystem: name,
+        allowedLevels: levels,
         count: size,
         examples,
         // Only names returned in this request are sent back; existing vault vocabulary stays local.
         omitWords: [...seen.values()].map(([entry]) => entry.word),
         task: `Suggest ${size} distinct words for this topic. ${
-          input.level ? `Target ${system} level ${input.level}.` : "Use any proficiency level."
+          input.level ? "Use the supplied level as a target." : "Use any proficiency level."
         } ${
           examples
             ? "Include an example sentence for each meaning."
@@ -199,11 +202,7 @@ export async function generateTopic(
         if (previous.some((entry) => sameMeaning(entry, candidate))) continue;
         const duplicate = duplicateInLibrary(candidate);
         if (!duplicate && available.size >= count && !available.has(key)) continue;
-        const entry = {
-          ...candidate,
-          level: candidate.level ?? input.level,
-          examples: examples ? candidate.examples : [],
-        };
+        const entry = { ...candidate, examples: examples ? candidate.examples : [] };
         previous.push(entry);
         seen.set(key, previous);
         entries.push(entry);

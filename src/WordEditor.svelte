@@ -60,6 +60,7 @@
     })),
   );
   const original = JSON.stringify(draft);
+  const studyLanguage = $derived(topic?.studyLanguage ?? language);
   let reviewTitle = $state<HTMLElement>();
   export function hasChanges() {
     return !!aiReview || JSON.stringify(draft) !== original;
@@ -93,7 +94,7 @@
           direction: fromWord ? "word" : "translation",
           term: fromWord ? draft.front : back,
           meaning: fromWord ? back.trim() || undefined : undefined,
-          language: topic.studyLanguage ?? language,
+          language: studyLanguage,
           translationLanguage,
           topic: topic.name,
           level: topic.level,
@@ -167,7 +168,7 @@
     {#if aiError}<p role="alert">{aiError}</p>{/if}
     <SuggestionReview
       suggestions={aiReview}
-      {language}
+      language={studyLanguage}
       draft
       chooseWord={!draft.front.trim()}
       disabled={busy}
@@ -264,7 +265,7 @@
           {#if draft.meanings.length > 1}<legend>Meaning {index + 1}</legend>{/if}
           <MeaningFields
             editor
-            {language}
+            language={studyLanguage}
             bind:meaning={draft.meanings[index]}
             disabled={busy}
             actions={draft.meanings.length === 1 ? wordActions : undefined}

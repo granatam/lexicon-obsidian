@@ -83,13 +83,15 @@
           <textarea rows="2" maxlength="8000" {disabled} bind:value={meaning.context}></textarea>
         </label>
         <label class="field">
-          {proficiency.system} level
+          Level
           <select {disabled} bind:value={meaning.level}>
             <option value={undefined}>Not specified</option>
             {#if originalLevel && !proficiency.levels.includes(originalLevel)}
-              <option value={originalLevel}>{proficiencyLabel(originalLevel)}</option>
+              <option value={originalLevel}>{proficiencyLabel(originalLevel)} (saved)</option>
             {/if}
-            {#each proficiency.levels as level (level)}<option value={level}>{level}</option>{/each}
+            {#each proficiency.levels as level (level)}<option value={level}>
+                {proficiencyLabel(level)}
+              </option>{/each}
           </select>
         </label>
       </details>

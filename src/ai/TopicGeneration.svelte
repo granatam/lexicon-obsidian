@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { proficiencyFor, type Level } from "../languages";
+  import { proficiencyFor, proficiencyLabel, type Level } from "../languages";
   import type { Suggestion } from "../meanings";
   import { vocabularyRequest } from "./vocabulary-request";
   import type { VocabularyProvider } from "./chatgpt-provider";
@@ -160,11 +160,11 @@
           change={chooseTranslation}
         />
         <label class="field">
-          {proficiency.system} level
+          Level
           <select bind:value={level} disabled={$request}>
             <option value={undefined}>Any level</option>
             {#each proficiency.levels as choice (choice)}<option value={choice}>
-                {choice}
+                {proficiencyLabel(choice)}
               </option>{/each}
           </select>
         </label>

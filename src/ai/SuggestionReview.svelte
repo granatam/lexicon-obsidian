@@ -79,6 +79,7 @@
 </script>
 
 <div class="meaning-fields">
+  <p class="caption">AI-suggested levels are approximate.</p>
   <p role="status">{selected.length} selected</p>
   {#if onRegenerate}
     <div class="actions">

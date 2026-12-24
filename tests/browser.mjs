@@ -1558,7 +1558,8 @@ try {
   assert(await button("Generate 10 words").isDisabled());
   await capture("bulk");
   await translateInto.selectOption("es");
-  await page.getByLabel("CEFR level").selectOption("B1");
+  const level = page.getByRole("combobox", { name: "Level", exact: true });
+  await level.selectOption({ label: "CEFR B1" });
   await button("25").click();
   await page.getByLabel("Additional instructions (optional)").fill("Focus on buses and trains.");
   assert(await page.getByLabel("Include examples").isChecked());
@@ -1853,6 +1854,56 @@ try {
   await openTopic(longName);
   await text(longName + "Phrase");
   await fit();
+
+  const legacyCard = await page.evaluate(async () => {
+    const deck = crypto.randomUUID();
+    const card = crypto.randomUUID();
+    await window.vault.create(
+      `Flashcards/Decks/${deck}.md`,
+      `---\npf_schema: 1\npf_type: deck\nid: ${deck}\nname: Transport\nfront_language: zh-Hans\ncefr_level: A2\n---\n`,
+    );
+    const path = `Flashcards/Cards/${deck}/${card}.md`;
+    await window.vault.create(
+      path,
+      `---\npf_schema: 1\npf_type: flashcard\nid: ${card}\ndeck_id: ${deck}\nkind: basic\nfront: 车\nback: car\ncreated_at: "2026-01-15T12:00:00.000Z"\npf_meanings:\n  - id: ${card}\n    translations: [car]\n    examples: []\n    level: A2\n---\n`,
+    );
+    return path;
+  });
+  await refresh();
+  await openLanguage("Chinese");
+  await openTopic("Transport");
+  const hskOptions = [
+    "HSK 1 (3.0)",
+    "HSK 2 (3.0)",
+    "HSK 3 (3.0)",
+    "HSK 4 (3.0)",
+    "HSK 5 (3.0)",
+    "HSK 6 (3.0)",
+    "HSK 7–9 (3.0)",
+  ];
+  await button("Generate").click();
+  assert.deepEqual(await level.locator("option").allTextContents(), ["Any level", ...hskOptions]);
+  assert.equal(await level.locator("option:checked").innerText(), "Any level");
+  await button("Cancel").click();
+  await button("Edit 车").click();
+  assert.deepEqual(await level.locator("option").allTextContents(), [
+    "Not specified",
+    "CEFR A2 (saved)",
+    ...hskOptions,
+  ]);
+  assert.equal(await level.inputValue(), "A2");
+  await page.getByLabel("Meaning", { exact: true }).fill("vehicle");
+  await button("Save changes").click();
+  await button("Edit 车").click();
+  assert.equal(await level.inputValue(), "A2");
+  assert.match((await markdown(legacyCard))[0].raw, /level: A2/);
+  await level.selectOption({ label: "HSK 1 (3.0)" });
+  await button("Save changes").click();
+  await button("Edit 车").click();
+  assert.equal(await level.inputValue(), "HSK 1");
+  assert.match((await markdown(legacyCard))[0].raw, /level: HSK 1/);
+  await button("Close dialog").click();
+
   assert.deepEqual(errors, []);
   console.log(
     "WebKit: catalog, study, activity, recovery, responsive dialogs, mocked generation and AI import passed",
