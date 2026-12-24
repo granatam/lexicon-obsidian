@@ -1173,6 +1173,16 @@
             {#if topic || overview}
               <div class="actions">
                 {#if overview}
+                  {#if language}
+                    <button
+                      class="quiet import-action"
+                      aria-label="Import words"
+                      {@attach iconTooltip}
+                      onclick={openImport}
+                    >
+                      <Icon name="file-up" /> <span>Import words</span>
+                    </button>
+                  {/if}
                   {@render searchButton()}
                   {#if canDeleteLanguage}
                     <ContextMenu label="Language options">
@@ -1247,11 +1257,6 @@
               </p>
             {/if}
             {@render studySummary(lib, overview, { language }, languageName(language), "Study all")}
-            {#if language}
-              <button class="import-words" onclick={openImport}>
-                <Icon name="file-up" /> Import words
-              </button>
-            {/if}
             <section class="panel-section" aria-label="Topics">
               <div class="toolbar">
                 <h2>Topics <small>{number.format(languageDecks.length)}</small></h2>

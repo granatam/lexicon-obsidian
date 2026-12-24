@@ -717,8 +717,10 @@ try {
   await button("Show less").click();
   await measure("language");
   await home();
+  assert.equal(await button("Import words").count(), 0);
   await measure("home");
   await button("Settings").filter({ visible: true }).click();
+  assert.equal(await button("Import words").count(), 0);
   await measure("settings");
   await openLanguage("Spanish");
   await openTopic("Food & drinks");
@@ -730,23 +732,31 @@ try {
   assert.equal(await button("Add word").getAttribute("data-host-tooltip"), "Add word");
   assert.equal(await button("Import words").count(), 0);
   await openLanguage("Spanish");
-  assert(
-    await button("Import words").evaluate((el) => {
-      const { width } = el.getBoundingClientRect();
-      const summary = el.parentElement.querySelector(".study-summary");
-      return (
-        width === summary.getBoundingClientRect().width &&
-        getComputedStyle(el).borderStyle === "solid"
-      );
-    }),
+  await resizePane(1024);
+  const importAction = button("Import words");
+  assert.deepEqual(
+    await page
+      .locator(".library-header .actions [aria-label]")
+      .evaluateAll((controls) => controls.map((el) => el.getAttribute("aria-label"))),
+    ["Import words", "Search words", "Language options"],
   );
-  await button("Import words").click();
+  const importLabel = importAction.getByText("Import words", { exact: true });
+  assert(await importLabel.isVisible());
+  assert.equal(await importAction.locator("svg").count(), 1);
+  assert.equal(
+    await page.locator(".library button.primary").getAttribute("aria-label"),
+    "Study all: Spanish",
+  );
+  await resizePane(375);
+  assert.equal(await importLabel.isVisible(), false);
+  await touchSize(importAction);
+  await importAction.click();
   await heading("Import words");
   await text(
     "ChatGPT sign-in needs a desktop loopback listener. AI is unavailable on Obsidian mobile.",
   );
   await button("Close dialog").click();
-  assert(await button("Import words").evaluate((el) => el === document.activeElement));
+  assert(await importAction.evaluate((el) => el === document.activeElement));
   assert.equal(await page.locator(".topic-link").count(), 5);
   await button("Search words").click();
   const searchDialog = page.getByRole("dialog", { name: "Search vocabulary" });
