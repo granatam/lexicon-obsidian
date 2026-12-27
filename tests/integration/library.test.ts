@@ -1,5 +1,11 @@
 import { it, expect, beforeEach, afterEach, vi } from "vitest";
-import { StudyQueues, studyItems, languageDeletion, type Store } from "../../src/library";
+import {
+  StudyQueues,
+  studyItems,
+  studyProgress,
+  languageDeletion,
+  type Store,
+} from "../../src/library";
 import { LibraryService } from "../../src/library-service";
 import { Problem, eventNote, type Review } from "../../src/codec";
 import type { ConfirmedCard } from "../../src/import";
@@ -17,9 +23,9 @@ import {
 } from "../../src/study-session";
 import {
   indexVocabulary,
-  matchVocabulary,
+  filterVocabulary,
   sortVocabulary,
-  type VocabularyFilters,
+  type VocabularyStatus,
 } from "../../src/vocabulary";
 
 beforeEach(() => {
@@ -225,12 +231,11 @@ it("filters by actual review eligibility and coverage without changing study ord
   const due = new Set(
     new StudyQueues(lib, service.now()).get({ deckId: deck }).due.map(({ card }) => card.id),
   );
-  const filter = (status: VocabularyFilters["status"], topic = "") =>
-    matchVocabulary(rows, "", { status, topic }, "es", due).map((row) => row.front);
+  const filter = (status: VocabularyStatus) =>
+    filterVocabulary(rows, status, due).map((row) => row.front);
   expect(filter("New")).toEqual(["agua"]);
   expect(filter("Introduced")).toEqual(["¿Qué? ñ"]);
   expect(filter("To practice")).toEqual(filter("Introduced"));
-  expect(filter("To practice", other)).toEqual([]);
   expect(sortVocabulary(rows, "Recently added", new Intl.Collator("es"))[0].front).toBe("agua");
   expect(filter("All")).toEqual(["¿Qué? ñ", "agua"]);
 });
@@ -953,6 +958,8 @@ it("loads old settings and history unchanged when a deck overrides or clears its
   expect(previous.fresh).toHaveLength(19);
   expect(previous.due[0].state).toMatchObject({ reps: 1, dueAt: new Date(service.now()) });
   expect(lib.study.get(deck)?.reviewedToday).toBe(1);
+  expect(studyProgress(lib.items, service.now() - 1)).toEqual({ introduced: 1, notDue: 1 });
+  expect(studyProgress(lib.items, service.now())).toEqual({ introduced: 1, notDue: 0 });
 
   const original = lib.decks[0];
   data.set(original.path, original.raw + "Deck notes\n");
@@ -962,6 +969,7 @@ it("loads old settings and history unchanged when a deck overrides or clears its
   await service.setDeckLimits(edited, { newPerDay: 0, reviewPerDay: 0 });
   const limited = await scan(service);
   expect(new StudyQueues(limited, service.now()).get({ deckId: deck }).all).toEqual([]);
+  expect(studyProgress(limited.items, service.now())).toEqual({ introduced: 1, notDue: 0 });
   expect(limited.study.get(deck)?.reviewedToday).toBe(1);
   expect(limited.items.find((i) => i.card.id === item.card.id)).toEqual(previous.due[0]);
   await service.setDeckLimits(limited.decks[0], {});

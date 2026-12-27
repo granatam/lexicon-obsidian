@@ -21,6 +21,7 @@
       | "sparkles"
       | "file-upload"
       | "sort"
+      | "play"
       | "flame";
   } = $props();
 </script>
@@ -51,6 +52,8 @@
     <path d="M9 4 4 9l5 5M4 9h10a5 5 0 0 1 0 10h-2" />
   {:else if name === "chevron"}
     <path d="m9 6 6 6-6 6" />
+  {:else if name === "play"}
+    <path d="m8 5 11 7-11 7z" />
   {:else if name === "flame"}
     <path
       d="M12 22c-4 0-7-3-7-7 0-4 3-7 5-10 .2 3 2 4 2 4 2-2 3-5 3-7 5 6 6 10 4 15-1 3-4 5-7 5z"

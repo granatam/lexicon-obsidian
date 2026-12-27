@@ -18,6 +18,7 @@
 
 <script lang="ts">
   import { mount, onMount, tick, unmount, type Snippet } from "svelte";
+  import { Platform } from "obsidian";
   import DialogContent from "./DialogContent.svelte";
 
   let {
@@ -26,6 +27,7 @@
     dismiss,
     restoreFocus,
     fallbackFocus,
+    variant,
     children,
   }: {
     app: App;
@@ -33,13 +35,14 @@
     dismiss: () => void;
     restoreFocus?: HTMLElement | null;
     fallbackFocus?: () => HTMLElement | null | undefined;
+    variant?: "search";
     children: Snippet;
   } = $props();
   const titleId = $props.id();
   let opened = $state.raw<Modal>();
 
   $effect(() => {
-    if (!opened || !title) return;
+    if (!opened || !title || variant === "search") return;
     const modal = opened;
     void tick().then(() => {
       const preferred = modal.contentEl.querySelector<HTMLElement>("[data-dialog-focus]");
@@ -54,6 +57,10 @@
     const trigger = active?.closest("details")?.querySelector("summary") ?? active;
     const modal = new LexiconModal(app, () => dismiss());
     modal.containerEl.classList.add("lexicon-dialog");
+    if (variant === "search") {
+      modal.containerEl.classList.add("lexicon-search");
+      if (Platform.isPhone) modal.containerEl.classList.add("lexicon-search-fullscreen");
+    }
     modal.modalEl.setAttribute("role", "dialog");
     modal.modalEl.setAttribute("aria-modal", "true");
     modal.modalEl.setAttribute("aria-labelledby", titleId);
@@ -102,6 +109,11 @@
       });
     };
     modal.open();
+    // Keep search focus in the opening tap so iOS can show the keyboard.
+    if (variant === "search")
+      modal.contentEl.querySelector<HTMLElement>("[data-dialog-focus]")?.focus({
+        preventScroll: true,
+      });
     opened = modal;
     return () => {
       void unmount(content);

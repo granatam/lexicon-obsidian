@@ -144,6 +144,9 @@ try {
         this.titleEl = this.modalEl.querySelector(".modal-title");
         this.contentEl = this.modalEl.querySelector(".modal-content");
         this.modalEl.querySelector(".modal-header-button").onclick = () => this.close();
+        this.containerEl.onclick = (event) => {
+          if (event.target === this.containerEl) this.close();
+        };
         this.containerEl.oncancel = (event) => {
           event.preventDefault();
           this.close();
@@ -286,6 +289,9 @@ try {
             TFolder,
             Modal,
             Platform: {
+              get isPhone() {
+                return !!window.mockPhone;
+              },
               get isDesktopApp() {
                 return !!window.mockAI;
               },
@@ -305,6 +311,17 @@ try {
 
   const host = page.locator("#host");
   const button = (name) => page.getByRole("button", { name, exact: true });
+  const studySummary = page.getByRole("region", { name: "Study summary" });
+  async function checkStudySummary(practice, fresh, progress, description) {
+    assert.deepEqual(await studySummary.locator("dt").allTextContents(), [
+      "To practice",
+      "New words",
+    ]);
+    assert.deepEqual(await studySummary.locator("dd").allTextContents(), [practice, fresh]);
+    assert.equal(await studySummary.getByRole("progressbar").getAttribute("value"), progress);
+    await studySummary.getByText(description, { exact: true }).waitFor();
+    assert.equal(await studySummary.getByRole("button").locator("svg").count(), 1);
+  }
   const heading = (name) => page.getByRole("heading", { name, exact: true }).waitFor();
   const text = (value) => page.getByText(value, { exact: true }).waitFor();
   const home = () => button("Lexicon — Home").filter({ visible: true }).click();
@@ -391,7 +408,7 @@ try {
   };
   const capture = async (name) => {
     if (process.env.SHOTS)
-      await page.screenshot({ path: `dist/screenshots/${process.env.SHOTS}-${name}.png` });
+      await page.screenshot({ path: `docs/design/ui-refinement/${process.env.SHOTS}-${name}.png` });
   };
   async function measure(name) {
     const bounds = () =>
@@ -451,11 +468,6 @@ try {
     });
   const refresh = () => host.evaluate((el) => el.dispatchEvent(new CustomEvent("pf-refresh")));
   const openTopic = (name) => page.locator(".topic-link").filter({ hasText: name }).click();
-  const wordsToggle = () => page.getByRole("button", { name: /^Words [\d,]+$/ });
-  async function expandWords() {
-    if ((await wordsToggle().getAttribute("aria-expanded")) === "false")
-      await wordsToggle().click();
-  }
   async function addTopic(name) {
     await button("Add topic").click();
     await page.getByLabel("Topic name").fill(name);
@@ -470,7 +482,6 @@ try {
     for (const [label, value] of Object.entries(details))
       await page.getByLabel(label, { exact: true }).fill(value);
     await button("Add word").click();
-    await expandWords();
     await text(word);
   }
   async function start(name) {
@@ -589,7 +600,7 @@ try {
 
   await openLanguage("English");
   await addTopic("Greetings");
-  assert.equal(await wordsToggle().getAttribute("aria-expanded"), "false");
+  await text("No words in this topic yet.");
   assert.equal(await page.getByRole("searchbox", { name: "Search vocabulary" }).count(), 0);
   await addWord("window", "an opening in a wall");
   await openLanguage("Spanish");
@@ -645,10 +656,11 @@ try {
   await measure("settings");
   await openLanguage("Spanish");
   await openTopic("Food & drinks");
+  await checkStudySummary("0", "2", "0", "No introduced words yet");
   await measure("topic");
-  assert.equal((await page.locator(".topic-vocabulary").boundingBox()).height, 0);
-  assert.equal(await button("Filter").count(), 0);
-  assert.equal(await button("Sort").count(), 0);
+  assert.equal(await page.locator(".topic-vocabulary .word-row").count(), 2);
+  assert.equal(await button("Filter").count(), 1);
+  assert.equal(await button("Sort").count(), 1);
   assert.equal(await button("Add word").getAttribute("data-host-tooltip"), "Add word");
   await button("Import words").click();
   await heading("Import with AI");
@@ -657,13 +669,15 @@ try {
   );
   await button("Close dialog").click();
   assert(await button("Import words").evaluate((el) => el === document.activeElement));
-  await checkListMotion(wordsToggle(), ".topic-vocabulary");
   await openLanguage("Spanish");
   assert.equal(await page.locator(".topic-link").count(), 5);
   await button("Search words").click();
+  const searchDialog = page.getByRole("dialog", { name: "Search vocabulary" });
   const scopedSearch = page.getByRole("searchbox", { name: "Search words in Spanish" });
   assert(await scopedSearch.evaluate((el) => el === document.activeElement));
-  assert.equal(await page.locator(".practice-hero, .activity, .topic-link").count(), 0);
+  assert.equal(await host.locator(".topic-link").count(), 5);
+  assert.equal(await searchDialog.getByRole("button", { name: /Filter|Sort/ }).count(), 0);
+  assert.equal(await searchDialog.evaluate((el) => el.getBoundingClientRect().x), 384);
   await text("2 cards");
   await scopedSearch.fill("opening");
   await text("No matching words.");
@@ -672,14 +686,16 @@ try {
   await text("2 cards");
   await scopedSearch.press("Escape");
   assert.equal(await scopedSearch.count(), 0);
+  assert(await button("Search words").evaluate((el) => el === document.activeElement));
+  await page.setViewportSize({ width: 820, height: 900 });
+  await button("Search words").click();
+  assert.equal((await searchDialog.boundingBox()).x, 74);
+  assert.equal((await searchDialog.boundingBox()).y, 162);
+  await page.mouse.click(10, 10);
+  await searchDialog.waitFor({ state: "detached" });
+  await page.setViewportSize({ width: 1440, height: 800 });
   await button("Search words").click();
   await scopedSearch.fill("CAFE\u0301 CON LECHE");
-  await button("Filter").click();
-  const topicFilter = page.getByRole("combobox", { name: "Topic" });
-  await topicFilter.selectOption({ label: "Animals" });
-  await text("No matching words.");
-  await button("Reset").click();
-  await button("Done").click();
   await text("1 card");
   await capture("search");
   await fit();
@@ -724,7 +740,7 @@ try {
       const rects = [
         ".topic-back",
         ".library-header .toolbar",
-        ".practice-hero",
+        ".study-summary",
         ".topic-word-actions",
         ".words-toolbar",
         ".dictionary-list",
@@ -737,6 +753,17 @@ try {
     const importWords = await button("Import words").boundingBox();
     assert.equal(generate.y, importWords.y);
     assert.equal(generate.width, importWords.width);
+    const toolbarButtons = await page.locator(".words-toolbar .actions button").evaluateAll((els) =>
+      els.map((el) => ({
+        label: el.getAttribute("aria-label"),
+        top: el.getBoundingClientRect().top,
+      })),
+    );
+    assert.deepEqual(
+      toolbarButtons.map(({ label }) => label),
+      ["Search words", "Filter", "Sort", "Add word"],
+    );
+    assert.equal(new Set(toolbarButtons.map(({ top }) => top)).size, 1);
     await fit();
   }
   await resizePane(390);
@@ -754,7 +781,6 @@ try {
   assert(await button("Sort").evaluate((el) => el === document.activeElement));
   await button("Filter").click();
   assert.equal(await listTop(), y);
-  assert.equal(await topicFilter.count(), 0);
   const statusFilter = page.getByRole("combobox", { name: "Status" });
   await statusFilter.selectOption("To practice");
   await text("No matching words.");
@@ -763,13 +789,21 @@ try {
   await capture("filter");
   await button("Done").click();
   assert.equal(await button("Filter (1)").getAttribute("data-host-tooltip"), "Filter (1)");
+  await button("Filter (1)").click();
+  await statusFilter.selectOption("To practice");
+  await button("Done").click();
+  assert.equal(await host.locator(".topic-vocabulary .word-row").count(), 0);
+  await page.evaluate(() => (window.mockPhone = true));
+  await page.setViewportSize({ width: 390, height: 740 });
   await button("Search words").click();
   const topicSearch = page.getByRole("searchbox", { name: "Search words in Food & drinks" });
+  assert.deepEqual(await searchDialog.boundingBox(), { x: 0, y: 0, width: 390, height: 740 });
   await topicSearch.fill("queso");
   await text("1 card");
-  await button("Clear filters").click();
-  await text("1 card");
-  await button("Cancel").click();
+  await button("Close dialog").click();
+  await page.evaluate(() => (window.mockPhone = false));
+  await page.setViewportSize({ width: 1440, height: 800 });
+  assert.equal(await host.locator(".topic-vocabulary .word-row").count(), 0);
   await button("Clear filters").click();
   await text("el café");
   await resizePane(375);
@@ -859,11 +893,12 @@ try {
   await capture("summary");
   await button("Done").click();
   await heading("Food & drinks");
-  assert.equal(await wordsToggle().getAttribute("aria-expanded"), "true");
+  await checkStudySummary("0", "0", "1", "2 of 2 introduced words not due");
+  assert(await button("Study topic: Food & drinks").isDisabled());
   await openLanguage("Spanish");
+  await checkStudySummary("0", "0", "1", "2 of 2 introduced words not due");
   await openTopic("Food & drinks");
   await heading("Food & drinks");
-  await expandWords();
   const card = (await markdown("Flashcards/Cards/")).find(({ raw }) =>
     raw.includes("Café con leche"),
   );
@@ -1006,7 +1041,6 @@ try {
   await reload();
   await openLanguage("French");
   await openTopic("Phrases");
-  await expandWords();
   assert.equal(await page.locator(".dictionary-list li").count(), 2);
 
   // Obsidian pane width can change independently of the desktop window.
@@ -1129,7 +1163,6 @@ try {
   });
   await refresh();
   await text("2,003");
-  await expandWords();
   const words = page.getByRole("list", { name: "Words" });
   assert.equal(await words.getByRole("listitem").count(), 50);
   await page.locator(".library").evaluate((el) => (el.scrollTop = 175));
@@ -1142,24 +1175,31 @@ try {
   await resizePane(390);
   const scroll = await page.locator(".library").evaluate((el) => (el.scrollTop = 90));
   await button("Search words").evaluate((el) => el.click());
+  const results = searchDialog.getByRole("region", { name: "Search results" });
+  assert(await results.evaluate((el) => (el.scrollTop = 100) > 0 && el.scrollTop === 100));
+  assert.equal(await page.locator(".library").evaluate((el) => el.scrollTop), scroll);
   await topicSearch.fill("morning");
+  assert.equal(await results.evaluate((el) => el.scrollTop), 0);
   await text("No matching words.");
   await topicSearch.press("Escape");
   assert.equal(await page.locator(".library").evaluate((el) => el.scrollTop), scroll);
   await button("Search words").click();
   await topicSearch.fill("CAFE\u0301 HELADO");
   await text("1 card");
-  assert.equal(await wordsToggle().count(), 0);
   assert.equal(await topicSearch.inputValue(), "CAFE\u0301 HELADO");
-  await words.locator(".word-row").click();
-  await words.locator(".word-details strong").getByText("café helado", { exact: true }).waitFor();
+  const searchWords = searchDialog.getByRole("list", { name: "Words" });
+  await searchWords.locator(".word-row").click();
+  await searchWords
+    .locator(".word-details strong")
+    .getByText("café helado", { exact: true })
+    .waitFor();
   await text("An iced coffee, please.");
-  assert.equal(await words.locator("img").count(), 0);
+  assert.equal(await searchWords.locator("img").count(), 0);
   await button("Edit Café helado ☕").click();
   await page.getByLabel("Meaning", { exact: true }).fill("cold coffee");
   await button("Save changes").click();
   await text("cold coffee");
-  await button("Cancel").click();
+  await searchDialog.getByRole("button", { name: "Close dialog" }).click();
   const [{ raw }] = await markdown(legacy);
   assert.match(raw, /Unknown field 🌱/);
   assert.match(raw, /morning ☀️/);
@@ -1249,7 +1289,6 @@ try {
   await button("Cancel").click();
   await heading("English");
   await openTopic("Greetings");
-  await expandWords();
   await text("window");
   await openLanguage("English");
   await page.getByLabel("Language options").click();
@@ -1293,7 +1332,6 @@ try {
     .getByLabel("Meaning", { exact: true })
     .fill("truck cabin");
   await button("Add word").click();
-  await expandWords();
   await page.getByRole("button", { name: "cab taxi, taxicab · truck cabin" }).click();
   await capture("meanings");
   await text("truck cabin");
@@ -1318,7 +1356,7 @@ try {
   await resizePane(390);
   await openLanguage("English");
   await openTopic("Travel phrases");
-  assert.equal(await wordsToggle().getAttribute("aria-expanded"), "false");
+  await button("Edit cab").waitFor();
   await button("Generate words").click();
   await heading("Generate topic vocabulary");
   await capture("bulk");
@@ -1336,12 +1374,7 @@ try {
   await button("Select all").click();
   await text("25 selected");
   await button("Cancel preview").click();
-  assert.equal(
-    await wordsToggle()
-      .innerText()
-      .then((value) => value.replace(/\s+/g, " ").trim()),
-    "Words 1",
-  );
+  await heading("Words 1");
   assert.equal(
     (await markdown("Flashcards/Cards/")).filter(({ raw }) => raw.includes("travel term")).length,
     0,
@@ -1359,8 +1392,6 @@ try {
   await firstSuggestion.getByLabel("Word", { exact: true }).fill("single ticket");
   await button("Add selected").click();
   await text("1 added, 0 updated, 0 duplicates skipped.");
-  assert.equal(await wordsToggle().getAttribute("aria-expanded"), "false");
-  await expandWords();
   await text("single ticket");
   assert.equal(await page.getByText("travel term 2", { exact: true }).count(), 0);
   const [firstRequest] = await page.evaluate(() => window.generatedRequests);
@@ -1408,7 +1439,6 @@ try {
   await button("Save changes").click();
   await button("Edit train").waitFor();
   const beforeImport = await markdown("Flashcards/Cards/");
-  await wordsToggle().click();
   await button("Import words").click();
   await heading("Import with AI");
   assert.equal(await page.getByLabel("Target language").inputValue(), "en");
@@ -1520,7 +1550,6 @@ try {
   await heading("Legacy".repeat(22));
   await fit();
   await openTopic(longName);
-  await expandWords();
   await text(longName + "Phrase");
   await fit();
   assert.deepEqual(errors, []);

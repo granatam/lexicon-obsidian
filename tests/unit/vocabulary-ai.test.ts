@@ -8,7 +8,7 @@ import {
 import { draftContent, editCard, markdown, note, type Card } from "../../src/codec";
 import { sameSuggestion } from "../../src/meanings";
 import { acceptedAnswers, matchesAnswer, translationPrompt } from "../../src/study-session";
-import { emptyFilters, indexVocabulary, matchVocabulary } from "../../src/vocabulary";
+import { indexVocabulary, matchVocabulary } from "../../src/vocabulary";
 
 const id = "00000000-0000-4000-8000-000000000001";
 const second = "00000000-0000-4000-8000-000000000002";
@@ -62,7 +62,7 @@ describe("vocabulary search", () => {
       cards.map((card) => ({ card, reviews: [] })),
       locale,
     );
-    return matchVocabulary(rows, query, emptyFilters, locale, new Set());
+    return matchVocabulary(rows, query, locale);
   };
   it("ranks exact and prefix matches across senses ahead of substrings", () => {
     const cards = [

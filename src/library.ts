@@ -110,6 +110,18 @@ export function studyItems(summary: StudyQueue, mode: StudyMode) {
   return mode === "scheduled" ? summary.due : mode === "new" ? summary.fresh : summary.all;
 }
 
+// Progress includes due words even when today's review allowance excludes them.
+export function studyProgress(items: readonly Item[], at: number) {
+  let introduced = 0;
+  let notDue = 0;
+  for (const { state } of items) {
+    if (!state) continue;
+    introduced++;
+    if (+state.dueAt > at) notDue++;
+  }
+  return { introduced, notDue };
+}
+
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 function studyOrder(a: Item, b: Item) {
   if (!!a.state !== !!b.state) return a.state ? -1 : 1;

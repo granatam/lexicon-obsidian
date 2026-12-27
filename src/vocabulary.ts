@@ -6,12 +6,7 @@ export const vocabularySorts = ["Default", "Alphabetical", "Recently added"] as 
 export type VocabularySort = (typeof vocabularySorts)[number];
 export const vocabularyStatuses = ["All", "New", "To practice", "Introduced"] as const;
 
-export type VocabularyFilters = {
-  status: (typeof vocabularyStatuses)[number];
-  topic: string;
-};
-
-export const emptyFilters: VocabularyFilters = { status: "All", topic: "" };
+export type VocabularyStatus = (typeof vocabularyStatuses)[number];
 
 const normalize = (value: string, locale: string) =>
   value.trim().replace(/\s+/g, " ").normalize("NFC").toLocaleLowerCase(locale);
@@ -27,30 +22,31 @@ export function indexVocabulary(items: readonly Item[], locale: string) {
   });
 }
 
-type VocabularyRow = ReturnType<typeof indexVocabulary>[number];
+export type VocabularyRow = ReturnType<typeof indexVocabulary>[number];
 
-export function matchVocabulary(
+export function filterVocabulary(
   rows: readonly VocabularyRow[],
-  query: string,
-  filters: VocabularyFilters,
-  locale: string,
+  status: VocabularyStatus,
   due: ReadonlySet<string>,
 ) {
+  return status === "All"
+    ? rows
+    : rows.filter(
+        ({ item }) =>
+          (status === "New" && !item.state) ||
+          (status === "Introduced" && !!item.state) ||
+          (status === "To practice" && due.has(item.card.id)),
+      );
+}
+
+export function matchVocabulary(rows: readonly VocabularyRow[], query: string, locale: string) {
   const term = normalize(query, locale);
-  const filtered = rows.filter(
-    ({ item }) =>
-      (!filters.topic || item.card.deck === filters.topic) &&
-      (filters.status === "All" ||
-        (filters.status === "New" && !item.state) ||
-        (filters.status === "Introduced" && !!item.state) ||
-        (filters.status === "To practice" && due.has(item.card.id))),
-  );
-  if (!term) return filtered;
+  if (!term) return rows;
   // Keep the selected order within each relevance group, with one result per card.
   const exact: VocabularyRow[] = [],
     prefix: VocabularyRow[] = [],
     partial: VocabularyRow[] = [];
-  for (const row of filtered) {
+  for (const row of rows) {
     if (row.search.includes(term)) exact.push(row);
     else if (row.search.some((text) => text.startsWith(term))) prefix.push(row);
     else if (row.search.some((text) => text.includes(term))) partial.push(row);
