@@ -1,6 +1,13 @@
 # Lexicon for Obsidian
 
-Lexicon is an Obsidian plugin for learning vocabulary with flashcards. Organize words by language and topic, then study offline with [FSRS](https://github.com/open-spaced-repetition) spaced repetition. Cards and review history are stored as Markdown in your vault’s `Flashcards/` folder.
+Lexicon is an Obsidian plugin for learning vocabulary with flashcards.
+
+## Features
+
+- Organize vocabulary by language and topic.
+- Study offline with [FSRS](https://github.com/open-spaced-repetition) spaced repetition. Reveal answers or type them during review.
+- Store cards and review history as Markdown in your vault’s `Flashcards/` folder.
+- On desktop, optionally connect ChatGPT in Lexicon’s settings to generate vocabulary or import it from JPG, PNG, PDF, or TXT files. AI import sends source content to ChatGPT.
 
 ## Install
 
@@ -17,9 +24,7 @@ Copy the `dist/personal-flashcards/` folder into your vault’s `.obsidian/plugi
 
 1. Run **Open Lexicon** from the command palette.
 2. Add a language, create a topic, and add your first word.
-3. Select **Study** to review your cards by revealing answers or typing them.
-
-On desktop, you can optionally connect ChatGPT in Lexicon’s settings to generate vocabulary or import it from JPG, PNG, PDF, or TXT files. AI import sends source content to ChatGPT.
+3. Select **Study** to review your cards.
 
 ## Development
 
