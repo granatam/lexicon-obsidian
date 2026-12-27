@@ -91,23 +91,24 @@ it("reuses existing topics and suggests a new topic even for an empty list", asy
     .mockResolvedValue(
       response(
         { ...banco, topicIndex: 1, newTopic: "" },
-        { ...missing, topicIndex: -1, newTopic: "Familia" },
+        { ...missing, topicIndex: -1, newTopic: "Family" },
       ),
     );
   expect(await extractVocabulary({ generate }, { ...options, topicNames }, source, signal)).toEqual(
     [
       { ...banco, page: 2, topic: 1 },
-      { ...missing, page: 2, topic: "Familia" },
+      { ...missing, page: 2, topic: "Family" },
     ],
   );
   const [instructions, input, , schema] = generate.mock.calls[0];
   expect(instructions).not.toContain(topicNames[1]);
-  expect(JSON.parse(input).topicNames).toEqual(topicNames);
+  expect(instructions).toContain("newTopic name in translationLanguage");
+  expect(JSON.parse(input)).toMatchObject({ ...options, topicNames });
   expect(schema.properties.cards.items.required).toContain("topicIndex");
-  generate.mockResolvedValue(response({ ...missing, topicIndex: -1, newTopic: "Familia" }));
+  generate.mockResolvedValue(response({ ...missing, topicIndex: -1, newTopic: "Family" }));
   await expect(
     extractVocabulary({ generate }, { ...options, topicNames: [] }, source, signal),
-  ).resolves.toMatchObject([{ ...missing, topic: "Familia" }]);
+  ).resolves.toMatchObject([{ ...missing, topic: "Family" }]);
   expect(JSON.parse(generate.mock.calls[1][1]).topicNames).toEqual([]);
   generate.mockResolvedValue(response({ ...banco, topicIndex: 2, newTopic: "" }));
   await expect(
