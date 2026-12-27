@@ -618,6 +618,11 @@ try {
   // Home opens the picker even at widths where the sidebar is hidden.
   await touchSize(homeAddLanguage);
   await page.setViewportSize({ width: 320, height: 360 });
+  await homeAddLanguage.scrollIntoViewIfNeeded();
+  // Let WebKit apply the viewport resize and scroll before sending pointer input.
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
   await homeAddLanguage.click();
   const languageDialog = page.getByRole("dialog", { name: "Add language", exact: true });
   const languageSearch = languageDialog.getByRole("searchbox", { name: "Search languages" });
