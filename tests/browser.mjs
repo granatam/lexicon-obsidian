@@ -239,17 +239,23 @@ try {
                     const input = JSON.parse(Array.isArray(content) ? content[0].text : content);
                     if ("suggestMissing" in input) {
                       (window.importRequests ??= []).push(input);
-                      const card = (word, answer, uncertain = false, generated = false) => ({
+                      const card = (word, answer, uncertain = false, translatedFrom = []) => ({
                         word,
                         uncertain,
                         ...(input.topicNames
                           ? {
                               topicIndex:
-                                word === "stop 5" ? -1 : input.topicNames.indexOf("Travel phrases"),
+                                word === "fare" ? -1 : input.topicNames.indexOf("Travel phrases"),
+                              newTopic: word === "fare" ? "Transport costs" : "",
                             }
                           : {}),
                         meanings: [
-                          { translations: answer ? [answer] : [], examples: [], generated },
+                          {
+                            translations: answer ? [answer] : [],
+                            examples: [],
+                            generated: translatedFrom.length > 0,
+                            translatedFrom,
+                          },
                         ],
                       });
                       const cards = [
@@ -257,7 +263,7 @@ try {
                         card("fare", "tarifa"),
                         card("fare", "tarifa"),
                         card("platform", "andén", true),
-                        card("return", "vuelta", false, input.suggestMissing),
+                        card("return", "vuelta", false, ["retour"]),
                         card("lost", ""),
                         ...Array.from({ length: 6 }, (_, index) => card(`stop ${index}`, "parada")),
                       ];
@@ -1916,6 +1922,7 @@ try {
   await addTopic("Travel references");
   await openLanguage("English");
   const beforeImport = await markdown("Flashcards/Cards/");
+  const topicsBeforeImport = await markdown("Flashcards/Decks/");
   await button("Import words").click();
   const importDialog = page.getByRole("dialog", { name: "Import words" });
   assert.match(await importDialog.locator(".import-language").innerText(), /🇬🇧\s+English/);
@@ -1954,7 +1961,7 @@ try {
     name: "notes.txt",
     mimeType: "text/plain",
     buffer: Buffer.from(
-      "cab taxi\nfare tarifa\nplatform andén\nreturn\nlost\nstop 0 stop 1 stop 2 stop 3 stop 4 stop 5 parada",
+      "cab taxi\nfare tarifa\nplatform andén\nreturn retour\nlost\nstop 0 stop 1 stop 2 stop 3 stop 4 stop 5 parada",
     ),
   };
   const pickFile = dropZone.getByRole("button", { name: "Choose a file or drop it here" });
@@ -1981,7 +1988,6 @@ try {
   });
   assert.match(await importDialog.getByRole("alert").innerText(), /Choose a JPEG, PNG, PDF or TXT/);
   assert(await dropZone.getByText(notesFile.name, { exact: true }).isVisible());
-  await page.getByLabel("Fill in missing translations").check();
   await narrowDialog("import-source");
   await page.evaluate(() => {
     window.pauseAI = new Promise((resolve) => (window.releaseAI = resolve));
@@ -1995,24 +2001,27 @@ try {
   const automaticRequest = await page.evaluate(() => window.importRequests.at(-1));
   assert.equal(automaticRequest.language, "en");
   assert.equal(automaticRequest.translationLanguage, "es");
-  assert.equal(automaticRequest.suggestMissing, true);
+  assert.equal(automaticRequest.suggestMissing, false);
   assert.deepEqual(automaticRequest.topicNames.sort(), ["Travel phrases", "Travel references"]);
   await text("12 extracted · 7 selected");
   await text("Possible duplicate · In vocabulary");
   await text("Uncertain recognition");
   await text("AI-generated translation");
+  await text("vuelta");
   await button("Select all").click();
   await text("12 extracted · 9 selected");
   await button("Deselect all").click();
   await button("Next").click();
   await page.getByRole("checkbox", { name: "stop 5" }).check();
+  await importDialog.getByLabel("Destination topic").last().selectOption("");
   assert(await button("Import 1 selected").isDisabled());
   await page.getByLabel("Set topic for unassigned cards").selectOption({ label: "Travel phrases" });
   await button("Previous").click();
   const importedFare = page.locator(".ai-import li").filter({ hasText: "fare" }).first();
   const fareTopic = importedFare.getByLabel("Destination topic");
-  assert.equal(await fareTopic.locator("option:checked").innerText(), "Travel phrases");
+  assert.equal(await fareTopic.locator("option:checked").innerText(), "New topic: Transport costs");
   await fareTopic.selectOption({ label: "Travel references" });
+  await fareTopic.selectOption({ label: "New topic: Transport costs" });
   await importedFare.getByRole("checkbox").check();
   await importedFare.getByRole("button", { name: "Edit card" }).click();
   await importedFare.getByLabel("Word or phrase").fill("edited fare");
@@ -2022,6 +2031,7 @@ try {
   await importedFare.getByLabel("Translation", { exact: true }).last().fill("tarifa");
   await narrowDialog("import-review");
   assert.deepEqual(await markdown("Flashcards/Cards/"), beforeImport);
+  assert.deepEqual(await markdown("Flashcards/Decks/"), topicsBeforeImport);
   await page.evaluate(() => (window.failImport = true));
   await button("Import 2 selected").click();
   await text("1 imported · 10 skipped · 1 failed");
@@ -2029,12 +2039,12 @@ try {
   assert.equal(await page.getByLabel("Word or phrase").inputValue(), "edited fare");
   assert.equal(
     await page.getByLabel("Destination topic").locator("option:checked").innerText(),
-    "Travel references",
+    "Transport costs",
   );
   await button("Import 1 selected").click();
   await text("2 imported · 10 skipped · 0 failed");
   await button("Open Travel phrases").waitFor();
-  await button("Open Travel references").click();
+  await button("Open Transport costs").click();
   await button("Edit edited fare").waitFor();
   const afterImport = await markdown("Flashcards/Cards/");
   assert.equal(afterImport.length, beforeImport.length + 2);

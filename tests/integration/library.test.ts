@@ -189,6 +189,38 @@ it("continues after bad cards and write failures, verifies late success and safe
   expect((await scan(service)).cards).toHaveLength(7);
 });
 
+it("creates proposed topics only for eligible cards and reuses them on retry", async () => {
+  const { service, store, deck } = await setup();
+  const proposed = (newTopic: string, word: string, translation: string): ConfirmedCard => ({
+    newTopic,
+    word,
+    reviewedOverlap: false,
+    meanings: [{ translations: [translation], examples: [] }],
+  });
+  const existing = proposed("ESPAÑOL", "tren", "train");
+  const first = proposed("Café", "café", "coffee");
+  const second = proposed("CAFE\u0301", "té", "tea");
+  const duplicate = proposed("Unused", "tren", "train");
+  const create = store.create;
+  store.create = async (path, raw) => {
+    if (path.includes("/Cards/") && raw.includes("front: té")) throw Error("not written");
+    await create(path, raw);
+  };
+  const result = await service.importCards("es", [existing, first, second, duplicate]);
+  const newDeck = required((await scan(service)).decks.find(({ name }) => name === "Café"));
+  expect(result).toMatchObject({
+    added: 2,
+    addedTopics: [deck, newDeck.id],
+    skipped: 1,
+    failures: [{ index: 2 }],
+  });
+  store.create = create;
+  expect(await service.importCards("es", [second])).toMatchObject({ addedTopics: [newDeck.id] });
+  const lib = await scan(service);
+  expect(lib.decks).toHaveLength(2);
+  expect(lib.study.get(newDeck.id)).toMatchObject({ cardCount: 2 });
+});
+
 it("rejects a stale destination and concurrent batches", async () => {
   const { service, deck, lib, data } = await setup();
   const other = await service.deck("Still Spanish", "es");

@@ -39,6 +39,7 @@ export function text(value: unknown, max = 8000) {
   check(typeof value === "string" && value.trim() && value.length <= max && !value.includes("\0"));
   return value;
 }
+export const topicNameKey = (name: string) => name.trim().normalize().toLowerCase();
 function instant(value: unknown) {
   check(
     typeof value === "string" && value.length === 24 && new Date(value).toISOString() === value,

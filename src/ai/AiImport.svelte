@@ -1,7 +1,7 @@
 <script lang="ts">
   import { loadPdfJs } from "obsidian";
   import { tick } from "svelte";
-  import type { Deck } from "../codec";
+  import { topicNameKey, type Deck } from "../codec";
   import { activeCards, type Library } from "../library";
   import TranslationLanguage from "./TranslationLanguage.svelte";
   import { meaningLimit } from "../meanings";
@@ -49,7 +49,7 @@
     dirty?: boolean;
   } = $props();
 
-  type Row = Candidate & {
+  type Row = Omit<Candidate, "topic"> & {
     topicId: string;
     selected: boolean;
     reviewedOverlap: boolean;
@@ -63,8 +63,8 @@
   const createTopicOption = "create-topic";
   let topics = $derived(lib.decks.filter((d) => d.language === language));
   let topicIds = $derived(new Set(topics.map(({ id }) => id)));
+  let topicsByName = $derived(new Map(topics.map(({ name, id }) => [topicNameKey(name), id])));
   let mode = $state<"automatic" | "manual">("automatic");
-  let automaticTopics = $derived(mode === "automatic" ? topics : []);
   let topicId = $state("");
   let topic = $derived(topics.find((d) => d.id === topicId));
   let translationLanguage = $derived(translationFor(mode === "manual" ? topic : undefined));
@@ -80,6 +80,7 @@
   let progress = $state("");
   let total = $state(0);
   let rows = $state<Row[]>([]);
+  let proposedTopics = $state.raw(new Map<string, string>());
   let page = $state(0);
   let pages = $derived(Math.max(1, Math.ceil(rows.length / pageSize)));
   let current = $derived(Math.min(page, pages - 1));
@@ -113,8 +114,9 @@
   }
   let reviewed = $derived(reviewRows("current"));
   let selection = $derived(reviewed.filter((entry) => entry.selected));
-  let missingTopic = $derived(selection.some(({ row }) => !topicIds.has(row.topicId)));
-  let unassignedRows = $derived(rows.filter((row) => !topicIds.has(row.topicId)));
+  const hasDestination = (id: string) => topicIds.has(id) || proposedTopics.has(id);
+  let missingTopic = $derived(selection.some(({ row }) => !hasDestination(row.topicId)));
+  let unassignedRows = $derived(rows.filter((row) => !hasDestination(row.topicId)));
   let canImport = $derived(
     !saving && !missingTopic && selection.length > 0 && selection.every((entry) => entry.valid),
   );
@@ -200,22 +202,33 @@
     )
       return;
     // Keep indexes tied to the exact topic list authorized for this request.
-    const candidates = automaticTopics;
+    const candidates = mode === "automatic" ? topics : undefined;
     const options = {
       language: manualTopic?.studyLanguage ?? language,
       translationLanguage,
       suggestMissing,
-      topicNames: candidates.length ? candidates.map(({ name }) => name) : undefined,
+      topicNames: candidates?.map(({ name }) => name),
     };
     const cards = await request.run((signal) =>
       extractFile(provider, options, source, loadPdfJs, signal, (message) => (progress = message)),
     );
     if (!cards) return;
     total = cards.length;
-    rows = cards.map(({ topicIndex, ...card }) => ({
+    const proposals = new Map<string, string>();
+    function destination(suggestion: Candidate["topic"]) {
+      if (manualTopic) return manualTopic.id;
+      if (typeof suggestion === "number") return candidates?.[suggestion]?.id ?? "";
+      if (suggestion === undefined) return "";
+      const key = topicNameKey(suggestion);
+      const existing = topicsByName.get(key);
+      if (existing) return existing;
+      const id = `new:${key}`;
+      if (!proposals.has(id)) proposals.set(id, suggestion);
+      return id;
+    }
+    rows = cards.map(({ topic: suggested, ...card }) => ({
       ...card,
-      topicId:
-        manualTopic?.id ?? (topicIndex === undefined ? "" : (candidates[topicIndex]?.id ?? "")),
+      topicId: destination(suggested),
       selected: false,
       reviewedOverlap: false,
       editing: false,
@@ -223,6 +236,7 @@
         m.translations.length ? m : { ...m, translations: [""] },
       ),
     }));
+    proposedTopics = proposals;
     selectEligible("initial");
     file = undefined;
     void focusTitle();
@@ -232,11 +246,14 @@
     if (!canImport) return;
     const chosen = selection;
     const result = await persist(
-      chosen.map(({ card, row }) => ({
-        ...card,
-        topicId: row.topicId,
-        reviewedOverlap: row.reviewedOverlap,
-      })),
+      chosen.map(({ card, row }) => {
+        const newTopic = proposedTopics.get(row.topicId);
+        return {
+          ...card,
+          ...(newTopic ? { newTopic } : { topicId: row.topicId }),
+          reviewedOverlap: row.reviewedOverlap,
+        };
+      }),
     );
     if (!result) return;
     imported += result.added;
@@ -244,9 +261,14 @@
     // Keep the editable drafts of failed rows only; a retry cannot re-save successes.
     rows = result.failures.map(({ index, message }) => {
       const row = chosen[index].row;
+      const proposal = proposedTopics.get(row.topicId);
+      if (proposal) row.topicId = topicsByName.get(topicNameKey(proposal)) ?? row.topicId;
       row.failure = message;
       return row;
     });
+    proposedTopics = new Map(
+      [...proposedTopics].filter(([, name]) => !topicsByName.has(topicNameKey(name))),
+    );
     finished = true;
     await focusTitle();
   }
@@ -255,6 +277,13 @@
 {#snippet topicOptions()}
   <option value="">Choose a topic</option>
   {#each topics as deck (deck.id)}<option value={deck.id}>{deck.name}</option>{/each}
+{/snippet}
+
+{#snippet previewTopicOptions()}
+  {@render topicOptions()}
+  {#each proposedTopics as [id, name] (id)}
+    <option value={id}>New topic: {name}</option>
+  {/each}
 {/snippet}
 
 <div class="meaning-fields ai-import">
@@ -298,7 +327,7 @@
     {#if missingTopic}
       <p class="caption" role="status">Choose a topic for every selected card.</p>
     {/if}
-    {#if unassignedRows.length && topics.length}
+    {#if unassignedRows.length && (topics.length || proposedTopics.size)}
       <label class="field">
         Set topic for unassigned cards
         <select
@@ -311,7 +340,7 @@
             void focusTitle();
           }}
         >
-          {@render topicOptions()}
+          {@render previewTopicOptions()}
         </select>
       </label>
     {/if}
@@ -348,12 +377,12 @@
           <label class="field">
             Destination topic
             <select
-              value={topicIds.has(row.topicId) ? row.topicId : ""}
+              value={hasDestination(row.topicId) ? row.topicId : ""}
               disabled={saving}
               oninput={(e) => e.stopPropagation()}
               onchange={(e) => (row.topicId = e.currentTarget.value)}
             >
-              {@render topicOptions()}
+              {@render previewTopicOptions()}
             </select>
           </label>
           {#if duplicate}
@@ -547,8 +576,8 @@
           {@render topicOptions()}
           <option value={createTopicOption}>Create new topic…</option>
         </select>
-      {:else if !topics.length}
-        <p class="caption">No topics yet. You can create one in the preview.</p>
+      {:else}
+        <p class="caption">Use matching topics or suggest new ones for you to review.</p>
       {/if}
     </fieldset>
     <fieldset class="import-options" disabled={saving}>
@@ -557,6 +586,7 @@
       <label class="import-option">
         <input type="checkbox" bind:checked={suggestMissing} /> Fill in missing translations
       </label>
+      <p class="caption">Existing glosses in another language are translated for you to review.</p>
     </fieldset>
     <div class="import-privacy">
       <p class="caption">
@@ -572,7 +602,7 @@
           <p>
             {#if mode === "manual"}
               Your chosen topic name stays local.
-            {:else if automaticTopics.length}
+            {:else if topics.length}
               Automatic assignment also sends existing topic names in this language.
             {/if}
             Existing vocabulary stays local.

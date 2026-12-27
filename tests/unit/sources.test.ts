@@ -6,7 +6,11 @@ const signal = new AbortController().signal;
 const response = (word: string) =>
   JSON.stringify({
     cards: [
-      { word, uncertain: false, meanings: [{ translations: [], examples: [], generated: false }] },
+      {
+        word,
+        uncertain: false,
+        meanings: [{ translations: [], examples: [], generated: false, translatedFrom: [] }],
+      },
     ],
   });
 

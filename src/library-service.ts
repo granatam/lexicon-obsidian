@@ -18,6 +18,7 @@ import {
   scheduleId,
   profilePath,
   text,
+  topicNameKey,
   undoNote,
   undoFolder,
   uuid,
@@ -67,8 +68,8 @@ import {
 const undoPath = (eventId: string) => `${undoFolder}${uuid(eventId)}.md`;
 
 function checkTopicName(lib: Library, name: string, except?: string) {
-  const key = name.trim().normalize().toLowerCase();
-  if (lib.decks.some((d) => d.id !== except && d.name.normalize().toLowerCase() === key))
+  const key = topicNameKey(name);
+  if (lib.decks.some((d) => d.id !== except && topicNameKey(d.name) === key))
     throw new Problem("duplicate");
 }
 
@@ -134,18 +135,19 @@ export class LibraryService {
     );
   }
   deck(name: string, language?: string) {
-    return this.writeLibrary(async () => {
-      const lib = await this.library();
-      name = text(name.trim(), 160);
-      check(language === undefined || languageCode(language) === language);
-      checkTopicName(lib, name);
-      const id = uuid(this.id());
-      await this.store.create(
-        `Flashcards/Decks/${id}.md`,
-        markdown({ pf_type: "deck", id, name, front_language: language, archived: false }),
-      );
-      return id;
+    return this.writeLibrary(async () => this.createDeck(await this.library(), name, language));
+  }
+  private async createDeck(lib: Library, name: string, language?: string) {
+    name = text(name.trim(), 160);
+    check(language === undefined || languageCode(language) === language);
+    checkTopicName(lib, name);
+    const id = uuid(this.id());
+    const path = `Flashcards/Decks/${id}.md`;
+    const raw = markdown({ pf_type: "deck", id, name, front_language: language, archived: false });
+    await this.store.create(path, raw).catch(async (error) => {
+      if ((await this.store.read(path).catch(() => undefined)) !== raw) throw error;
     });
+    return id;
   }
   addLanguage(code: string) {
     return this.writeLibrary(async () => {
@@ -265,7 +267,12 @@ export class LibraryService {
     check(language && confirmed.length > 0 && confirmed.length <= importLimit);
     return this.exclusiveWrite("batch", async (lib) => {
       for (const id of new Set(confirmed.map(({ topicId }) => topicId)))
-        checkDestination(lib, id, language);
+        if (id !== undefined) checkDestination(lib, id, language);
+      const topicsByName = new Map<string, string | Promise<string>>(
+        lib.decks
+          .filter((deck) => deck.language === language)
+          .map((deck) => [topicNameKey(deck.name), deck.id]),
+      );
       const seen = new ImportIndex(activeCards(lib, language));
       const result: ImportResult = { added: 0, addedTopics: [], skipped: 0, failures: [] };
       const addedTopics = new Set<string>();
@@ -290,9 +297,21 @@ export class LibraryService {
             });
             continue;
           }
+          let topicId = input.topicId;
+          if (input.newTopic !== undefined) {
+            message = "Could not create the suggested topic. Choose another topic or try again.";
+            const key = topicNameKey(input.newTopic);
+            let destination = topicsByName.get(key);
+            if (!destination) {
+              destination = this.createDeck(lib, input.newTopic, language);
+              topicsByName.set(key, destination);
+            }
+            topicId = await destination;
+          }
+          check(topicId);
           message = "Could not create the card. Check vault access and try again.";
-          await this.createCard(input.topicId, { front, meanings });
-          addedTopics.add(input.topicId);
+          await this.createCard(topicId, { front, meanings });
+          addedTopics.add(topicId);
           seen.add(card);
           result.added++;
         } catch {
