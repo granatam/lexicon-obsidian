@@ -1694,14 +1694,11 @@ try {
   assert(await isFocused(accountMenu));
   await accountMenu.click();
   await accountActions.first().waitFor();
-  const serviceName = page.locator(".ai-settings .connection-row strong");
-  await serviceName.scrollIntoViewIfNeeded();
-  const serviceBox = await serviceName.boundingBox();
-  await page.mouse.click(serviceBox.x + serviceBox.width / 2, serviceBox.y + serviceBox.height / 2);
+  // The host header is outside the pane, where the compact popover can't cover it.
+  await page.locator(".view-header").click();
   await accountActions.first().waitFor({ state: "detached" });
   await accountMenu.press("Enter");
-  await accountActions.first().waitFor();
-  assert(await isFocused(button("Reconnect")));
+  await button("Reconnect").and(page.locator(":focus")).waitFor();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   assert(await isFocused(button("Verify connection")));
