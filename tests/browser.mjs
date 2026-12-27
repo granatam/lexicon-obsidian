@@ -1693,12 +1693,15 @@ try {
   await accountActions.first().waitFor({ state: "hidden" });
   assert(await isFocused(accountMenu));
   await accountMenu.click();
+  await accountActions.first().waitFor();
   const serviceName = page.locator(".ai-settings .connection-row strong");
   await serviceName.scrollIntoViewIfNeeded();
   const serviceBox = await serviceName.boundingBox();
   await page.mouse.click(serviceBox.x + serviceBox.width / 2, serviceBox.y + serviceBox.height / 2);
-  await accountActions.first().waitFor({ state: "hidden" });
+  await accountActions.first().waitFor({ state: "detached" });
   await accountMenu.press("Enter");
+  await accountActions.first().waitFor();
+  assert(await isFocused(button("Reconnect")));
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   assert(await isFocused(button("Verify connection")));
