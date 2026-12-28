@@ -1622,7 +1622,8 @@
 .pf .file-requirements {
   box-sizing: border-box;
   width: min(24rem, calc(100% - 2rem));
-  max-height: calc(100% - 2rem);
+  height: fit-content;
+  max-height: calc(100dvh - 2rem);
   overflow: auto;
   margin: auto;
   padding: var(--space-16);

@@ -580,7 +580,7 @@
           or images, and convert HEIC or HEIF photos to JPG or PNG.
         </p>
       {/if}
-      <div class="actions editor-footer">
+      <div class="actions dialog-footer">
         <button popovertarget={requirementsId} popovertargetaction="hide">Done</button>
       </div>
     </div>

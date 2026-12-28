@@ -18,7 +18,8 @@ async function openLexicon(page, { mockClock = true } = {}) {
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on("pageerror", (err) => errors.push(err));
-  // Host rules that previously leaked into the plugin.
+  // Host rules that previously leaked into the plugin, plus a popover height reset
+  // to exercise the full-inset stretch when the UA's intrinsic height is overridden.
   await page.addStyleTag({
     content: `.workspace-leaf-content .view-content { padding: 12px; overflow: auto; }
       button { height: var(--input-height, 30px); padding: 4px 12px; white-space: nowrap; }
@@ -32,6 +33,7 @@ async function openLexicon(page, { mockClock = true } = {}) {
       .modal { margin: auto; position: relative; padding: 20px; background: white; }
       .modal-header-button { position: absolute; right: 4px; top: 4px; }
       .modal-header { height: 28px; }
+      .lexicon-dialog [popover="auto"] { height: auto; }
       kbd { background: black; }`,
   });
   await page.addStyleTag({ path: dir + "styles.css" });
@@ -588,6 +590,45 @@ async function checkEditorLayout(editor, { scrolls, top = 0, bottom, left = 0, r
   return layout.bounds;
 }
 
+async function checkFileRequirements(panel, { scrolls = false } = {}) {
+  await panel.waitFor();
+  const layout = await panel.evaluate((el) => {
+    const style = getComputedStyle(el);
+    const bounds = el.getBoundingClientRect();
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const gap = parseFloat(style.getPropertyValue("--space-8"));
+    const padding = parseFloat(style.getPropertyValue("--space-16"));
+    const rows = [...el.children].map((row) => row.getBoundingClientRect());
+    const contentTop = bounds.top + parseFloat(style.borderTopWidth) + padding;
+    const contentBottom = bounds.bottom - parseFloat(style.borderBottomWidth) - padding;
+    const contentRight = bounds.right - parseFloat(style.borderRightWidth) - padding;
+    return {
+      scrolls: el.scrollHeight > el.clientHeight,
+      width: bounds.width,
+      expectedWidth: Math.min(24 * rem, innerWidth - 2 * rem),
+      height: bounds.height,
+      maxHeight: innerHeight - 2 * rem,
+      gaps: rows.slice(1).map((row, i) => row.top - rows[i].bottom - gap),
+      topPadding: rows[0].top - contentTop,
+      bottomPadding: contentBottom - rows.at(-1).bottom,
+      actionInset: contentRight - el.querySelector("button").getBoundingClientRect().right,
+    };
+  });
+  const details = JSON.stringify(layout);
+  assert(Math.abs(layout.width - layout.expectedWidth) <= 1, details);
+  assert(layout.height <= layout.maxHeight + 1, details);
+  assert.equal(layout.scrolls, scrolls, details);
+  if (!scrolls) {
+    for (const delta of [
+      ...layout.gaps,
+      layout.topPadding,
+      layout.bottomPadding,
+      layout.actionInset,
+    ])
+      assert(Math.abs(delta) <= 1, details);
+  }
+}
+
 try {
   const touch = await browser.newPage({
     viewport: { width: 768, height: 1024 },
@@ -757,6 +798,27 @@ try {
   const csvDialog = touch.getByRole("dialog", { name: "Import words" });
   assert.equal(await csvDialog.getByText(/ChatGPT|Automatically assign topics/).count(), 0);
   assert.equal(await csvDialog.getByLabel("Translate into").count(), 0);
+  const touchRequirements = csvDialog.locator(".file-requirements");
+  const touchRequirementsTrigger = touchButton("File requirements");
+  for (const [device, width, height] of [
+    ["is-phone", 667, 375],
+    ["is-phone", 375, 667],
+    ["is-tablet", 1024, 768],
+    ["is-tablet", 512, 768],
+  ]) {
+    await touch.evaluate((deviceClass) => {
+      document.body.classList.remove("is-phone", "is-tablet");
+      document.body.classList.add("is-mobile", deviceClass);
+    }, device);
+    await touch.setViewportSize({ width, height });
+    await touchRequirementsTrigger.tap();
+    await checkFileRequirements(touchRequirements);
+    await touchRequirements.getByRole("button", { name: "Done" }).tap();
+    await touchRequirements.waitFor({ state: "hidden" });
+    assert(await touchRequirementsTrigger.isVisible());
+  }
+  await touch.evaluate(() => document.body.classList.remove("is-mobile", "is-tablet"));
+  await touch.setViewportSize({ width: 375, height: 667 });
   const csvFile = csvDialog.locator('input[type="file"]');
   assert.equal(await csvFile.getAttribute("accept"), ".csv,text/csv");
   await csvFile.setInputFiles({
@@ -1285,6 +1347,22 @@ try {
   await importAction.click();
   await heading("Import words");
   assert.equal(await page.getByText(/ChatGPT|Automatically assign topics/).count(), 0);
+  const fileRequirements = page.locator(".file-requirements");
+  const fileRequirementsTrigger = button("File requirements");
+  await fileRequirementsTrigger.press("Enter");
+  await checkFileRequirements(fileRequirements);
+  await page.keyboard.press("Escape");
+  await fileRequirements.waitFor({ state: "hidden" });
+  assert(await fileRequirementsTrigger.isVisible());
+  await page.setViewportSize({ width: 375, height: 800 });
+  await fileRequirementsTrigger.click();
+  await checkFileRequirements(fileRequirements);
+  await page.setViewportSize({ width: 375, height: 140 });
+  await checkFileRequirements(fileRequirements, { scrolls: true });
+  await fileRequirements.getByRole("button", { name: "Done" }).click();
+  await fileRequirements.waitFor({ state: "hidden" });
+  assert(await fileRequirementsTrigger.isVisible());
+  await page.setViewportSize({ width: 1440, height: 800 });
   await button("Close dialog").click();
   assert(await importAction.evaluate((el) => el === document.activeElement));
   assert.equal(await page.locator(".topic-link").count(), 5);
