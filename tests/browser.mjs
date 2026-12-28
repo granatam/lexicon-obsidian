@@ -491,10 +491,13 @@ async function checkHomeNavigation(page, headerHeight) {
     const icon = el.querySelector(".brand-mark").getBoundingClientRect();
     return {
       lines: range.getClientRects().length,
-      padded: icon.left - button.left >= 12 && button.right - bounds.right >= 12,
+      startPadding: icon.left - button.left,
+      endPadding: button.right - bounds.right,
     };
   });
-  assert.deepEqual(title, { lines: 1, padded: true });
+  assert.equal(title.lines, 1);
+  assert(Math.abs(title.startPadding - 12) < 0.5, JSON.stringify(title));
+  assert(Math.abs(title.endPadding - 12) < 0.5, JSON.stringify(title));
   await activate(sidebar.getByRole("button", { name: "Settings", exact: true }));
   await page.getByRole("heading", { name: "Settings", exact: true }).waitFor();
   if (narrow) {
