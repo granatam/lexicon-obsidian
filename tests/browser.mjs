@@ -21,7 +21,9 @@ async function openLexicon(page, { mockClock = true } = {}) {
   // Host rules that previously leaked into the plugin.
   await page.addStyleTag({
     content: `.workspace-leaf-content .view-content { padding: 12px; overflow: auto; }
+      button { height: var(--input-height, 30px); padding: 4px 12px; white-space: nowrap; }
       button:not(.clickable-icon) { background: white; color: black; box-shadow: 0 1px 3px black; }
+      .is-mobile { --input-height: 48px; --safe-area-inset-bottom: 34px; }
       input[type=checkbox] { appearance: none; width: 16px; height: 16px; padding: 0; }
       input[type=checkbox]:checked { background-color: #6253bf; }
       input[type=checkbox]:checked:hover { background-color: #5545ae; }
@@ -358,6 +360,41 @@ async function openLexicon(page, { mockClock = true } = {}) {
   });
   assert.deepEqual(await page.evaluate(() => window.mobileModuleRequests), []);
   return errors;
+}
+
+async function checkMenuLayout(panel, minRowHeight) {
+  const layout = await panel.evaluate((el) => {
+    const bounds = el.getBoundingClientRect();
+    const trigger = el.previousElementSibling.getBoundingClientRect();
+    const pane = el.closest(".library").getBoundingClientRect();
+    const rows = [...el.querySelectorAll("button")];
+    return {
+      triggerGap: Math.max(bounds.top - trigger.bottom, trigger.top - bounds.bottom),
+      inPane:
+        bounds.left >= pane.left && bounds.right <= pane.right && bounds.bottom <= pane.bottom,
+      topPadding: rows[0].getBoundingClientRect().top - bounds.top,
+      bottomPadding: bounds.bottom - rows.at(-1).getBoundingClientRect().bottom,
+      rows: rows.map((row) => {
+        const label = row.querySelector(".context-label");
+        const text = document.createRange();
+        text.selectNodeContents(label);
+        return {
+          height: row.getBoundingClientRect().height,
+          labelOffset: label.getBoundingClientRect().left - bounds.left,
+          lines: text.getClientRects().length,
+        };
+      }),
+    };
+  });
+  assert.equal(layout.triggerGap, 8);
+  assert(layout.inPane);
+  assert.equal(layout.topPadding, 5);
+  assert.equal(layout.bottomPadding, layout.topPadding);
+  for (const row of layout.rows) {
+    assert.equal(row.height, minRowHeight);
+    assert.equal(row.labelOffset, 38);
+    assert.equal(row.lines, 1);
+  }
 }
 
 async function checkHomeNavigation(page, headerHeight) {
@@ -1019,13 +1056,16 @@ try {
   const sortMenu = page.getByLabel("Sort", { exact: true });
   const filterMenu = page.getByLabel("Filter", { exact: true });
   const activeFilterMenu = page.getByLabel("Filter (1)", { exact: true });
-  const menuItems = page.locator(".words-toolbar .context-panel button");
+  const vocabularyPanel = page.locator(".words-toolbar .context-panel");
+  const menuItems = vocabularyPanel.locator("button");
   const selectedItem = menuItems.filter({ has: page.locator(".context-check svg") });
   const isFocused = (locator) => locator.evaluate((el) => el === document.activeElement);
   assert.equal(await sortMenu.getAttribute("data-host-tooltip"), "Sort");
   assert.equal(await filterMenu.getAttribute("data-host-tooltip"), "Filter");
+  await page.evaluate(() => document.body.classList.add("is-mobile"));
   await sortMenu.press("Enter");
   await menuItems.first().waitFor();
+  await checkMenuLayout(vocabularyPanel, 44);
   await capture("sort");
   assert.equal(await listTop(), y);
   assert.deepEqual(
@@ -1046,6 +1086,7 @@ try {
   assert(await isFocused(sortMenu));
   await filterMenu.click();
   await menuItems.first().waitFor();
+  await checkMenuLayout(vocabularyPanel, 44);
   assert.equal(await listTop(), y);
   assert.deepEqual(
     (await menuItems.allTextContents()).map((label) => label.trim()),
@@ -1064,6 +1105,7 @@ try {
   await capture("filter");
   await button("All words").click();
   await menuItems.first().waitFor({ state: "hidden" });
+  await page.evaluate(() => document.body.classList.remove("is-mobile"));
   assert(await isFocused(filterMenu));
   assert.doesNotMatch((await filterMenu.getAttribute("class")) ?? "", /\bactive\b/);
   assert.match(await sortMenu.getAttribute("class"), /\bactive\b/);
@@ -1072,6 +1114,18 @@ try {
   await text("No matching words.");
   await menuItems.first().waitFor({ state: "hidden" });
   assert.equal(await host.locator(".topic-vocabulary .word-row").count(), 0);
+  await page.setViewportSize({ width: 390, height: 240 });
+  await activeFilterMenu.scrollIntoViewIfNeeded();
+  await activeFilterMenu.press("Enter");
+  await vocabularyPanel.waitFor();
+  assert(
+    await vocabularyPanel.evaluate((el) => {
+      const { top, bottom } = el.getBoundingClientRect();
+      return top >= 0 && bottom <= innerHeight && el.scrollHeight > el.clientHeight;
+    }),
+  );
+  await page.keyboard.press("Escape");
+  await vocabularyPanel.waitFor({ state: "hidden" });
   await page.evaluate(() => (window.mockPhone = true));
   await page.setViewportSize({ width: 390, height: 740 });
   await button("Search words").click();
@@ -1683,6 +1737,7 @@ try {
 
   await openLanguage("English");
   await page.getByLabel("Language options").click();
+  await checkMenuLayout(page.locator(".library-header .context-panel"), 44);
   await button("Delete language").click();
   await heading("Delete English?");
   await capture("delete");
@@ -2274,10 +2329,10 @@ try {
   await button("Edit stop 5").waitFor();
   await page.getByLabel("Topic options: Travel phrases").click();
   await button("Study limits").waitFor();
+  const topicPanel = page.locator(".library-header .context-panel");
+  await checkMenuLayout(topicPanel, 44);
   assert.deepEqual(
-    (await page.locator(".library-header .context-panel button").allTextContents()).map((label) =>
-      label.trim(),
-    ),
+    (await topicPanel.locator("button").allTextContents()).map((label) => label.trim()),
     ["Rename topic", "Study limits", "Delete topic"],
   );
   const eligibleNew = () => studySummary.locator("dd").nth(1).textContent();

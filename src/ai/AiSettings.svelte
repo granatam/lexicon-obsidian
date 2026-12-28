@@ -145,7 +145,7 @@
                       void perform();
                     }}
                   >
-                    {label}
+                    <span class="context-label">{label}</span>
                   </button>
                 {/snippet}
                 {#if active?.connected}

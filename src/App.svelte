@@ -855,10 +855,10 @@
 
 {#snippet vocabularyOption(label: string, selected: boolean, select: () => void)}
   <button class="quiet" aria-pressed={selected} onclick={select}>
-    <span class="context-check">
+    <span class="context-check" aria-hidden="true">
       {#if selected}<Icon name="check" />{/if}
     </span>
-    {label}
+    <span class="context-label">{label}</span>
   </button>
 {/snippet}
 
@@ -916,14 +916,16 @@
 {#snippet topicOptions(d: Deck)}
   <ContextMenu label={`Topic options: ${d.name}`}>
     <button class="quiet" onclick={(e) => rename(d, e.currentTarget)}>
-      <Icon name="edit" /> Rename topic
+      <Icon name="edit" />
+      <span class="context-label">Rename topic</span>
     </button>
     <button class="quiet" onclick={(e) => editLimits(d, e.currentTarget)}>
-      <Icon name="sliders-horizontal" /> Study limits
+      <Icon name="sliders-horizontal" />
+      <span class="context-label">Study limits</span>
     </button>
     <button class="quiet context-danger" onclick={(e) => deleteVocabulary(d, e.currentTarget)}>
       <Icon name="trash" />
-      Delete topic
+      <span class="context-label">Delete topic</span>
     </button>
   </ContextMenu>
 {/snippet}
@@ -1116,7 +1118,8 @@
                   {#if canDeleteLanguage}
                     <ContextMenu label="Language options">
                       <button class="quiet context-danger" onclick={confirmDeleteLanguage}>
-                        Delete language
+                        <Icon name="trash" />
+                        <span class="context-label">Delete language</span>
                       </button>
                     </ContextMenu>
                   {/if}
