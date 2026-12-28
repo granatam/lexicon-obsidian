@@ -837,7 +837,7 @@ try {
     if (process.env.SHOTS)
       await page.screenshot({ path: `docs/design/ui-refinement/${process.env.SHOTS}-${name}.png` });
   };
-  async function measure(name) {
+  async function measure(name, checkLayout) {
     const bounds = () =>
       host.evaluate(async (host) => {
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -854,10 +854,12 @@ try {
     for (const width of [768, 1024, 1440]) {
       await resizePane(width);
       const before = await bounds();
+      await checkLayout?.();
       if (width === 1024) await capture(name);
       for (let i = 0; i < 2; i++) {
         await button("Hide sidebar").evaluate((el) => el.click());
         const after = await bounds();
+        if (!i) await checkLayout?.();
         if (!i) console.log(name, width, before, after);
         if (!i && width === 1024 && name === "home") await capture("collapsed");
         await fit();
@@ -1151,7 +1153,52 @@ try {
   const languageLink = await spanishRow.locator(".daily-language-link").boundingBox();
   const studyAction = await spanishRow.getByRole("button", { name: /Study/ }).boundingBox();
   assert(studyAction.x - (languageLink.x + languageLink.width) >= 8);
-  await measure("home");
+  async function checkHomeAlignment() {
+    const layout = await host.locator(".home").evaluate((home) => {
+      const rect = (selector) => home.querySelector(selector).getBoundingClientRect();
+      return {
+        languagesHeading: rect(".panel-section h2").left,
+        activityHeading: rect(".activity-header h2").left,
+        right: rect(".activity-scroll").right,
+        edges: {
+          "latest heatmap cell": rect('[data-date="2026-01-15"]').right,
+          "activity metadata": rect(".activity-header span").right,
+          "activity legend": rect(".activity-legend span:last-child").right,
+          "Add language button": rect(".toolbar button").right,
+        },
+        rows: [...home.querySelectorAll(".daily-entry")].map((row) => ({
+          divider: row.getBoundingClientRect().right,
+          study: row.querySelector(".primary").getBoundingClientRect().right,
+        })),
+      };
+    });
+    assert(
+      Math.abs(layout.languagesHeading - layout.activityHeading) < 1,
+      "Home heading alignment",
+    );
+    for (const [label, edge] of Object.entries(layout.edges)) {
+      assert(
+        Math.abs(edge - layout.right) < 1,
+        `${label}: ${edge} should align at ${layout.right}`,
+      );
+    }
+    assert(layout.rows.length > 1);
+    for (const { divider, study } of layout.rows) {
+      assert(
+        Math.abs(divider - layout.right) < 1,
+        `List divider: ${divider} should align at ${layout.right}`,
+      );
+      assert(
+        Math.abs(study - layout.right) < 1,
+        `Study button: ${study} should align at ${layout.right}`,
+      );
+    }
+  }
+  await measure("home", checkHomeAlignment);
+  await checkHomeAlignment();
+  await button("Open sidebar").press("Enter");
+  await checkHomeAlignment();
+  await button("Close sidebar").press("Enter");
   await navigate("Settings");
   assert.equal(await button("Import words").count(), 0);
   await measure("settings");
