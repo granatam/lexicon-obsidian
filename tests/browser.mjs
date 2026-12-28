@@ -438,6 +438,34 @@ async function checkHomeNavigation(page, headerHeight) {
   assert.equal(await home.getAttribute("aria-current"), "page");
 }
 
+async function checkDialogHeader(dialog) {
+  const layout = await dialog.evaluate((el) => {
+    const title = el.querySelector('[role="heading"]');
+    const close = el.querySelector('[aria-label="Close dialog"]');
+    const content = el.querySelector(".modal-content").getBoundingClientRect();
+    const titleBounds = title.getBoundingClientRect();
+    const closeBounds = close.getBoundingClientRect();
+    const center = ({ top, height }) => top + height / 2;
+    const targetSize = matchMedia("(pointer: coarse)").matches ? 44 : 32;
+    return {
+      sharedRow: title.parentElement === close.parentElement,
+      centered: Math.abs(center(titleBounds) - center(closeBounds)) < 1,
+      leadingAligned: Math.abs(titleBounds.left - content.left) < 1,
+      trailingAligned: Math.abs(closeBounds.right - content.right) < 1,
+      contentGap: content.top - Math.max(titleBounds.bottom, closeBounds.bottom),
+      usableTarget: closeBounds.width >= targetSize && closeBounds.height >= targetSize,
+    };
+  });
+  assert.deepEqual(layout, {
+    sharedRow: true,
+    centered: true,
+    leadingAligned: true,
+    trailingAligned: true,
+    contentGap: 16,
+    usableTarget: true,
+  });
+}
+
 try {
   const touch = await browser.newPage({
     viewport: { width: 768, height: 1024 },
@@ -471,6 +499,7 @@ try {
   assert.equal(await touch.locator(".words-toolbar-divider").count(), 0);
   await touchButton("Add word").press("Enter");
   const editor = touch.getByRole("dialog", { name: "Add word" });
+  await checkDialogHeader(editor);
   await editor.getByLabel("Word or phrase").fill("bonjour");
   await editor.getByLabel("Meaning or translation", { exact: true }).fill("hi");
   assert.equal(await editor.getByRole("button", { name: "Fill with AI" }).count(), 0);
@@ -578,6 +607,7 @@ try {
     assert(
       await modal.locator(".modal-content").evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
     );
+    await checkDialogHeader(modal);
     await capture(name);
     await page.setViewportSize({ width: 1440, height: 800 });
   };
@@ -1131,7 +1161,7 @@ try {
   await button("Search words").click();
   const topicSearch = page.getByRole("searchbox", { name: "Search words in Food & drinks" });
   assert.deepEqual(await searchDialog.boundingBox(), { x: 0, y: 0, width: 390, height: 740 });
-  assert.equal(await searchDialog.locator(".modal-header").isVisible(), false);
+  await checkDialogHeader(searchDialog);
   await page.evaluate(() => document.body.style.setProperty("--keyboard-height", "300px"));
   assert.deepEqual(await searchDialog.boundingBox(), { x: 0, y: 0, width: 390, height: 440 });
   await topicSearch.fill("queso");
@@ -1321,6 +1351,7 @@ try {
   await meaningField().fill("draft translation");
   await button("Delete").click();
   await heading("Delete word?");
+  await checkDialogHeader(page.getByRole("dialog", { name: "Delete word?" }));
   await button("Cancel").click();
   await heading("Edit word");
   assert.equal(await meaningField().inputValue(), "draft translation");

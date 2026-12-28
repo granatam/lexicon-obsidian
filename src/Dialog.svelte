@@ -42,11 +42,13 @@
   let opened = $state.raw<Modal>();
 
   $effect(() => {
-    if (!opened || !title || variant === "search") return;
+    if (!opened) return;
     const modal = opened;
+    modal.titleEl.textContent = title;
+    if (!title || variant === "search") return;
     void tick().then(() => {
       const preferred = modal.contentEl.querySelector<HTMLElement>("[data-dialog-focus]");
-      (preferred ?? modal.contentEl.querySelector<HTMLElement>("h2"))?.focus();
+      (preferred ?? modal.titleEl).focus();
     });
   });
 
@@ -64,7 +66,15 @@
     modal.modalEl.setAttribute("role", "dialog");
     modal.modalEl.setAttribute("aria-modal", "true");
     modal.modalEl.setAttribute("aria-labelledby", titleId);
-    modal.titleEl.hidden = true;
+    const header =
+      modal.modalEl.querySelector<HTMLElement>(".modal-header") ??
+      modal.modalEl.ownerDocument.createElement("div");
+    header.classList.add("lexicon-dialog-header");
+    modal.titleEl.id = titleId;
+    modal.titleEl.setAttribute("role", "heading");
+    modal.titleEl.setAttribute("aria-level", "2");
+    modal.titleEl.tabIndex = -1;
+    modal.titleEl.textContent = title;
     const nativeClose = modal.modalEl.querySelector<HTMLElement>(
       ".modal-header-button, .modal-close-button",
     );
@@ -73,10 +83,8 @@
     close.setAttribute("aria-label", "Close dialog");
     if (!nativeClose) {
       close.setAttribute("type", "button");
-      close.classList.add("lexicon-dialog-close-fallback");
       close.textContent = "×";
       close.addEventListener("click", () => dismiss());
-      modal.modalEl.prepend(close);
     } else if (close.tagName !== "BUTTON") {
       close.setAttribute("role", "button");
       close.setAttribute("tabindex", "0");
@@ -87,6 +95,8 @@
         }
       });
     }
+    header.append(modal.titleEl, close);
+    modal.contentEl.before(header);
     const content = mount(DialogContent, { target: modal.contentEl, props: { children: Body } });
     modal.modalEl.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
@@ -131,7 +141,6 @@
 
 {#snippet Body()}
   <div class="pf dialog-body">
-    <h2 id={titleId} tabindex="-1">{title}</h2>
     {@render children()}
   </div>
 {/snippet}

@@ -223,8 +223,7 @@
   border-color: var(--focus);
   box-shadow: 0 0 0 2px var(--accent-tint);
 }
-.pf .page-title:focus,
-.pf.dialog-body h2:focus {
+.pf .page-title:focus {
   outline: none;
 }
 .pf .library:has(.preferences) {
@@ -1208,6 +1207,7 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  gap: 16px;
 }
 .lexicon-dialog::backdrop,
 .lexicon-dialog .modal-bg {
@@ -1223,6 +1223,29 @@
 .pf.dialog-body .actions {
   justify-content: flex-end;
 }
+.lexicon-dialog .lexicon-dialog-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  font-size: max(14px, var(--font-ui-small, 14px));
+}
+.lexicon-dialog .lexicon-dialog-header > .modal-title {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  color: var(--text-normal, CanvasText);
+  font: 600 1.43em/1.2 var(--font-interface, system-ui, sans-serif);
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.lexicon-dialog .lexicon-dialog-header > .modal-title:focus {
+  outline: none;
+}
 .lexicon-dialog .modal-content {
   padding-bottom: env(safe-area-inset-bottom);
   min-height: 0;
@@ -1231,13 +1254,17 @@
   overscroll-behavior: contain;
 }
 .lexicon-dialog .lexicon-dialog-close {
+  position: relative;
+  inset: auto;
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
   color: var(--text-muted, CanvasText);
   min-width: 32px;
   min-height: 32px;
-  z-index: 2;
+  margin: 0;
 }
 .lexicon-dialog .lexicon-dialog-close:focus-visible {
   outline: 2px solid var(--text-accent, Highlight);
@@ -1245,12 +1272,6 @@
 .lexicon-dialog .pf input:is([type="checkbox"], [type="radio"]) {
   appearance: auto;
   accent-color: var(--primary-fill);
-}
-.lexicon-dialog .lexicon-dialog-close-fallback {
-  position: absolute;
-  inset-block-start: var(--size-4-2, 8px);
-  inset-inline-end: var(--size-4-2, 8px);
-  z-index: 1;
 }
 .is-mobile .lexicon-dialog .modal {
   width: 100%;
@@ -1261,10 +1282,6 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-16);
-}
-.pf.dialog-body h2 {
-  font-size: 1.43em;
-  padding-inline-end: var(--space-32);
 }
 .lexicon-dialog .modal:has(.language-results) {
   width: min(28rem, calc(100% - 2rem));
@@ -1314,9 +1331,6 @@
   margin: 0;
   padding: 0;
 }
-.lexicon-search .modal-header:not(:has(.lexicon-dialog-close)) {
-  display: none;
-}
 .lexicon-dialog.lexicon-search .modal {
   position: relative;
   inset: auto;
@@ -1335,7 +1349,7 @@
 .lexicon-search .pf.dialog-body {
   flex: 1;
   min-width: 0;
-  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   gap: var(--space-8);
 }
 .lexicon-search .search-results {
