@@ -434,12 +434,31 @@ async function checkHomeNavigation(page, headerHeight) {
     const drawer = await sidebar.boundingBox();
     assert.equal(drawer.x, bounds.x);
     assert.equal(drawer.y, bounds.y);
-    assert.equal(drawer.height, bounds.height);
+    const toolbarTop = await page.evaluate(
+      () => document.querySelector(".mock-native-toolbar")?.getBoundingClientRect().top,
+    );
+    assert.equal(drawer.y + drawer.height, toolbarTop ?? bounds.y + bounds.height);
     assert(drawer.width < bounds.width);
     assert(await close.evaluate((el) => el === el.ownerDocument.activeElement));
+    if (toolbarTop === undefined) {
+      const layers = await content.evaluate((el) => {
+        const label = el.querySelector(".activity-weekday").getBoundingClientRect();
+        const { right } = el.getBoundingClientRect();
+        const y = label.top + label.height / 2;
+        // Include inert content in the hit test to check paint order.
+        el.inert = false;
+        const overLabel = document.elementFromPoint(label.left + label.width / 2, y);
+        const overPage = document.elementFromPoint(right - 10, y);
+        el.inert = true;
+        return [!!overLabel?.closest(".sidebar"), !!overPage?.matches(".sidebar-backdrop")];
+      });
+      assert.deepEqual(layers, [true, true]);
+    }
 
     await close.press("Escape");
     await sidebar.waitFor({ state: "hidden" });
+    assert.deepEqual(await content.boundingBox(), bounds);
+    assert.deepEqual(await heading.boundingBox(), title);
     assert(await opener.evaluate((el) => el === el.ownerDocument.activeElement));
     assert(!(await content.evaluate((el) => el.inert)));
     await activate(opener);
@@ -468,12 +487,14 @@ async function checkHomeNavigation(page, headerHeight) {
     const range = document.createRange();
     range.selectNode(el.lastChild);
     const bounds = range.getBoundingClientRect();
+    const button = el.getBoundingClientRect();
+    const icon = el.querySelector(".brand-mark").getBoundingClientRect();
     return {
       lines: range.getClientRects().length,
-      fits: bounds.right <= el.getBoundingClientRect().right,
+      padded: icon.left - button.left >= 12 && button.right - bounds.right >= 12,
     };
   });
-  assert.deepEqual(title, { lines: 1, fits: true });
+  assert.deepEqual(title, { lines: 1, padded: true });
   await activate(sidebar.getByRole("button", { name: "Settings", exact: true }));
   await page.getByRole("heading", { name: "Settings", exact: true }).waitFor();
   if (narrow) {
@@ -580,13 +601,40 @@ try {
   await checkHomeNavigation(touch, 44);
   await touch.setViewportSize({ width: 1024, height: 768 });
   await checkHomeNavigation(touch, 44);
+  const nativeToolbar = await touch.evaluateHandle(() => {
+    document.body.classList.add("is-mobile", "is-tablet", "has-native-chrome");
+    const bar = document.createElement("div");
+    bar.className = "mock-native-toolbar";
+    bar.style.cssText =
+      "position:fixed; inset:auto 0 0; height:var(--native-toolbar-clearance); z-index:100";
+    document.body.style.setProperty("--native-toolbar-clearance", "70px");
+    document.body.append(bar);
+    return bar;
+  });
   await touch.locator("#host").evaluate((el) => (el.style.width = "512px"));
   await checkHomeNavigation(touch);
   await touch.locator("#host").evaluate((el) => (el.style.width = ""));
   await touch.setViewportSize({ width: 375, height: 667 });
+  await touch.evaluate(() => {
+    document.body.classList.replace("is-tablet", "is-phone");
+    document.body.style.setProperty("--native-toolbar-clearance", "96px");
+  });
   await checkHomeNavigation(touch);
   const touchButton = (name) => touch.getByRole("button", { name, exact: true });
   const drawer = touch.getByRole("navigation", { name: "Navigation" });
+  await touchButton("Open sidebar").tap();
+  await touch.setViewportSize({ width: 375, height: 244 });
+  const settings = drawer.getByRole("button", { name: "Settings", exact: true });
+  await settings.tap();
+  await touch.getByRole("heading", { name: "Settings", exact: true }).waitFor();
+  await touch.setViewportSize({ width: 375, height: 667 });
+  await touchButton("Open sidebar").tap();
+  await touchButton("Lexicon — Home").tap();
+  await nativeToolbar.evaluate((bar) => {
+    bar.remove();
+    document.body.classList.remove("is-mobile", "is-phone", "has-native-chrome");
+    document.body.style.removeProperty("--native-toolbar-clearance");
+  });
   const drawerAddLanguage = drawer.getByRole("button", { name: "Add language", exact: true });
   await touchButton("Open sidebar").tap();
   await drawerAddLanguage.tap();
