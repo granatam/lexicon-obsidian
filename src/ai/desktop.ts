@@ -13,17 +13,9 @@ import {
 } from "./chatgpt-auth";
 import { ChatGPTProvider } from "./chatgpt-provider";
 
-export function desktopChatGPT(): { provider?: ChatGPTProvider; reason?: string } {
-  if (!Platform?.isDesktopApp)
-    return {
-      reason:
-        "ChatGPT sign-in needs a desktop loopback listener. AI is unavailable on Obsidian mobile.",
-    };
-  if (!Platform.isMacOS && !Platform.isLinux)
-    return {
-      reason:
-        "AI currently requires the protected local credential storage used on macOS and Linux.",
-    };
+// The provider is the capability check: it exists on supported runtimes even when signed out.
+export function desktopChatGPT(): ChatGPTProvider | undefined {
+  if (!Platform?.isDesktopApp || (!Platform.isMacOS && !Platform.isLinux)) return;
   try {
     // Keep literal requires inside the platform gate. Static imports run on mobile.
     const http = require("node:http") as typeof import("node:http");
@@ -253,10 +245,8 @@ export function desktopChatGPT(): { provider?: ChatGPTProvider; reason?: string 
         child.once("exit", (code) => (code === 0 ? resolve() : failed()));
       });
     const auth = new ChatGPTAuth(local, transport, listen, browser);
-    return { provider: new ChatGPTProvider(auth, transport) };
+    return new ChatGPTProvider(auth, transport);
   } catch {
-    return {
-      reason: "This Obsidian runtime lacks the desktop APIs required for official ChatGPT sign-in.",
-    };
+    return undefined;
   }
 }

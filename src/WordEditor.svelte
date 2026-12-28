@@ -92,14 +92,15 @@
     persist(draftContent(draft, editing));
   }
   async function generateAutocomplete() {
+    const provider = chatGPT;
+    if (!provider) return;
     if (!aiConnected || !language) {
       connectPanel = true;
       await tick();
       connectTitle?.focus();
       return;
     }
-    const { provider } = chatGPT;
-    if (!topic || !translationLanguage || !provider || $request) return;
+    if (!topic || !translationLanguage || $request) return;
     aiNotice = "";
     const fromWord = !!draft.front.trim();
     const suggestions = await request.run((signal) =>
@@ -199,14 +200,13 @@
       onCancel={returnToDraft}
       onConfirm={saveSuggestions}
     />
-  {:else if connectPanel}
+  {:else if connectPanel && chatGPT}
     <h3 bind:this={connectTitle} class="word-ai-connection" tabindex="-1">Fill with AI</h3>
     {#if !language}
       <p>AI suggestions are unavailable for unassigned topics.</p>
     {:else}
       <AiSettings
-        provider={chatGPT.provider}
-        reason={chatGPT.reason}
+        provider={chatGPT}
         changed={(value) => (aiConnected = value)}
         welcome={() => (aiNotice = "ChatGPT connected.")}
       />
@@ -270,7 +270,7 @@
           {/if}
         </fieldset>
       {/each}
-      {#if language}
+      {#if chatGPT && language}
         <TranslationLanguage
           value={translationLanguage}
           disabled={busy || $request}
@@ -286,18 +286,20 @@
         >
           <Icon name="add" />Add meaning
         </button>
-        <button
-          bind:this={fillButton}
-          type="button"
-          class="ai-fill"
-          disabled={busy ||
-            $request ||
-            (!draft.front.trim() && !back.trim()) ||
-            (aiConnected && !!language && !translationLanguage)}
-          onclick={generateAutocomplete}
-        >
-          <Icon name="sparkles" />Fill with AI
-        </button>
+        {#if chatGPT}
+          <button
+            bind:this={fillButton}
+            type="button"
+            class="ai-fill"
+            disabled={busy ||
+              $request ||
+              (!draft.front.trim() && !back.trim()) ||
+              (aiConnected && !!language && !translationLanguage)}
+            onclick={generateAutocomplete}
+          >
+            <Icon name="sparkles" />Fill with AI
+          </button>
+        {/if}
       </div>
       {#if $request}
         <div class="actions">

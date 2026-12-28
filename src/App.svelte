@@ -64,7 +64,7 @@
   import type { desktopChatGPT } from "./ai/desktop";
   import AiSettings from "./ai/AiSettings.svelte";
   import TopicGeneration from "./ai/TopicGeneration.svelte";
-  import AiImport from "./ai/AiImport.svelte";
+  import VocabularyImport from "./ai/VocabularyImport.svelte";
   import NewTopic from "./NewTopic.svelte";
   interface Props {
     app: ObsidianApp;
@@ -491,7 +491,7 @@
     preferredTranslation = value;
   }
   function openBulk(trigger: HTMLElement) {
-    if (!topic) return;
+    if (!topic || !chatGPT) return;
     bulkDirty = false;
     bulkSummary = undefined;
     showDialog({ kind: "generate", deck: topic }, trigger);
@@ -812,7 +812,7 @@
         }
       }
     }, 10000);
-    void chatGPT.provider?.connection.status().then(
+    void chatGPT?.connection.status().then(
       (status) => {
         if (!closed) aiConnected = status.connected;
       },
@@ -1305,9 +1305,9 @@
                 {:else}<span role="status">{savingDefaults ? "Saving…" : defaultsNotice}</span>{/if}
               </div>
             </section>
-            {#if chatGPT.provider}
+            {#if chatGPT}
               <AiSettings
-                provider={chatGPT.provider}
+                provider={chatGPT}
                 changed={(connected) => (aiConnected = connected)}
                 welcome={() => showDialog({ kind: "ai-welcome" })}
               />
@@ -1347,10 +1347,12 @@
               <div class="actions">
                 {@render searchButton()}
                 {@render vocabularyMenus()}
-                <span class="words-toolbar-divider" aria-hidden="true"></span>
-                <button class="quiet generate-words" onclick={(e) => openBulk(e.currentTarget)}>
-                  <Icon name="sparkles" /> Generate
-                </button>
+                {#if chatGPT}
+                  <span class="words-toolbar-divider" aria-hidden="true"></span>
+                  <button class="quiet generate-words" onclick={(e) => openBulk(e.currentTarget)}>
+                    <Icon name="sparkles" /> Generate
+                  </button>
+                {/if}
                 <button
                   class="quiet icon"
                   aria-label="Add word"
@@ -1510,7 +1512,7 @@
           cancel={closeDialog}
           start={startConfiguredStudy}
         />
-      {:else if dialog.kind === "ai-welcome"}
+      {:else if dialog.kind === "ai-welcome" && chatGPT}
         <p>
           Eligible Lexicon AI requests use your ChatGPT plan or available credits. You can review
           your usage and limits in ChatGPT settings.
@@ -1524,31 +1526,28 @@
       {:else if dialog.kind === "import"}
         {const importLanguage = $derived(dialog.language)}
         <p class="import-language">{@render flag(importLanguage)} {languageName(importLanguage)}</p>
-        {#if aiConnected && chatGPT.provider}
-          {#if blocked}<button disabled={reloading} onclick={reload}>Reload library</button>{/if}
-          <AiImport
-            provider={chatGPT.provider}
-            {lib}
-            language={importLanguage}
-            languageName={languageName(importLanguage)}
-            {translationFor}
-            {chooseTranslation}
-            {createTopic}
-            persist={(cards) => save(() => service.importCards(importLanguage, cards))}
-            saving={busy || blocked}
-            bind:dirty={bulkDirty}
-            close={requestDialogClose}
-            open={(destination) => {
-              closeDialog();
-              openDeck(destination);
-            }}
-          />
-        {:else}
-          <p>
-            {chatGPT.reason ?? "Connect ChatGPT in Settings to import vocabulary."}
-          </p>
+        {#if chatGPT && !aiConnected}
+          <p>Connect ChatGPT in Settings to import vocabulary from images, PDF or TXT.</p>
         {/if}
-      {:else if dialog.kind === "generate"}
+        {#if blocked}<button disabled={reloading} onclick={reload}>Reload library</button>{/if}
+        <VocabularyImport
+          provider={aiConnected ? chatGPT : undefined}
+          {lib}
+          language={importLanguage}
+          languageName={languageName(importLanguage)}
+          {translationFor}
+          {chooseTranslation}
+          {createTopic}
+          persist={(cards) => save(() => service.importCards(importLanguage, cards))}
+          saving={busy || blocked}
+          bind:dirty={bulkDirty}
+          close={requestDialogClose}
+          open={(destination) => {
+            closeDialog();
+            openDeck(destination);
+          }}
+        />
+      {:else if dialog.kind === "generate" && chatGPT}
         {const bulkTarget = $derived(dialog.deck)}
         {const code = $derived(bulkTarget.language ?? unassigned)}
         <p class="generation-context">
@@ -1562,11 +1561,10 @@
           }}
           translationLanguage={translationFor(bulkTarget)}
           {chooseTranslation}
-          provider={aiConnected && bulkTarget.language ? chatGPT.provider : undefined}
-          unavailable={chatGPT.reason ??
-            (!bulkTarget.language
-              ? "Word generation is unavailable for unassigned topics."
-              : undefined)}
+          provider={aiConnected && bulkTarget.language ? chatGPT : undefined}
+          unavailable={!bulkTarget.language
+            ? "Word generation is unavailable for unassigned topics."
+            : undefined}
           vocabulary={aiVocabulary}
           saving={busy}
           bind:dirty={bulkDirty}

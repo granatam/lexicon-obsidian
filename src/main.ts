@@ -141,7 +141,7 @@ export default class Flashcards extends Plugin {
   onload() {
     const service = new LibraryService(vaultStore(this.app.vault), () => Date.now(), id);
     const chatGPT = desktopChatGPT();
-    this.register(() => chatGPT.provider?.connection.dispose());
+    this.register(() => chatGPT?.connection.dispose());
     const settings = async () => {
       const stored: unknown = await this.loadData();
       return stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};

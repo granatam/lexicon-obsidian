@@ -419,6 +419,50 @@ try {
   await checkHomeNavigation(touch, 44);
   await touch.setViewportSize({ width: 375, height: 667 });
   await checkHomeNavigation(touch);
+  const touchButton = (name) => touch.getByRole("button", { name, exact: true });
+  await touch
+    .getByRole("region", { name: "My languages" })
+    .getByLabel("Add language")
+    .press("Enter");
+  await touch.getByRole("searchbox", { name: "Search languages" }).fill("French");
+  await touchButton("Add French").press("Enter");
+  await touchButton("Add topic").press("Enter");
+  await touch.getByLabel("Topic name").fill("Mobile vocabulary");
+  await touchButton("Create topic").press("Enter");
+  await touch.getByRole("heading", { name: "Mobile vocabulary", exact: true }).waitFor();
+  assert.equal(await touchButton("Generate").count(), 0);
+  assert.equal(await touch.locator(".words-toolbar-divider").count(), 0);
+  await touchButton("Add word").press("Enter");
+  const editor = touch.getByRole("dialog", { name: "Add word" });
+  await editor.getByLabel("Word or phrase").fill("bonjour");
+  await editor.getByLabel("Meaning or translation", { exact: true }).fill("hi");
+  assert.equal(await editor.getByRole("button", { name: "Fill with AI" }).count(), 0);
+  assert.equal(await editor.getByLabel("Translate into").count(), 0);
+  await editor.getByRole("button", { name: "Add word", exact: true }).press("Enter");
+  await touchButton("Edit bonjour").press("Enter");
+  await touch.getByLabel("Meaning or translation", { exact: true }).fill("hello");
+  await touchButton("Save changes").press("Enter");
+  await touch.locator(".dictionary-meaning").getByText("hello", { exact: true }).waitFor();
+
+  await touch.locator(".topic-back").press("Enter");
+  await touchButton("Import words").press("Enter");
+  const csvDialog = touch.getByRole("dialog", { name: "Import words" });
+  assert.equal(await csvDialog.getByText(/ChatGPT|Automatically assign topics/).count(), 0);
+  assert.equal(await csvDialog.getByLabel("Translate into").count(), 0);
+  const csvFile = csvDialog.locator('input[type="file"]');
+  assert.equal(await csvFile.getAttribute("accept"), ".csv,text/csv");
+  await csvFile.setInputFiles({
+    name: "words.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from('\ufeffword,translation\r\n"au revoir, ami","goodbye, ""friend"""\r\n'),
+  });
+  await csvDialog.getByLabel("Destination topic").selectOption({ label: "Mobile vocabulary" });
+  await touchButton("Review CSV").press("Enter");
+  await touchButton("Import 1 selected").press("Enter");
+  await csvDialog.getByText("1 imported · 0 skipped · 0 failed", { exact: true }).waitFor();
+  await touchButton("Open destination topic").press("Enter");
+  await touchButton("Edit au revoir, ami").waitFor();
+  await touch.getByText('goodbye, "friend"', { exact: true }).waitFor();
   assert.deepEqual(touchErrors, []);
   await touch.close();
 
@@ -869,9 +913,7 @@ try {
   await touchSize(importAction);
   await importAction.click();
   await heading("Import words");
-  await text(
-    "ChatGPT sign-in needs a desktop loopback listener. AI is unavailable on Obsidian mobile.",
-  );
+  assert.equal(await page.getByText(/ChatGPT|Automatically assign topics/).count(), 0);
   await button("Close dialog").click();
   assert(await importAction.evaluate((el) => el === document.activeElement));
   assert.equal(await page.locator(".topic-link").count(), 5);
@@ -955,7 +997,7 @@ try {
     const title = await page.locator(".page-title").boundingBox();
     assert.equal(title.x, (await page.locator(".study-summary").boundingBox()).x);
     assert.equal(title.x, (await page.locator(".word-item").first().boundingBox()).x);
-    await page.locator(".words-toolbar-divider").waitFor();
+    assert.equal(await page.locator(".words-toolbar-divider").count(), 0);
     const toolbarButtons = await page
       .locator(".words-toolbar .actions :is(button, summary)")
       .evaluateAll((els) =>
@@ -966,7 +1008,7 @@ try {
       );
     assert.deepEqual(
       toolbarButtons.map(({ label }) => label),
-      ["Search words", "Filter", "Sort", "Generate", "Add word"],
+      ["Search words", "Filter", "Sort", "Add word"],
     );
     assert.equal(new Set(toolbarButtons.map(({ top }) => top)).size, 1);
     await fit();
@@ -1657,9 +1699,8 @@ try {
       .evaluateAll((sections) => sections.map((el) => el.open)),
     [false, false],
   );
-  await button("Fill with AI").click();
-  assert.equal(await page.locator(".word-editor").count(), 0);
-  await button("Back to draft").click();
+  assert.equal(await button("Fill with AI").count(), 0);
+  assert.equal(await page.getByLabel("Translate into").count(), 0);
   assert.equal(await meaningField().inputValue(), "taxi");
   await button("Add synonym").click();
   await page.getByLabel("Synonym 1").fill("taxicab");
@@ -1821,8 +1862,13 @@ try {
   await page.keyboard.press("Escape");
   await openLanguage("Spanish");
   await openTopic("Directions");
+  assert.equal(await page.locator(".words-toolbar-divider").count(), 1);
+  await button("Generate").click();
+  await text("Connect ChatGPT in Lexicon settings to generate words.");
+  await button("Cancel").click();
   await button("Edit la entrada").click();
   await button("Fill with AI").click();
+  await button("Continue with ChatGPT").waitFor();
   await accountMenu.press("Enter");
   await button("Add account").waitFor();
   await page.keyboard.press("Escape");
@@ -2067,7 +2113,7 @@ try {
   await importDialog.locator('input[type="file"]').setInputFiles(notesFile);
   await dropZone.evaluate((zone) => {
     const dataTransfer = new DataTransfer();
-    dataTransfer.items.add(new File(["unsupported"], "notes.csv"));
+    dataTransfer.items.add(new File(["unsupported"], "notes.json"));
     zone.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true }));
   });
   assert.match(await importDialog.getByRole("alert").innerText(), /Choose a JPEG, PNG, PDF or TXT/);

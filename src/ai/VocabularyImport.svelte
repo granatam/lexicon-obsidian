@@ -12,6 +12,7 @@
     type ConfirmedCard,
     type ImportResult,
   } from "../import";
+  import { csvAccept, csvRequirements, isCsv, readCsv } from "../csv-import";
   import { aiMessage } from "./chatgpt-auth";
   import { vocabularyRequest } from "./vocabulary-request";
   import type { VocabularyProvider } from "./chatgpt-provider";
@@ -35,7 +36,7 @@
     saving,
     dirty = $bindable(false),
   }: {
-    provider: VocabularyProvider;
+    provider?: VocabularyProvider;
     lib: Library;
     language: string;
     languageName: string;
@@ -73,6 +74,12 @@
   let suggestMissing = $state(false);
   let showPrivacy = $state(false);
   let file = $state.raw<File>();
+  let csv = $derived(!!file && isCsv(file));
+  let aiOptions = $derived(!!provider && !csv);
+  let manual = $derived(!aiOptions || mode === "manual");
+  let canRead = $derived(
+    !saving && !!file && (csv || (!!provider && !!translationLanguage)) && (!manual || !!topic),
+  );
   let input = $state<HTMLInputElement>();
   let sourceAction = $state<HTMLButtonElement>();
   let notice = $state("");
@@ -130,7 +137,13 @@
       return;
     }
     try {
-      sourceType(files[0]);
+      if (!isCsv(files[0])) {
+        if (!provider) {
+          notice = "Choose a CSV file.";
+          return;
+        }
+        sourceType(files[0]);
+      }
     } catch (error) {
       notice = aiMessage(error);
       return;
@@ -181,7 +194,7 @@
 
   function cancel() {
     request.cancel();
-    notice = "Extraction cancelled.";
+    notice = csv ? "CSV reading cancelled." : "Extraction cancelled.";
   }
 
   async function focusTitle() {
@@ -192,26 +205,42 @@
 
   async function extract() {
     const source = file;
-    const manualTopic = mode === "manual" ? topic : undefined;
-    if (
-      !source ||
-      !translationLanguage ||
-      saving ||
-      $request ||
-      (mode === "manual" && !manualTopic)
-    )
-      return;
+    if (!source || !canRead || $request) return;
+    const manualTopic = manual ? topic : undefined;
+    const ai = provider;
     // Keep indexes tied to the exact topic list authorized for this request.
-    const candidates = mode === "automatic" ? topics : undefined;
+    const candidates = manual ? undefined : topics;
     const options = {
       language: manualTopic?.studyLanguage ?? language,
       translationLanguage,
       suggestMissing,
       topicNames: candidates?.map(({ name }) => name),
     };
-    const cards = await request.run((signal) =>
-      extractFile(provider, options, source, loadPdfJs, signal, (message) => (progress = message)),
-    );
+    const cards = await request.run(async (signal): Promise<Candidate[] | undefined> => {
+      if (isCsv(source)) {
+        progress = "Reading CSV…";
+        try {
+          return (await readCsv(source)).map(({ word, translation }) => ({
+            word,
+            uncertain: false,
+            meanings: [{ translations: [translation], examples: [], generated: false }],
+          }));
+        } catch (error) {
+          if (!signal.aborted)
+            notice = error instanceof Error ? error.message : "Could not read the CSV file.";
+          return;
+        }
+      }
+      if (ai)
+        return extractFile(
+          ai,
+          options,
+          source,
+          loadPdfJs,
+          signal,
+          (message) => (progress = message),
+        );
+    });
     if (!cards) return;
     total = cards.length;
     const proposals = new Map<string, string>();
@@ -485,12 +514,12 @@
     </div>
   {:else if $request}
     <p role="status">{progress}</p>
-    <button class="quiet" onclick={cancel}>Cancel extraction</button>
+    <button class="quiet" onclick={cancel}>{csv ? "Cancel reading" : "Cancel extraction"}</button>
   {:else}
     <input
       hidden
       type="file"
-      accept={sourceAccept}
+      accept={provider ? `${sourceAccept},${csvAccept}` : csvAccept}
       bind:this={input}
       onchange={(e) => {
         choose(e.currentTarget.files);
@@ -530,7 +559,7 @@
           <strong>Choose a file or drop it here</strong>
         </button>
         <div class="import-formats">
-          <small id={formatsId}>JPG, PNG, PDF or TXT</small>
+          <small id={formatsId}>{provider ? "CSV, JPG, PNG, PDF or TXT" : "CSV"}</small>
           <button
             class="quiet icon file-requirements-trigger"
             aria-label="File requirements"
@@ -543,26 +572,31 @@
     </div>
     <div class="file-requirements" id={requirementsId} popover="auto">
       <h3>File requirements</h3>
-      <p>Choose one non-empty file. {sourceLimits}.</p>
-      <p>
-        Photos must be 25 megapixels or less. PDFs must be unlocked. Export Goodnotes pages as PDF
-        or images, and convert HEIC or HEIF photos to JPG or PNG.
-      </p>
+      <p>{csvRequirements}</p>
+      {#if provider}
+        <p>Choose one non-empty file. {sourceLimits}.</p>
+        <p>
+          Photos must be 25 megapixels or less. PDFs must be unlocked. Export Goodnotes pages as PDF
+          or images, and convert HEIC or HEIF photos to JPG or PNG.
+        </p>
+      {/if}
       <div class="actions editor-footer">
         <button popovertarget={requirementsId} popovertargetaction="hide">Done</button>
       </div>
     </div>
     <fieldset class="import-options" disabled={saving}>
       <legend>Organize words</legend>
-      <label class="import-option automatic-topics">
-        <input type="radio" name={`${importId}-topic`} bind:group={mode} value="automatic" />
-        <Icon name="sparkles" /> Automatically assign topics
-      </label>
-      <label class="import-option">
-        <input type="radio" name={`${importId}-topic`} bind:group={mode} value="manual" />
-        <Icon name="folder" /> Choose a topic
-      </label>
-      {#if mode === "manual"}
+      {#if aiOptions}
+        <label class="import-option automatic-topics">
+          <input type="radio" name={`${importId}-topic`} bind:group={mode} value="automatic" />
+          <Icon name="sparkles" /> Automatically assign topics
+        </label>
+        <label class="import-option">
+          <input type="radio" name={`${importId}-topic`} bind:group={mode} value="manual" />
+          <Icon name="folder" /> Choose a topic
+        </label>
+      {/if}
+      {#if manual}
         <select
           aria-label="Destination topic"
           bind:this={topicControl}
@@ -580,46 +614,47 @@
         <p class="caption">Use matching topics or suggest new ones for you to review.</p>
       {/if}
     </fieldset>
-    <fieldset class="import-options" disabled={saving}>
-      <legend>Translation</legend>
-      <TranslationLanguage value={translationLanguage} change={chooseTranslation} />
-      <label class="import-option">
-        <input type="checkbox" bind:checked={suggestMissing} /> Fill in missing translations
-      </label>
-      <p class="caption">Existing glosses in another language are translated for you to review.</p>
-    </fieldset>
-    <div class="import-privacy">
-      <p class="caption">
-        Extraction sends source content to ChatGPT. Only share what you have permission to send.
-      </p>
-      <details class="privacy-disclosure" bind:open={showPrivacy}>
-        <summary><Icon name="chevron" /> What is shared?</summary>
-        <div class="caption import-privacy-details">
-          <p>
-            Your configured ChatGPT model receives the source content, the study and translation
-            languages, and whether to fill in missing translations. Requests use your ChatGPT plan.
-          </p>
-          <p>
-            {#if mode === "manual"}
-              Your chosen topic name stays local.
-            {:else if topics.length}
-              Automatic assignment also sends existing topic names in this language.
-            {/if}
-            Existing vocabulary stays local.
-          </p>
-          <p>Photos and single-page PDFs sent as files include any embedded metadata.</p>
-        </div>
-      </details>
-    </div>
+    {#if aiOptions}
+      <fieldset class="import-options" disabled={saving}>
+        <legend>Translation</legend>
+        <TranslationLanguage value={translationLanguage} change={chooseTranslation} />
+        <label class="import-option">
+          <input type="checkbox" bind:checked={suggestMissing} /> Fill in missing translations
+        </label>
+        <p class="caption">
+          Existing glosses in another language are translated for you to review.
+        </p>
+      </fieldset>
+      <div class="import-privacy">
+        <p class="caption">
+          Extraction sends source content to ChatGPT. Only share what you have permission to send.
+        </p>
+        <details class="privacy-disclosure" bind:open={showPrivacy}>
+          <summary><Icon name="chevron" /> What is shared?</summary>
+          <div class="caption import-privacy-details">
+            <p>
+              Your configured ChatGPT model receives the source content, the study and translation
+              languages, and whether to fill in missing translations. Requests use your ChatGPT
+              plan.
+            </p>
+            <p>
+              {#if mode === "manual"}
+                Your chosen topic name stays local.
+              {:else if topics.length}
+                Automatic assignment also sends existing topic names in this language.
+              {/if}
+              Existing vocabulary stays local.
+            </p>
+            <p>Photos and single-page PDFs sent as files include any embedded metadata.</p>
+          </div>
+        </details>
+      </div>
+    {/if}
     {#if notice}<p role="alert">{notice}</p>{/if}
     <div class="actions editor-footer">
       <button class="quiet" onclick={close}>Cancel</button>
-      <button
-        class="primary"
-        disabled={saving || !file || !translationLanguage || (mode === "manual" && !topic)}
-        onclick={extract}
-      >
-        Extract words
+      <button class="primary" disabled={!canRead} onclick={extract}>
+        {aiOptions ? "Extract words" : "Review CSV"}
       </button>
     </div>
   {/if}
