@@ -267,6 +267,9 @@
   width: 0;
 }
 .pf .sidebar {
+  --sidebar-action-icon-size: 16px;
+  --sidebar-action-inset: calc((var(--control) - var(--sidebar-action-icon-size)) / 2);
+  --sidebar-row-inset: max(var(--space-12), var(--sidebar-action-inset));
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -303,11 +306,24 @@
   inset-inline-start: max(var(--space-12), 100% - var(--control) - var(--space-12));
   z-index: 1;
 }
+.pf .sidebar :is(.language-nav-header, .language-nav-list, .settings-nav) {
+  /* Keep the same content edges when the platform reserves space for scrollbars. */
+  scrollbar-gutter: stable;
+}
+.pf .sidebar :is(.language-nav-header, .settings-nav) {
+  flex: none;
+  overflow: hidden;
+}
 .pf .language-nav-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-inline-start: var(--space-12);
+  padding-inline: var(--sidebar-row-inset)
+    calc(var(--sidebar-row-inset) - var(--sidebar-action-inset));
+}
+.pf .language-nav-header .icon svg {
+  width: var(--sidebar-action-icon-size);
+  height: var(--sidebar-action-icon-size);
 }
 .pf .language-nav {
   display: flex;
@@ -318,7 +334,6 @@
   overflow: auto;
 }
 .pf .nav-count {
-  margin-inline-start: auto;
   font-weight: 400;
 }
 .pf .settings-nav {
@@ -337,8 +352,20 @@
   text-align: start;
   border: none;
   border-radius: var(--radius);
-  padding-inline: var(--space-12);
+  padding-inline: var(--sidebar-row-inset);
   color: var(--muted);
+}
+.pf button.nav-item:not(.brand) {
+  display: grid;
+  grid-template-columns: max(var(--space-24), 1.3em) minmax(0, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: max-content;
+}
+.pf .nav-item > :is(.flag, svg) {
+  justify-self: center;
+}
+.pf .nav-item > .flag {
+  display: grid;
 }
 .pf .sidebar-top button.brand {
   width: auto;
@@ -364,11 +391,6 @@
 .pf .due-count,
 .pf .activity-streak svg {
   color: var(--accent-text);
-}
-.pf .nav-item span:not(.flag, .brand-mark) {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 .pf .activity-streak {
   display: inline-flex;

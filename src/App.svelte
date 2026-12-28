@@ -1073,7 +1073,8 @@
               aria-current={section === "settings" ? "page" : undefined}
               onclick={() => navigate("settings")}
             >
-              <Icon name="settings" /> Settings
+              <Icon name="settings" />
+              <span>Settings</span>
             </button>
           </div>
         </nav>

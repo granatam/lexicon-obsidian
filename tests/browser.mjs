@@ -1569,6 +1569,41 @@ try {
   assert.equal((await spanishSidebarCount.textContent()).trim(), practice);
   assert.equal(await spanishSidebarCount.getAttribute("aria-label"), `${practice} to practice`);
   await checkStudySummary(practice, fresh, 2 / 2003, "2 of 2,003 words introduced");
+
+  // Sidebar geometry stays consistent when switching between a language and Settings.
+  {
+    await resizePane(1150);
+    const sidebarSettings = sidebar.getByRole("button", { name: "Settings", exact: true });
+    const spanishRow = await spanishSidebarButton.boundingBox();
+    const settingsRow = await sidebarSettings.boundingBox();
+    assert.equal(spanishRow.x, settingsRow.x);
+    assert.equal(spanishRow.width, settingsRow.width);
+    assert.equal(spanishRow.height, settingsRow.height);
+    const flag = await spanishSidebarButton.locator(".flag").boundingBox();
+    const gear = await sidebarSettings.locator("svg").boundingBox();
+    assert(Math.abs(flag.x + flag.width / 2 - (gear.x + gear.width / 2)) < 0.5);
+    assert.equal(
+      (await spanishSidebarButton.locator("span:not(.flag)").boundingBox()).x,
+      (await sidebarSettings.locator("span").boundingBox()).x,
+    );
+    const count = await spanishSidebarCount.boundingBox();
+    const addIcon = await sidebar
+      .getByRole("button", { name: "Add language" })
+      .locator("svg")
+      .boundingBox();
+    assert.equal(count.x + count.width, addIcon.x + addIcon.width);
+    const label = await sidebar.getByText("Languages", { exact: true }).boundingBox();
+    assert.equal(label.x - spanishRow.x, spanishRow.x + spanishRow.width - (count.x + count.width));
+    assert(label.x > spanishRow.x);
+    await sidebarSettings.click();
+    await heading("Settings");
+    assert.deepEqual(await spanishSidebarButton.boundingBox(), spanishRow);
+    assert.deepEqual(await sidebarSettings.boundingBox(), settingsRow);
+    await spanishSidebarButton.click();
+    await heading("Spanish");
+    await resizePane(390);
+  }
+
   await openTopic("Food & drinks");
   await checkStudySummary(practice, fresh, 2 / 2003, "2 of 2,003 words introduced");
 
