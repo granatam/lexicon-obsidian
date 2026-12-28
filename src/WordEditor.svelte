@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, untrack } from "svelte";
+  import { getContext, mount, onMount, tick, unmount, untrack } from "svelte";
   import { draftContent, type Card, type CardContent, type Deck } from "./codec";
   import {
     completeMeaning,
@@ -15,6 +15,7 @@
   import { autocomplete } from "./ai/generation";
   import { vocabularyRequest } from "./ai/vocabulary-request";
   import AiSettings from "./ai/AiSettings.svelte";
+  import DialogContent, { dialogFooter } from "./DialogContent.svelte";
   import MeaningTranslations from "./ai/MeaningTranslations.svelte";
   import MeaningExamples from "./ai/MeaningExamples.svelte";
   import MeaningDetails from "./ai/MeaningDetails.svelte";
@@ -22,6 +23,7 @@
   import TranslationLanguage from "./ai/TranslationLanguage.svelte";
   import Icon from "./Icon.svelte";
   let {
+    discard,
     editing,
     topic,
     language,
@@ -37,6 +39,7 @@
     remove,
     deleting,
   }: {
+    discard: boolean;
     editing?: Card;
     topic?: Deck;
     language: string;
@@ -52,6 +55,13 @@
     remove: (card: Card, trigger: HTMLElement) => void;
     deleting: boolean;
   } = $props();
+  const formId = $props.id();
+  const footer = getContext<HTMLElement>(dialogFooter);
+  onMount(() => {
+    const actions = mount(DialogContent, { target: footer, props: { children: Actions } });
+    return () => void unmount(actions);
+  });
+
   const blankMeaning = (): Meaning => ({ id: id(), translations: [""], examples: [] });
   const draft = $state(
     untrack(() => ({
@@ -213,7 +223,7 @@
     {/if}
     <button class="quiet" onclick={returnToDraft}>Back to draft</button>
   {:else}
-    <form class="stack editor word-editor" onsubmit={submit}>
+    <form id={formId} class="stack editor word-editor" onsubmit={submit}>
       <p class="caption">{languageName} · {topic?.name}</p>
       <label class="field">
         Word or phrase
@@ -347,25 +357,30 @@
           {/each}
         </div>
       </details>
-      <div class="toolbar editor-footer">
-        {#if editing}
-          {const card = $derived(editing)}
-          <button
-            type="button"
-            class="quiet delete-link"
-            disabled={busy}
-            onclick={(e) => remove(card, e.currentTarget)}
-          >
-            Delete
-          </button>
-        {/if}
-        <div class="actions">
-          <button type="button" disabled={busy} onclick={cancel}>Cancel</button>
-          <button class="primary" disabled={busy || $request || !valid}>
-            {busy ? "Saving…" : editing ? "Save changes" : "Add word"}
-          </button>
-        </div>
-      </div>
     </form>
   {/if}
 {/if}
+
+{#snippet Actions()}
+  {#if !discard && !deleting && !aiReview && !(connectPanel && chatGPT)}
+    <div class="toolbar editor">
+      {#if editing}
+        {const card = $derived(editing)}
+        <button
+          type="button"
+          class="quiet delete-link"
+          disabled={busy}
+          onclick={(e) => remove(card, e.currentTarget)}
+        >
+          Delete
+        </button>
+      {/if}
+      <div class="actions">
+        <button type="button" disabled={busy} onclick={cancel}>Cancel</button>
+        <button type="submit" form={formId} class="primary" disabled={busy || $request || !valid}>
+          {busy ? "Saving…" : editing ? "Save changes" : "Add word"}
+        </button>
+      </div>
+    </div>
+  {/if}
+{/snippet}

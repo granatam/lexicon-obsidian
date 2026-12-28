@@ -19,7 +19,43 @@
 <script lang="ts">
   import { mount, onMount, tick, unmount, type Snippet } from "svelte";
   import { Platform } from "obsidian";
-  import DialogContent from "./DialogContent.svelte";
+  import DialogContent, { dialogFooter } from "./DialogContent.svelte";
+
+  function fitEditorViewport({ containerEl, contentEl }: Modal) {
+    const viewport = containerEl.ownerDocument.defaultView?.visualViewport;
+    function updateViewport() {
+      if (!viewport) return;
+      containerEl.style.setProperty("--editor-viewport-top", `${viewport.offsetTop}px`);
+      containerEl.style.setProperty("--editor-viewport-left", `${viewport.offsetLeft}px`);
+      containerEl.style.setProperty("--editor-viewport-width", `${viewport.width}px`);
+      containerEl.style.setProperty("--editor-viewport-height", `${viewport.height}px`);
+    }
+    updateViewport();
+    viewport?.addEventListener("resize", updateViewport);
+    viewport?.addEventListener("scroll", updateViewport);
+
+    // The host can resize the available area via CSS alone when the keyboard opens.
+    const observer = new ResizeObserver(() => {
+      const focused = contentEl.ownerDocument.activeElement;
+      if (!focused?.matches("textarea, input, select") || !contentEl.contains(focused)) return;
+      const body = contentEl.getBoundingClientRect();
+      const field = focused.getBoundingClientRect();
+      if (field.height > body.height) {
+        if (field.top >= body.bottom || field.bottom <= body.top)
+          contentEl.scrollTop += field.top - body.top;
+      } else if (field.top < body.top) {
+        contentEl.scrollTop += field.top - body.top;
+      } else if (field.bottom > body.bottom) {
+        contentEl.scrollTop += field.bottom - body.bottom;
+      }
+    });
+    observer.observe(containerEl);
+    return () => {
+      observer.disconnect();
+      viewport?.removeEventListener("resize", updateViewport);
+      viewport?.removeEventListener("scroll", updateViewport);
+    };
+  }
 
   let {
     app,
@@ -35,11 +71,18 @@
     dismiss: () => void;
     restoreFocus?: HTMLElement | null;
     fallbackFocus?: () => HTMLElement | null | undefined;
-    variant?: "search";
+    variant?: "search" | "editor";
     children: Snippet;
   } = $props();
   const titleId = $props.id();
   let opened = $state.raw<Modal>();
+
+  $effect(() => {
+    if (!opened) return;
+    const modal = opened;
+    modal.containerEl.classList.toggle("lexicon-editor", variant === "editor");
+    if (variant === "editor" && Platform.isMobile) return fitEditorViewport(modal);
+  });
 
   $effect(() => {
     if (!opened) return;
@@ -97,7 +140,14 @@
     }
     header.append(modal.titleEl, close);
     modal.contentEl.before(header);
-    const content = mount(DialogContent, { target: modal.contentEl, props: { children: Body } });
+    const footer = modal.modalEl.ownerDocument.createElement("footer");
+    footer.className = "pf lexicon-editor-footer";
+    modal.contentEl.after(footer);
+    const content = mount(DialogContent, {
+      target: modal.contentEl,
+      props: { children: Body },
+      context: new Map([[dialogFooter, footer]]),
+    });
     modal.modalEl.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         const popover = modal.contentEl.querySelector<HTMLElement>('[popover="auto"]');

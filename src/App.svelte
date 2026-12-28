@@ -1479,6 +1479,7 @@
   <Dialog
     {app}
     title={dialogTitle(dialog)}
+    variant={wordDraft ? "editor" : undefined}
     dismiss={requestDialogClose}
     restoreFocus={dialogTrigger}
     fallbackFocus={() => (screen === "list" ? main?.querySelector("h1") : undefined)}
@@ -1685,6 +1686,7 @@
         {const wordTopic = $derived(languageDecks.find((d) => d.id === deckId))}
         <WordEditor
           bind:this={wordEditor}
+          {discard}
           editing={card}
           topic={wordTopic}
           {language}

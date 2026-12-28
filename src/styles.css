@@ -10,7 +10,8 @@
 }
 
 .pf-host > .pf,
-.pf.dialog-body {
+.pf.dialog-body,
+.pf.lexicon-editor-footer {
   /* Map the plugin's roles to Obsidian's theme. System colors support the standalone view. */
   --surface: var(--background-primary, Canvas);
   --sidebar: var(--background-secondary, var(--surface));
@@ -73,7 +74,7 @@
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 }
-.theme-dark :is(.pf-host > .pf, .pf.dialog-body) {
+.theme-dark :is(.pf-host > .pf, .pf.dialog-body, .pf.lexicon-editor-footer) {
   --nav-active: rgb(150 112 235 / 18%);
   --accent-text: #c1a8ff;
   --on-accent: #10081f;
@@ -1373,8 +1374,72 @@
 .pf.dialog-body form > .field {
   width: 100%;
 }
-.lexicon-dialog .modal:has(.word-editor, .ai-review-title, .word-ai-connection) {
-  width: min(510px, calc(100% - 24px));
+.modal-container.lexicon-dialog.lexicon-editor {
+  --editor-top: var(--editor-viewport-top, 0px);
+  /* The keyboard can shrink the visual viewport or be reported by Obsidian alone. */
+  --editor-height: min(
+    var(--editor-viewport-height, 100dvh),
+    calc(100dvh - var(--editor-top)),
+    calc(100vh - var(--keyboard-height, 0px) - var(--editor-top))
+  );
+  --editor-spacing: clamp(4px, calc(var(--editor-height) * 0.04), 16px);
+  --editor-width: calc(100% - 24px);
+  --editor-max-height: calc(var(--editor-height) - 2 * var(--editor-spacing));
+}
+.is-mobile .modal-container.lexicon-dialog.lexicon-editor {
+  --editor-width: 100%;
+  --editor-max-height: 100%;
+  position: fixed;
+  inset: var(--editor-top) auto auto var(--editor-viewport-left, 0px);
+  box-sizing: border-box;
+  width: var(--editor-viewport-width, 100%);
+  height: var(--editor-height);
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: max(var(--editor-spacing), var(--safe-area-inset-top, 0px), env(safe-area-inset-top))
+    max(12px, var(--safe-area-inset-right, 0px), env(safe-area-inset-right))
+    max(var(--editor-spacing), var(--safe-area-inset-bottom, 0px), env(safe-area-inset-bottom))
+    max(12px, var(--safe-area-inset-left, 0px), env(safe-area-inset-left));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: clip;
+}
+.modal-container.lexicon-dialog.lexicon-editor > .modal {
+  position: relative;
+  inset: auto;
+  margin: auto;
+  width: min(42rem, var(--editor-width));
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  max-height: var(--editor-max-height);
+  padding-block: var(--editor-spacing);
+  gap: var(--editor-spacing);
+}
+.modal-container.lexicon-dialog.lexicon-editor > .modal:has(.danger) {
+  width: min(410px, var(--editor-width));
+}
+.lexicon-editor .lexicon-dialog-header > .modal-title {
+  white-space: normal;
+  max-width: none;
+}
+.lexicon-dialog.lexicon-editor .modal-content {
+  display: block;
+  flex: 0 1 auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+}
+.lexicon-editor-footer {
+  display: none;
+}
+.lexicon-editor-footer:has(> .toolbar) {
+  display: block;
+  flex: none;
 }
 .pf .word-editor {
   justify-items: stretch;

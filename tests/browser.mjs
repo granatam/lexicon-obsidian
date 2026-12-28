@@ -338,6 +338,9 @@ async function openLexicon(page, { mockClock = true } = {}) {
         Modal,
         Notice,
         Platform: {
+          get isMobile() {
+            return matchMedia("(pointer: coarse)").matches;
+          },
           get isPhone() {
             return !!window.mockPhone;
           },
@@ -466,6 +469,52 @@ async function checkDialogHeader(dialog) {
   });
 }
 
+async function checkEditorLayout(editor, { scrolls, top = 0, bottom, left = 0, right }) {
+  const layout = await editor.evaluate((modal) => {
+    const body = modal.querySelector(".modal-content");
+    const header = modal.querySelector(".lexicon-dialog-header");
+    const footer = modal.querySelector(".lexicon-editor-footer");
+    const lastField = body.querySelector(".word-editor").lastElementChild;
+    const start = body.scrollTop;
+    const fixedRows = () => [
+      header.getBoundingClientRect().top,
+      footer.getBoundingClientRect().top,
+    ];
+    const before = fixedRows();
+    body.scrollTop = body.scrollHeight;
+    const deadSpace =
+      body.getBoundingClientRect().bottom - lastField.getBoundingClientRect().bottom;
+    const rowsStayedPut = before.every((position, index) => position === fixedRows()[index]);
+    body.scrollTop = start;
+    return {
+      bounds: modal.getBoundingClientRect().toJSON(),
+      scrolls: body.scrollHeight > body.clientHeight + 1,
+      deadSpace,
+      rowsStayedPut,
+      separateRows:
+        header.getBoundingClientRect().bottom <= body.getBoundingClientRect().top &&
+        body.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top,
+      hasOtherScrollers: [modal, ...body.querySelectorAll("*")].some(
+        (el) =>
+          !el.matches("input, textarea, select") &&
+          el.scrollHeight > el.clientHeight + 1 &&
+          ["auto", "scroll"].includes(getComputedStyle(el).overflowY),
+      ),
+      footerTargets: [...footer.querySelectorAll("button")].map((button) => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      }),
+    };
+  });
+  assert.equal(layout.scrolls, scrolls);
+  assert(Math.abs(layout.deadSpace) <= 1, JSON.stringify(layout));
+  assert(layout.rowsStayedPut && layout.separateRows && !layout.hasOtherScrollers);
+  assert.deepEqual(layout.footerTargets, [true, true, true]);
+  assert(layout.bounds.left >= left && layout.bounds.right <= right, JSON.stringify(layout));
+  assert(layout.bounds.top >= top && layout.bounds.bottom <= bottom, JSON.stringify(layout));
+  return layout.bounds;
+}
+
 try {
   const touch = await browser.newPage({
     viewport: { width: 768, height: 1024 },
@@ -506,9 +555,83 @@ try {
   assert.equal(await editor.getByLabel("Translate into").count(), 0);
   await editor.getByRole("button", { name: "Add word", exact: true }).press("Enter");
   await touchButton("Edit bonjour").press("Enter");
+  const edit = touch.getByRole("dialog", { name: "Edit word" });
+  const hostModalStyles = await touch.addStyleTag({
+    content: `.is-tablet.has-trailing-rail .modal-container { padding-right: var(--safe-area-inset-right); }
+      .is-phone .modal.mod-lg { height: 100%; margin-top: auto; }
+      .is-phone .modal-content { display: flex; padding: 16px 24px; }
+      .is-mobile { --safe-area-inset-top: 24px; --safe-area-inset-right: 36px; --safe-area-inset-left: 20px; }`,
+  });
+  await touch.evaluate(() =>
+    document.body.classList.add("is-mobile", "is-tablet", "has-trailing-rail"),
+  );
+  await edit.evaluate((el) => el.classList.add("mod-lg"));
+  await touch.setViewportSize({ width: 768, height: 1024 });
+  await touch.waitForFunction(
+    () =>
+      document
+        .querySelector(".lexicon-editor")
+        .style.getPropertyValue("--editor-viewport-width") === "768px",
+  );
+  const short = await checkEditorLayout(edit, {
+    scrolls: false,
+    top: 24,
+    bottom: 990,
+    left: 20,
+    right: 732,
+  });
+  assert(short.width > 510 && short.height < 650, JSON.stringify(short));
+  const examples = edit.getByText("Examples and hints", { exact: true });
+  const details = edit.getByText("Additional details", { exact: true });
+  await examples.tap();
+  await details.tap();
+  const expanded = await checkEditorLayout(edit, { scrolls: false, bottom: 990, right: 732 });
+  assert(expanded.height > short.height);
+
+  await touch.setViewportSize({ width: 1024, height: 768 });
+  const context = edit.getByLabel("Usage context");
+  await context.focus();
+  await touch.evaluate(() =>
+    document.documentElement.style.setProperty("--keyboard-height", "460px"),
+  );
+  await checkEditorLayout(edit, { scrolls: true, top: 24, bottom: 308, right: 988 });
+  await touch.waitForFunction(() => {
+    const field = document.activeElement;
+    const body = field?.closest(".modal-content");
+    return body && field.getBoundingClientRect().bottom <= body.getBoundingClientRect().bottom + 1;
+  });
+  await touch.evaluate(() => {
+    document.documentElement.style.removeProperty("--keyboard-height");
+    document.body.classList.replace("is-tablet", "is-phone");
+    document.body.classList.remove("has-trailing-rail");
+  });
+  await touch.setViewportSize({ width: 375, height: 667 });
+  // Simulate an OS keyboard that resizes and pans the visual viewport without
+  // changing the layout viewport or Obsidian's keyboard variable.
+  await touch.evaluate(() => {
+    Object.defineProperties(visualViewport, {
+      height: { configurable: true, value: 320 },
+      offsetTop: { configurable: true, value: 40 },
+    });
+    visualViewport.dispatchEvent(new Event("resize"));
+  });
+  await checkEditorLayout(edit, { scrolls: true, top: 64, bottom: 360, left: 20, right: 339 });
+  await touch.evaluate(() => {
+    delete visualViewport.height;
+    delete visualViewport.offsetTop;
+    visualViewport.dispatchEvent(new Event("resize"));
+  });
+  await checkEditorLayout(edit, { scrolls: true, bottom: 633, right: 339 });
+  await details.tap();
+  await examples.tap();
+  const collapsed = await checkEditorLayout(edit, { scrolls: false, bottom: 633, right: 339 });
+  assert(collapsed.height < 575, JSON.stringify(collapsed));
+
   await touch.getByLabel("Meaning or translation", { exact: true }).fill("hello");
   await touchButton("Save changes").press("Enter");
   await touch.locator(".dictionary-meaning").getByText("hello", { exact: true }).waitFor();
+  await hostModalStyles.evaluate((el) => el.remove());
+  await touch.evaluate(() => document.body.classList.remove("is-mobile", "is-phone"));
 
   await touch.locator(".topic-back").press("Enter");
   await touchButton("Import words").press("Enter");
