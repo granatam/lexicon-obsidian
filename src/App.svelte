@@ -1305,12 +1305,13 @@
                 {:else}<span role="status">{savingDefaults ? "Saving…" : defaultsNotice}</span>{/if}
               </div>
             </section>
-            <AiSettings
-              provider={chatGPT.provider}
-              reason={chatGPT.reason}
-              changed={(connected) => (aiConnected = connected)}
-              welcome={() => showDialog({ kind: "ai-welcome" })}
-            />
+            {#if chatGPT.provider}
+              <AiSettings
+                provider={chatGPT.provider}
+                changed={(connected) => (aiConnected = connected)}
+                welcome={() => showDialog({ kind: "ai-welcome" })}
+              />
+            {/if}
             <section class="panel-section">
               <h2>Data and maintenance</h2>
               <dl class="preference-rows">

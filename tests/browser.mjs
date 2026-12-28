@@ -1707,8 +1707,19 @@ try {
   assert.equal(await page.getByLabel("Hint", { exact: true }).inputValue(), "On the road");
   await button("Close dialog").click();
   await button("Settings").filter({ visible: true }).click();
-  await text(
-    "ChatGPT sign-in needs a desktop loopback listener. AI is unavailable on Obsidian mobile.",
+  const preferences = page.locator(".preferences");
+  assert.equal(await preferences.locator(":scope > *").count(), 2);
+  assert.deepEqual(await preferences.getByRole("heading").allTextContents(), [
+    "Study defaults",
+    "Data and maintenance",
+  ]);
+  assert.equal(await preferences.getByText(/ChatGPT|Manage usage/).count(), 0);
+  assert(
+    await preferences.evaluate((grid) => {
+      const [study, maintenance] = grid.children;
+      const gap = maintenance.getBoundingClientRect().top - study.getBoundingClientRect().bottom;
+      return Math.abs(gap - parseFloat(getComputedStyle(grid).rowGap)) <= 1;
+    }),
   );
 
   await openLanguage("Spanish");
