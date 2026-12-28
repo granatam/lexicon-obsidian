@@ -402,12 +402,55 @@ async function checkMenuLayout(panel, minRowHeight) {
 
 async function checkHomeNavigation(page, headerHeight) {
   const sidebar = page.locator(".sidebar");
-  const home = page.getByRole("button", { name: "Lexicon — Home" }).filter({ visible: true });
-  if (headerHeight === undefined) {
+  const home = sidebar.getByRole("button", { name: "Lexicon — Home" });
+  const activate = (await page.evaluate(() => matchMedia("(pointer: coarse)").matches))
+    ? (control, options) => control.tap(options)
+    : (control, options) => control.click(options);
+  const narrow = headerHeight === undefined;
+  const opener = page.locator(".drawer-toggle");
+  if (narrow) {
+    await opener.waitFor();
     assert(!(await sidebar.isVisible()));
-    assert(await page.locator(".mobile-nav").isVisible());
+    assert.equal(await opener.getAttribute("aria-expanded"), "false");
+    const heading = page.locator(".page-title");
+    const content = page.locator(".library");
+    const nativeHeader = page.locator(".view-header");
+    const bounds = await content.boundingBox();
+    const title = await heading.boundingBox();
+    const header = await nativeHeader.boundingBox();
+    const toggle = await opener.boundingBox();
+    assert(toggle.x + toggle.width <= title.x);
+    assert(toggle.width >= 44 && toggle.height >= 44);
+
+    await activate(opener);
+    const close = sidebar.getByRole("button", { name: "Close sidebar" });
+    await close.waitFor();
+    assert.equal(await opener.getAttribute("aria-expanded"), "true");
+    assert.equal(await opener.getAttribute("aria-controls"), await sidebar.getAttribute("id"));
+    assert.deepEqual(await content.boundingBox(), bounds);
+    assert.deepEqual(await heading.boundingBox(), title);
+    assert.deepEqual(await nativeHeader.boundingBox(), header);
+    assert(await content.evaluate((el) => el.inert));
+    const drawer = await sidebar.boundingBox();
+    assert.equal(drawer.x, bounds.x);
+    assert.equal(drawer.y, bounds.y);
+    assert.equal(drawer.height, bounds.height);
+    assert(drawer.width < bounds.width);
+    assert(await close.evaluate((el) => el === el.ownerDocument.activeElement));
+
+    await close.press("Escape");
+    await sidebar.waitFor({ state: "hidden" });
+    assert(await opener.evaluate((el) => el === el.ownerDocument.activeElement));
+    assert(!(await content.evaluate((el) => el.inert)));
+    await activate(opener);
+    await activate(page.locator(".sidebar-backdrop"), {
+      position: { x: bounds.width - 10, y: 30 },
+    });
+    await sidebar.waitFor({ state: "hidden" });
+    assert(await opener.evaluate((el) => el === el.ownerDocument.activeElement));
+    await activate(opener);
   } else {
-    assert(await sidebar.isVisible());
+    await sidebar.waitFor();
     assert(
       await home.evaluate(
         (el) => getComputedStyle(el).fontSize === getComputedStyle(el.closest(".sidebar")).fontSize,
@@ -431,14 +474,20 @@ async function checkHomeNavigation(page, headerHeight) {
     };
   });
   assert.deepEqual(title, { lines: 1, fits: true });
-  const activate = (await page.evaluate(() => matchMedia("(pointer: coarse)").matches))
-    ? (control) => control.tap()
-    : (control) => control.click();
-  await activate(page.getByRole("button", { name: "Settings", exact: true }));
+  await activate(sidebar.getByRole("button", { name: "Settings", exact: true }));
   await page.getByRole("heading", { name: "Settings", exact: true }).waitFor();
+  if (narrow) {
+    await sidebar.waitFor({ state: "hidden" });
+    await activate(opener);
+  }
   await activate(home);
   await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  if (narrow) {
+    await sidebar.waitFor({ state: "hidden" });
+    await activate(opener);
+  }
   assert.equal(await home.getAttribute("aria-current"), "page");
+  if (narrow) await activate(sidebar.getByRole("button", { name: "Close sidebar" }));
 }
 
 async function checkDialogHeader(dialog) {
@@ -531,15 +580,34 @@ try {
   await checkHomeNavigation(touch, 44);
   await touch.setViewportSize({ width: 1024, height: 768 });
   await checkHomeNavigation(touch, 44);
+  await touch.locator("#host").evaluate((el) => (el.style.width = "512px"));
+  await checkHomeNavigation(touch);
+  await touch.locator("#host").evaluate((el) => (el.style.width = ""));
   await touch.setViewportSize({ width: 375, height: 667 });
   await checkHomeNavigation(touch);
   const touchButton = (name) => touch.getByRole("button", { name, exact: true });
+  const drawer = touch.getByRole("navigation", { name: "Navigation" });
+  const drawerAddLanguage = drawer.getByRole("button", { name: "Add language", exact: true });
+  await touchButton("Open sidebar").tap();
+  await drawerAddLanguage.tap();
+  await touch.getByRole("dialog", { name: "Add language", exact: true }).waitFor();
+  assert(!(await touch.locator(".sidebar").isVisible()));
+  await touchButton("Close dialog").tap();
   await touch
-    .getByRole("region", { name: "My languages" })
-    .getByLabel("Add language")
-    .press("Enter");
+    .getByRole("dialog", { name: "Add language", exact: true })
+    .waitFor({ state: "hidden" });
+  assert(await touchButton("Open sidebar").evaluate((el) => el === el.ownerDocument.activeElement));
+  await touchButton("Open sidebar").tap();
+  await drawerAddLanguage.tap();
   await touch.getByRole("searchbox", { name: "Search languages" }).fill("French");
   await touchButton("Add French").press("Enter");
+  await touch.getByRole("heading", { name: "French", exact: true }).waitFor();
+  await touchButton("Open sidebar").tap();
+  await touchButton("Lexicon — Home").tap();
+  await touchButton("Open sidebar").tap();
+  await drawer.getByRole("button", { name: "French", exact: true }).tap();
+  await touch.getByRole("heading", { name: "French", exact: true }).waitFor();
+  assert(!(await touch.locator(".sidebar").isVisible()));
   await touchButton("Add topic").press("Enter");
   await touch.getByLabel("Topic name").fill("Mobile vocabulary");
   await touchButton("Create topic").press("Enter");
@@ -676,7 +744,13 @@ try {
   }
   const heading = (name) => page.getByRole("heading", { name, exact: true }).waitFor();
   const text = (value) => page.getByText(value, { exact: true }).waitFor();
-  const home = () => button("Lexicon — Home").filter({ visible: true }).click();
+  const navigate = async (name, keyboard = false) => {
+    const destination = page.locator(".sidebar").getByRole("button", { name, exact: true });
+    const activate = (control) => (keyboard ? control.press("Enter") : control.click());
+    if ((await host.boundingBox()).width <= 600) await activate(button("Open sidebar"));
+    await activate(destination);
+  };
+  const home = () => navigate("Lexicon — Home");
   const openLanguage = async (name) => {
     await home();
     await page.locator(".daily-entry").getByRole("button", { name, exact: true }).click();
@@ -685,14 +759,14 @@ try {
   const homeAddLanguage = page
     .getByRole("region", { name: "My languages" })
     .getByRole("button", { name: "Add language" });
-  const addLanguage = () =>
-    page
-      .getByRole("navigation", { name: "Navigation" })
-      .getByRole("button", { name: "Add language" })
-      .filter({ visible: true })
-      .click();
-  const resizePane = (width) =>
-    host.evaluate((el, width) => (el.style.width = `${width}px`), width);
+  const addLanguage = () => navigate("Add language");
+  const resizePane = async (width) => {
+    await host.evaluate((el, width) => (el.style.width = `${width}px`), width);
+    await page.waitForFunction((narrow) => {
+      const workspace = document.querySelector(".pf-workspace");
+      return !workspace || workspace.classList.contains("narrow") === narrow;
+    }, width <= 600);
+  };
   const dark = (enabled) =>
     host.evaluate(
       (el, enabled) => el.ownerDocument.body.classList.toggle("theme-dark", enabled),
@@ -854,6 +928,15 @@ try {
   await heading("Home");
   await resizePane(1440);
   await checkHomeNavigation(page, 38);
+  await resizePane(601);
+  await button("Hide sidebar").click();
+  await resizePane(600);
+  await checkHomeNavigation(page);
+  await button("Open sidebar").click();
+  await resizePane(601);
+  await button("Show sidebar").waitFor();
+  assert(!(await page.locator(".sidebar-backdrop").isVisible()));
+  await button("Show sidebar").click();
   await resizePane(375);
   assert.equal(
     await page.locator("[data-other-view]").evaluate((el) => getComputedStyle(el).backgroundColor),
@@ -1069,7 +1152,7 @@ try {
   const studyAction = await spanishRow.getByRole("button", { name: /Study/ }).boundingBox();
   assert(studyAction.x - (languageLink.x + languageLink.width) >= 8);
   await measure("home");
-  await button("Settings").filter({ visible: true }).click();
+  await navigate("Settings");
   assert.equal(await button("Import words").count(), 0);
   await measure("settings");
   await openLanguage("Spanish");
@@ -1184,9 +1267,9 @@ try {
     });
     console.log("Topic spacing", width, gaps);
     assert.deepEqual(gaps, [16, 24, 24, 12]);
-    const title = await page.locator(".page-title").boundingBox();
-    assert.equal(title.x, (await page.locator(".study-summary").boundingBox()).x);
-    assert.equal(title.x, (await page.locator(".word-item").first().boundingBox()).x);
+    const headingRow = await page.locator(".page-heading").boundingBox();
+    assert.equal(headingRow.x, (await page.locator(".study-summary").boundingBox()).x);
+    assert.equal(headingRow.x, (await page.locator(".word-item").first().boundingBox()).x);
     assert.equal(await page.locator(".words-toolbar-divider").count(), 0);
     const toolbarButtons = await page
       .locator(".words-toolbar .actions :is(button, summary)")
@@ -1833,7 +1916,7 @@ try {
     window.pauseProfileRead = undefined;
   });
   await heading("Home");
-  await button("Settings").filter({ visible: true }).press("Enter");
+  await navigate("Settings", true);
   const newDefault = page.getByRole("spinbutton", { name: "New words per topic per day" });
   const practiceDefault = page.getByRole("spinbutton", {
     name: "Practice answers per topic per day",
@@ -1861,12 +1944,12 @@ try {
   await text("Saved");
   await reload();
   await heading("Home");
-  await button("Settings").filter({ visible: true }).click();
+  await navigate("Settings");
   await unlimited.click();
   await text("Saved");
   await reload();
   await heading("Home");
-  await button("Settings").filter({ visible: true }).click();
+  await navigate("Settings");
   assert.equal(await newDefault.inputValue(), "3");
   assert.equal(await practiceDefault.inputValue(), "8");
   await button("Reload").click();
@@ -1991,7 +2074,7 @@ try {
   );
   assert.equal(await page.getByLabel("Hint", { exact: true }).inputValue(), "On the road");
   await button("Close dialog").click();
-  await button("Settings").filter({ visible: true }).click();
+  await navigate("Settings");
   const preferences = page.locator(".preferences");
   assert.equal(await preferences.locator(":scope > *").count(), 2);
   assert.deepEqual(await preferences.getByRole("heading").allTextContents(), [
@@ -2024,7 +2107,7 @@ try {
     new window.module.exports.default().onload();
     await window.openView();
   });
-  await button("Settings").filter({ visible: true }).click();
+  await navigate("Settings");
   const modelSelect = page.getByRole("combobox", { name: "Model" });
   const accountSelect = page.getByRole("combobox", { name: "ChatGPT account" });
   const accountMenu = page.getByLabel("ChatGPT account actions", { exact: true });
@@ -2081,7 +2164,7 @@ try {
     );
   });
   await openLanguage("Spanish");
-  await button("Settings").filter({ visible: true }).click();
+  await navigate("Settings");
   await accountSelect.waitFor();
   assert.deepEqual(await accountSelect.locator("option").allTextContents(), [
     "learner@example.test · 1",
@@ -2120,7 +2203,7 @@ try {
   assert(await isFocused(accountMenu));
   await button("Back to draft").click();
   await button("Close dialog").click();
-  await button("Settings").filter({ visible: true }).click();
+  await navigate("Settings");
   await accountSelect.selectOption("mock");
   await modelSelect
     .locator("option:checked")

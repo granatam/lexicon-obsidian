@@ -117,6 +117,8 @@
   let language = $state("en");
   let sidebarCollapsed = $state(false);
   let sidebarLabel = $derived(sidebarCollapsed ? "Show sidebar" : "Hide sidebar");
+  let narrow = $state(false);
+  let drawerOpen = $state(false);
   let searchTrigger = $state.raw<HTMLButtonElement>();
   let topicsExpanded = $state(false);
   let workspaces = $state<Record<string, Workspace>>({ ":en": newWorkspace() });
@@ -275,7 +277,26 @@
       main?.querySelector<HTMLElement>(selector)?.focus({ preventScroll });
     });
   }
+  function measureLayout({ width }: DOMRectReadOnly) {
+    const next = width <= 600;
+    if (next === narrow) return;
+    const active = main?.ownerDocument.activeElement;
+    if (active?.closest(".sidebar-clip, .sidebar-toggle, .drawer-toggle")) {
+      focus(next ? ".drawer-toggle" : ".sidebar-toggle", true);
+    }
+    narrow = next;
+    drawerOpen = false;
+  }
+  function openDrawer() {
+    drawerOpen = true;
+    focus(".drawer-close", true);
+  }
+  function closeDrawer() {
+    drawerOpen = false;
+    focus(".drawer-toggle", true);
+  }
   function list() {
+    drawerOpen = false;
     const scroll = session?.originScroll ?? (topic ? workspace.scroll : 0);
     if (section === "language" && lib && !languages.includes(language)) {
       section = "home";
@@ -406,7 +427,11 @@
     dialog = next;
   }
   function openLanguagePicker(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
-    showDialog({ kind: "add-language" }, event.currentTarget);
+    const trigger = drawerOpen
+      ? main?.querySelector<HTMLButtonElement>(".drawer-toggle")
+      : event.currentTarget;
+    drawerOpen = false;
+    showDialog({ kind: "add-language" }, trigger ?? undefined);
   }
   function addLanguage(code: string) {
     return save(
@@ -620,6 +645,7 @@
       now = service.now();
       const previous = lib;
       lib = data;
+      if (!data) drawerOpen = false;
       const item = current?.item;
       if (
         screen === "study" &&
@@ -640,6 +666,7 @@
     } catch (e) {
       if (token !== generation) return;
       blocked = true;
+      drawerOpen = false;
       searchTrigger = undefined;
       error = (saved ? "Saved locally. Reload required. " : "") + problem(e);
     }
@@ -748,6 +775,12 @@
   }
   function keyboard(e: KeyboardEvent) {
     if (dialog || searchTrigger) return;
+    if (drawerOpen && e.key === "Escape" && !e.defaultPrevented && !e.isComposing) {
+      closeDrawer();
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     if (e.key === "Escape" && screen === "study" && !busy && !e.isComposing) {
       leave();
       e.preventDefault();
@@ -979,58 +1012,48 @@
   {/if}
 {/snippet}
 
-{#snippet addLanguageButton(mobile = false)}
+{#snippet addLanguageButton()}
   <button
-    class={mobile ? "quiet" : "quiet icon"}
+    class="quiet icon"
     aria-label="Add language"
     aria-haspopup="dialog"
     {@attach iconTooltip}
     onclick={openLanguagePicker}
   >
     <Icon name="add" />
-    {#if mobile}Add language{/if}
-  </button>
-{/snippet}
-
-{#snippet mobileNavButton(destination: keyof typeof sections, label: string)}
-  <button
-    class={[
-      "quiet",
-      { active: section === destination || (destination === "home" && section === "language") },
-    ]}
-    aria-current={section === destination ? "page" : undefined}
-    aria-label={destination === "home" ? "Lexicon — Home" : undefined}
-    onclick={() => navigate(destination)}
-  >
-    <Icon name={destination} />
-    {label}
   </button>
 {/snippet}
 
 <main
   class="pf"
   bind:this={main}
+  bind:contentRect={null, measureLayout}
   inert={!!(dialog || searchTrigger)}
   aria-hidden={dialog || searchTrigger ? true : undefined}
 >
   {#if lib && queues && !blocked && screen === "list"}
-    <div class={["pf-workspace", { "sidebar-collapsed": sidebarCollapsed }]}>
-      <button
-        class="quiet icon sidebar-toggle"
-        aria-label={sidebarLabel}
-        aria-expanded={!sidebarCollapsed}
-        aria-controls={sidebarId}
-        title={sidebarLabel}
-        onclick={() => (sidebarCollapsed = !sidebarCollapsed)}
-      >
-        <Icon name="sidebar" />
-      </button>
-      <div class="sidebar-clip">
+    <div class={["pf-workspace", { narrow, "sidebar-collapsed": !narrow && sidebarCollapsed }]}>
+      {#if !narrow}
+        <button
+          class="quiet icon sidebar-toggle"
+          aria-label={sidebarLabel}
+          aria-expanded={!sidebarCollapsed}
+          aria-controls={sidebarId}
+          title={sidebarLabel}
+          onclick={() => (sidebarCollapsed = !sidebarCollapsed)}
+        >
+          <Icon name="sidebar" />
+        </button>
+      {/if}
+      {#if drawerOpen}
+        <div class="sidebar-backdrop" aria-hidden="true" onclick={closeDrawer}></div>
+      {/if}
+      <div class="sidebar-clip" hidden={narrow && !drawerOpen}>
         <nav
           class="sidebar"
           id={sidebarId}
           aria-labelledby={`${sidebarId}-label`}
-          inert={sidebarCollapsed}
+          inert={narrow ? !drawerOpen : sidebarCollapsed}
         >
           <span id={`${sidebarId}-label`} hidden>Navigation</span>
           <div class="sidebar-top">
@@ -1042,6 +1065,16 @@
             >
               <span class="brand-mark"><Icon name="home" /></span>Lexicon
             </button>
+            {#if narrow}
+              <button
+                class="quiet icon drawer-close"
+                aria-label="Close sidebar"
+                title="Close sidebar"
+                onclick={closeDrawer}
+              >
+                <Icon name="close" />
+              </button>
+            {/if}
           </div>
           <div class="language-nav">
             <div class="language-nav-header">
@@ -1082,7 +1115,12 @@
         </nav>
       </div>
 
-      <section class="library" aria-labelledby={libraryTitle}>
+      <section
+        class="library"
+        aria-labelledby={libraryTitle}
+        inert={drawerOpen}
+        aria-hidden={drawerOpen || undefined}
+      >
         <header class="library-header">
           {#if topic}
             <button class="quiet topic-back" onclick={() => openLanguage(language)}>
@@ -1091,16 +1129,30 @@
             </button>
           {/if}
           <div class={["toolbar", { "topic-title-row": topic }]}>
-            <h1 class="page-title" id={libraryTitle} tabindex="-1">
-              {#if overview}
-                {@render flag(language)}
+            <div class="page-heading">
+              {#if narrow}
+                <button
+                  class="quiet icon drawer-toggle"
+                  aria-label="Open sidebar"
+                  aria-expanded={drawerOpen}
+                  aria-controls={sidebarId}
+                  title="Open sidebar"
+                  onclick={openDrawer}
+                >
+                  <Icon name="sidebar" />
+                </button>
               {/if}
-              {topic
-                ? topic.name
-                : section === "language"
-                  ? languageName(language)
-                  : sections[section]}
-            </h1>
+              <h1 class="page-title" id={libraryTitle} tabindex="-1">
+                {#if overview}
+                  {@render flag(language)}
+                {/if}
+                {topic
+                  ? topic.name
+                  : section === "language"
+                    ? languageName(language)
+                    : sections[section]}
+              </h1>
+            </div>
             {#if topic || overview}
               <div class="actions">
                 {#if overview}
@@ -1392,12 +1444,6 @@
           </div>
         {/if}
       </section>
-      <nav class="mobile-nav" aria-labelledby={`${sidebarId}-mobile`}>
-        <span id={`${sidebarId}-mobile`} hidden>Navigation</span>
-        {@render mobileNavButton("home", "Lexicon")}
-        {@render addLanguageButton(true)}
-        {@render mobileNavButton("settings", sections.settings)}
-      </nav>
     </div>
   {:else}
     <div class="single">
