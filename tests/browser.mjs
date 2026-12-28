@@ -5,17 +5,16 @@ import { readFile } from "node:fs/promises";
 const dir = "dist/personal-flashcards/";
 const bundle = await readFile(dir + "main.js", "utf8");
 const browser = await webkit.launch();
-try {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 800 }, timezoneId: "UTC" });
+async function openLexicon(page, { mockClock = true } = {}) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.route("https://lexicon.test/**", (route) =>
     route.fulfill({
       contentType: "text/html",
-      body: "<!doctype html><title>Lexicon test host</title>",
+      body: '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Lexicon test host</title>',
     }),
   );
   await page.goto("https://lexicon.test/");
-  await page.clock.install({ time: new Date("2026-01-15T12:00:00Z") });
+  if (mockClock) await page.clock.install({ time: new Date("2026-01-15T12:00:00Z") });
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on("pageerror", (err) => errors.push(err));
@@ -358,7 +357,73 @@ try {
     await window.openView();
   });
   assert.deepEqual(await page.evaluate(() => window.mobileModuleRequests), []);
+  return errors;
+}
 
+async function checkHomeNavigation(page, headerHeight) {
+  const sidebar = page.locator(".sidebar");
+  const home = page.getByRole("button", { name: "Lexicon — Home" }).filter({ visible: true });
+  if (headerHeight === undefined) {
+    assert(!(await sidebar.isVisible()));
+    assert(await page.locator(".mobile-nav").isVisible());
+  } else {
+    assert(await sidebar.isVisible());
+    assert(
+      await home.evaluate(
+        (el) => getComputedStyle(el).fontSize === getComputedStyle(el.closest(".sidebar")).fontSize,
+      ),
+    );
+    const icon = await home.locator(".brand-mark").boundingBox();
+    assert.equal(icon.width, 26);
+    assert.equal(icon.height, 26);
+    const header = await home.boundingBox();
+    const toggle = await page.getByRole("button", { name: "Hide sidebar" }).boundingBox();
+    assert.equal(header.height, headerHeight);
+    assert(header.x + header.width <= toggle.x, JSON.stringify({ header, toggle }));
+  }
+  const title = await home.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNode(el.lastChild);
+    const bounds = range.getBoundingClientRect();
+    return {
+      lines: range.getClientRects().length,
+      fits: bounds.right <= el.getBoundingClientRect().right,
+    };
+  });
+  assert.deepEqual(title, { lines: 1, fits: true });
+  const activate = (await page.evaluate(() => matchMedia("(pointer: coarse)").matches))
+    ? (control) => control.tap()
+    : (control) => control.click();
+  await activate(page.getByRole("button", { name: "Settings", exact: true }));
+  await page.getByRole("heading", { name: "Settings", exact: true }).waitFor();
+  await activate(home);
+  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  assert.equal(await home.getAttribute("aria-current"), "page");
+}
+
+try {
+  const touch = await browser.newPage({
+    viewport: { width: 768, height: 1024 },
+    hasTouch: true,
+    isMobile: true,
+    timezoneId: "UTC",
+  });
+  const touchErrors = await openLexicon(touch, { mockClock: false });
+  await touch.getByRole("button", { name: "Initialize library" }).tap();
+  await touch.getByRole("heading", { name: "Home", exact: true }).waitFor();
+  assert(await touch.evaluate(() => matchMedia("(pointer: coarse)").matches));
+  // Exercise the tablet sidebar with a larger host interface font.
+  await touch.locator("#host").evaluate((el) => el.style.setProperty("--font-ui-small", "24px"));
+  await checkHomeNavigation(touch, 44);
+  await touch.setViewportSize({ width: 1024, height: 768 });
+  await checkHomeNavigation(touch, 44);
+  await touch.setViewportSize({ width: 375, height: 667 });
+  await checkHomeNavigation(touch);
+  assert.deepEqual(touchErrors, []);
+  await touch.close();
+
+  const page = await browser.newPage({ viewport: { width: 1440, height: 800 }, timezoneId: "UTC" });
+  const errors = await openLexicon(page);
   const host = page.locator("#host");
   const button = (name) => page.getByRole("button", { name, exact: true });
   const spanishSidebarButton = page.locator(".sidebar .nav-item").filter({ hasText: "Spanish" });
@@ -553,6 +618,9 @@ try {
   await resizePane(375);
   await button("Initialize library").click();
   await heading("Home");
+  await resizePane(1440);
+  await checkHomeNavigation(page, 38);
+  await resizePane(375);
   assert.equal(
     await page.locator("[data-other-view]").evaluate((el) => getComputedStyle(el).backgroundColor),
     "rgb(255, 255, 255)",

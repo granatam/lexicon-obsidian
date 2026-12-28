@@ -278,7 +278,6 @@
 }
 .pf .sidebar-top {
   margin-bottom: var(--space-16);
-  padding-inline-end: calc(var(--control) + var(--space-4));
 }
 .pf .brand-mark {
   display: grid;
@@ -340,6 +339,13 @@
   border-radius: var(--radius);
   padding-inline: var(--space-12);
   color: var(--muted);
+}
+.pf .sidebar-top button.brand {
+  width: auto;
+  max-width: none;
+  gap: var(--space-4);
+  padding: 0;
+  white-space: nowrap;
 }
 @media (hover: hover) {
   .pf button.nav-item:not(:disabled, [aria-current="page"]):hover {
