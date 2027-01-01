@@ -2680,7 +2680,9 @@ try {
   await button("Open Transport costs").click();
   await button("Edit edited fare").waitFor();
   const afterImport = await markdown("Flashcards/Cards/");
-  assert.equal(afterImport.length, beforeImport.length + 2);
+  assert.equal(afterImport.length, beforeImport.length + 1);
+  const travelPack = beforeImport.find(({ raw }) => raw.includes("front: cab"));
+  assert.match(afterImport.find(({ path }) => path === travelPack.path).raw, /front: stop 5/);
   assert(
     afterImport.some(({ raw }) =>
       ["edited fare", "precio", "tarifa", "A lower fare."].every((v) => raw.includes(v)),

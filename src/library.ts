@@ -18,6 +18,7 @@ import {
   type Profile,
   type Review,
 } from "./codec";
+import { byteLength, fileByteLimit, isCardPack, readCardPack, type CardPack } from "./card-packs";
 import { apply, engine, type State } from "./scheduler";
 import { localDay, type ActivityReview } from "./activity";
 export interface Store {
@@ -44,6 +45,7 @@ export type Library = {
   decks: Deck[];
   allDecks: readonly Deck[];
   cards: readonly Card[];
+  cardPacks: Map<string, CardPack>;
   languages: Map<string, Language>;
   languageConflicts: ReadonlySet<string>;
   languageCodes: ReadonlySet<string>;
@@ -149,6 +151,7 @@ export async function load(store: Store, at: number): Promise<Library | null> {
   const allDecks: Deck[] = [],
     languages = new Map<string, Language>(),
     languageConflicts = new Set<string>(),
+    cardPacks = new Map<string, CardPack>(),
     cards: Card[] = [],
     events = new Map<string, Review>(),
     deletedWords = new Map<string, string>(),
@@ -159,8 +162,17 @@ export async function load(store: Store, at: number): Promise<Library | null> {
     if (path === profilePath) continue;
     try {
       const raw = await store.read(path);
-      check(raw.length <= noteByteLimit);
-      if (path.startsWith(deletedWordsFolder)) {
+      const size = byteLength(raw);
+      check(size <= fileByteLimit(path));
+      if (isCardPack(path) && !raw.startsWith("---")) {
+        const pack = readCardPack(path, raw);
+        for (const card of pack.cards) {
+          if (ids.has(card.id)) throw new Problem("duplicate", path);
+          ids.add(card.id);
+          cards.push(card);
+        }
+        cardPacks.set(path, pack);
+      } else if (path.startsWith(deletedWordsFolder)) {
         const { language, words } = readDeletedWords(raw);
         for (const id of words) deletedWords.set(id, language);
       } else if (path.startsWith(undoFolder)) {
@@ -174,6 +186,7 @@ export async function load(store: Store, at: number): Promise<Library | null> {
         }
         events.set(event.id, event);
       } else {
+        check(size <= noteByteLimit);
         const n = note(path, raw);
         if (n.type === "language") {
           if (languages.has(n.code) || languageConflicts.has(n.code)) {
@@ -271,6 +284,7 @@ export async function load(store: Store, at: number): Promise<Library | null> {
     decks,
     allDecks,
     cards,
+    cardPacks,
     languages,
     languageConflicts,
     languageCodes,

@@ -7,7 +7,8 @@ import {
   type Store,
 } from "../../src/library";
 import { LibraryService } from "../../src/library-service";
-import { Problem, eventNote, type Review } from "../../src/codec";
+import { Problem, cardNote, eventNote, type Review } from "../../src/codec";
+import { writeCardPack } from "../../src/card-packs";
 import type { ConfirmedCard } from "../../src/import";
 import {
   cardsStudiedToday,
@@ -40,7 +41,7 @@ async function scan(service: LibraryService) {
   return required(await service.scan());
 }
 
-async function setup() {
+async function setup(packed = false) {
   let time = Date.parse("2026-03-08T06:59:30.000Z");
   let n = 0;
   const data = new Map<string, string>();
@@ -72,7 +73,16 @@ async function setup() {
   );
   await service.init("America/New_York");
   const deck = await service.deck("Español");
-  await service.card(deck, { front: "¿Qué?\nñ", back: "что" });
+  const content = { front: "¿Qué?\nñ", back: "что" };
+  if (packed) {
+    await service.card(deck, content);
+  } else {
+    const legacy = service.id();
+    await store.create(
+      `Flashcards/Cards/${deck}/${legacy}.md`,
+      cardNote(legacy, deck, time, content),
+    );
+  }
   const lib = await scan(service);
   const item = lib.items[0];
   const event = service.prepare(lib, item, "again", service.id());
@@ -108,7 +118,8 @@ it("writes confirmed edits as new Markdown cards with independent senses and no 
   const saved = required(lib.cards.find((card) => card.front === "banco"));
   expect(saved).toMatchObject({ deck, back: "bank", structured: true, meanings: edited.meanings });
   expect(saved.meanings[0].id).not.toBe(saved.meanings[1].id);
-  expect(saved.path).toBe(`Flashcards/Cards/${deck}/${saved.id}.md`);
+  expect(saved.path).toBe(`Flashcards/Cards/${deck}/pack-1.md`);
+  expect(data.get(saved.path)).toContain("café con leche");
   expect(saved.raw).toContain("pf_schema: 1");
   expect(data.get(item.card.path)).toBe(item.card.raw);
   expect(lib.activity).toEqual([]);
@@ -152,7 +163,7 @@ it("checks existing and batch duplicates across the destination language without
 
 it("continues after bad cards and write failures, verifies late success and safely retries", async () => {
   const { service, deck, store } = await setup();
-  const create = store.create;
+  const replace = store.replace;
   const cards = [
     imported(deck, "sol", "sun"),
     imported(deck, "mar", "sea"),
@@ -161,17 +172,18 @@ it("continues after bad cards and write failures, verifies late success and safe
     imported(deck, "casa", "home", "HOME"),
     imported(deck, "nube", "cloud"),
   ];
-  store.create = async (path, raw) => {
+  store.replace = async (path, before, raw) => {
     if (raw.includes("front: mar")) throw Error("not written");
-    await create(path, raw);
-    if (raw.includes("front: luz")) throw Error("already written");
+    await replace(path, before, raw);
+    if (!before.includes("front: luz") && raw.includes("front: luz"))
+      throw Error("already written");
   };
   expect(await service.importCards("es", cards)).toMatchObject({
     added: 3,
     skipped: 0,
     failures: [{ index: 1 }, { index: 3 }, { index: 4 }],
   });
-  store.create = create;
+  store.replace = replace;
   cards[3] = imported(deck, "vacío", "empty");
   cards[4] = imported(deck, "casa", "house");
   expect(await service.importCards("es", cards)).toEqual({
@@ -201,10 +213,10 @@ it("creates proposed topics only for eligible cards and reuses them on retry", a
   const first = proposed("Café", "café", "coffee");
   const second = proposed("CAFE\u0301", "té", "tea");
   const duplicate = proposed("Unused", "tren", "train");
-  const create = store.create;
-  store.create = async (path, raw) => {
+  const replace = store.replace;
+  store.replace = async (path, before, raw) => {
     if (path.includes("/Cards/") && raw.includes("front: té")) throw Error("not written");
-    await create(path, raw);
+    await replace(path, before, raw);
   };
   const result = await service.importCards("es", [existing, first, second, duplicate]);
   const newDeck = required((await scan(service)).decks.find(({ name }) => name === "Café"));
@@ -214,7 +226,7 @@ it("creates proposed topics only for eligible cards and reuses them on retry", a
     skipped: 1,
     failures: [{ index: 2 }],
   });
-  store.create = create;
+  store.replace = replace;
   expect(await service.importCards("es", [second])).toMatchObject({ addedTopics: [newDeck.id] });
   const lib = await scan(service);
   expect(lib.decks).toHaveLength(2);
@@ -343,12 +355,17 @@ it("deduplicates across a language and resumes a partial topic save without dupl
   const target = await service.deck("City", "es");
   await service.card(deck, { front: "banco", back: "bank" });
   const create = store.create;
+  const replace = store.replace;
   let writes = 0;
   let fail = true;
   store.create = async (path, raw) => {
     writes++;
-    if (fail && writes === 2) throw Error("offline disk");
     await create(path, raw);
+  };
+  store.replace = async (path, before, raw) => {
+    writes++;
+    if (fail) throw Error("offline disk");
+    await replace(path, before, raw);
   };
   const entries = [
     { word: "banco", translations: ["bank"], examples: [] },
@@ -645,6 +662,79 @@ it("preserves unknown fields, body and schedule after rename; protects external 
   });
   expect(result.state).toEqual(latest.state);
   expect(result.reviews).toEqual(latest.reviews);
+});
+
+it("reopens a packed card with its exact Markdown and existing review progress", async () => {
+  const { service, item, event, data, store, deck } = await setup(true);
+  await service.commit(item, event);
+  const before = await scan(service);
+  const card = item.card;
+  const original =
+    card.raw.replace("pf_schema:", "custom: [one, two]\npf_schema:").replaceAll("\n", "\r\n") +
+    "# Private notes\r\n````\r\n\\````\n[[Link]]\r";
+  data.set(card.path, writeCardPack(card.path, deck, [{ ...card, raw: original }]).raw);
+  const after = await scan(new LibraryService(store, service.now, service.id));
+  expect(after.cards).toEqual([{ ...card, raw: original }]);
+  expect(after.items[0].state).toEqual(before.items[0].state);
+  expect(after.items[0].reviews).toEqual(before.items[0].reviews);
+  expect(after.activity).toEqual(before.activity);
+});
+
+it("adds, edits, reviews and deletes one packed card without rewriting the other cards", async () => {
+  const { service, store, data, deck } = await setup(true);
+  await service.card(deck, { front: "agua", back: "water" });
+  const before = await scan(service);
+  const [first, second] = before.cards;
+  expect(first.path).toBe(second.path);
+  await service.card(deck, { front: "agua", back: "still water" }, second);
+  const edited = await scan(service);
+  expect(edited.cards[0]).toEqual(first);
+  const target = required(edited.items.find(({ card }) => card.id === second.id));
+  const raw = data.get(second.path);
+  await service.commit(target, service.prepare(edited, target, "good", service.id()));
+  expect(data.get(second.path)).toBe(raw);
+  await service.deleteVocabulary(target.card, [target.card]);
+  expect((await scan(service)).cards).toEqual([first]);
+
+  // An external write between reading a pack and replacing it must win.
+  const replace = store.replace;
+  store.replace = async (path, expected, next) => {
+    data.set(path, expected.replace("back: что", "back: какое"));
+    await replace(path, expected, next);
+  };
+  await expect(service.card(deck, { front: "changed", back: "what" }, first)).rejects.toThrow(
+    "changed",
+  );
+  expect((await scan(service)).cards[0].back).toBe("какое");
+});
+
+it("groups 120 short cards in one file and refuses divergent copies from sync", async () => {
+  const { service, deck, item, data } = await setup(true);
+  const original = item.card;
+  const entries = Array.from({ length: 119 }, (_, index) =>
+    imported(deck, `Word ${index}`, "Translation"),
+  );
+  expect(await service.importCards("es", entries)).toMatchObject({ added: 119 });
+  const lib = await scan(service);
+  expect([...lib.cardPacks.values()].map(({ cards }) => cards.length)).toEqual([120]);
+  const conflict = `Flashcards/Cards/${deck}/pack-2.md`;
+  const changed = { ...original, raw: original.raw.replace("back: что", "back: другое") };
+  data.set(conflict, writeCardPack(conflict, deck, [changed]).raw);
+  await expect(service.scan()).rejects.toMatchObject({ code: "duplicate" });
+});
+
+it("splits a large topic by file size in UTF-8 bytes", async () => {
+  const { service, deck } = await setup(true);
+  const text = "é".repeat(8000);
+  for (let index = 0; index < 7; index++) {
+    await service.card(deck, {
+      front: text,
+      back: text,
+      details: { hint: text, example: text, exampleTranslation: text },
+    });
+  }
+  const lib = await scan(service);
+  expect([...lib.cardPacks.values()].map(({ cards }) => cards.length)).toEqual([7, 1]);
 });
 it("groups recognizable legacy decks without rewriting them and follows external language edits", async () => {
   const { service, item, event, deck, lib, data } = await setup();

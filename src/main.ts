@@ -3,7 +3,8 @@ import { mount, unmount } from "svelte";
 import App from "./App.svelte";
 import { LibraryService } from "./library-service";
 import type { Store } from "./library";
-import { check, noteByteLimit, Problem, profilePath } from "./codec";
+import { check, Problem, profilePath } from "./codec";
+import { byteLength, fileByteLimit } from "./card-packs";
 import { defaultSessionOptions, sessionSizes, type StudyPreferences } from "./study-session";
 import { desktopChatGPT } from "./ai/desktop";
 
@@ -29,7 +30,7 @@ function safe(path: string) {
 function vaultStore(vault: Vault): Store {
   function file(path: string) {
     const f = vault.getFileByPath(safe(path));
-    check(f && f.path === path && f.stat.size <= noteByteLimit);
+    check(f && f.path === path && f.stat.size <= fileByteLimit(path));
     return f;
   }
   return {
@@ -44,6 +45,7 @@ function vaultStore(vault: Vault): Store {
     },
     read: (path) => vault.read(file(path)),
     async create(path, raw) {
+      check(byteLength(raw) <= fileByteLimit(path));
       const parts = safe(path).split("/");
       for (let i = 1; i < parts.length; i++) {
         const dir = parts.slice(0, i).join("/");
@@ -61,7 +63,7 @@ function vaultStore(vault: Vault): Store {
     async replace(path, expected, next) {
       check(
         (safe(path) === profilePath || /^Flashcards\/(Cards|Decks|Languages)\//.test(path)) &&
-          new TextEncoder().encode(next).length <= noteByteLimit,
+          byteLength(next) <= fileByteLimit(path),
       );
       const f = file(path);
       await vault.process(f, (current) => {

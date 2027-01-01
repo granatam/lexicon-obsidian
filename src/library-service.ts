@@ -9,6 +9,7 @@ import {
   eventNote,
   languageCode,
   markdown,
+  note,
   noteByteLimit,
   profile,
   profileNote,
@@ -31,6 +32,7 @@ import {
   type ReviewPresentation,
   type StudyDefaults,
 } from "./codec";
+import { appendCard, byteLength, writeCardPack, type CardPack } from "./card-packs";
 import {
   meaningLimit,
   normalizeVocabulary,
@@ -80,10 +82,10 @@ function checkDestination(lib: Library, deck: string, language?: string) {
   return topic;
 }
 
-type Note = { path: string; raw: string };
+type Note = { id: string; path: string; raw: string };
 function checkUnchanged(expected: readonly Note[], current: readonly Note[]) {
-  const before = new Map(expected.map(({ path, raw }) => [path, raw]));
-  if (current.length !== before.size || current.some(({ path, raw }) => before.get(path) !== raw))
+  const before = new Map(expected.map(({ id, raw }) => [id, raw]));
+  if (current.length !== before.size || current.some(({ id, raw }) => before.get(id) !== raw))
     throw new Problem("changed");
 }
 
@@ -189,12 +191,14 @@ export class LibraryService {
         ...plan.topics,
         ...(plan.note ? [plan.note] : []),
       ];
-      const pending = files(current);
-      checkUnchanged(files(plan), pending);
+      checkUnchanged(files(plan), files(current));
 
       await this.recordDeletedWords(current.words, plan.code);
       // Remove words before their topics so a failed trash operation leaves the rest reachable.
-      for (const { path, raw } of pending) await this.store.trash(path, raw);
+      await this.removeCards(lib, current.words, current.topics);
+      const { topics, note } = current;
+      for (const { path, raw } of note ? [...topics, note] : topics)
+        await this.store.trash(path, raw);
       if (isBuiltInLanguage(plan.code) && !lib.profile.hiddenLanguages.has(plan.code)) {
         const raw = await this.store.read(profilePath);
         const latest = profile(raw);
@@ -229,9 +233,25 @@ export class LibraryService {
         throw new Problem("changed");
       checkUnchanged(words, current);
       await this.recordDeletedWords(current, deck.language ?? "");
-      for (const card of current) await this.store.trash(card.path, card.raw);
+      await this.removeCards(lib, current, expected.type === "deck" ? [deck] : []);
       if (expected.type === "deck") await this.store.trash(deck.path, deck.raw);
     });
+  }
+  private async removeCards(lib: Library, cards: readonly Card[], decks: readonly Deck[]) {
+    const ids = new Set(cards.map(({ id }) => id));
+    const topics = new Set(decks.map(({ id }) => id));
+    for (const card of cards) {
+      if (!lib.cardPacks.has(card.path)) await this.store.trash(card.path, card.raw);
+    }
+    for (const pack of lib.cardPacks.values()) {
+      if (topics.has(pack.deck)) {
+        await this.store.trash(pack.path, pack.raw);
+      } else {
+        const remaining = pack.cards.filter(({ id }) => !ids.has(id));
+        if (remaining.length !== pack.cards.length)
+          await this.savePack(lib.cardPacks, writeCardPack(pack.path, pack.deck, remaining));
+      }
+    }
   }
   renameTopic(deck: Deck, name: string) {
     return this.writeLibrary(async () => {
@@ -246,22 +266,43 @@ export class LibraryService {
   }
   card(deck: string, content: CardContent, old?: Card, language?: string) {
     return this.writeLibrary(async () => {
-      const topic = checkDestination(await this.library(), deck, language);
-      if (!old) return this.createCard(deck, content);
-      if (!topic.items.some(({ card }) => card.id === old.id && card.path === old.path))
-        throw new Problem("changed");
-      await this.store.replace(old.path, old.raw, editCard(old.raw, content));
+      const lib = await this.library();
+      const topic = checkDestination(lib, deck, language);
+      if (!old) return this.createCard(lib, deck, content);
+      const live = topic.items.find(({ card }) => card.id === old.id)?.card;
+      if (!live || live.raw !== old.raw) throw new Problem("changed");
+      await this.updateCard(lib, live, content);
     });
   }
-  private createCard(deck: string, content: CardContent) {
+  private async updateCard(lib: Library, card: Card, content: CardContent) {
+    const raw = editCard(card.raw, content);
+    check(byteLength(raw) <= noteByteLimit);
+    const pack = lib.cardPacks.get(card.path);
+    if (!pack) return this.store.replace(card.path, card.raw, raw);
+    const next = pack.cards.map((entry) => (entry.id === card.id ? { ...card, raw } : entry));
+    await this.savePack(lib.cardPacks, writeCardPack(pack.path, pack.deck, next));
+  }
+  private createCard(lib: Library, deck: string, content: CardContent) {
     const id = this.id();
     const raw = cardNote(id, deck, this.now(), content);
-    check(new TextEncoder().encode(raw).length <= noteByteLimit);
+    check(byteLength(raw) <= noteByteLimit);
     const path = `Flashcards/Cards/${deck}/${id}.md`;
-    return this.store.create(path, raw).catch(async (error) => {
-      // The vault can report an error after creating the file.
+    const card = note(path, raw);
+    check(card.type === "card");
+    const pack = appendCard(lib.cardPacks, card, lib.cards);
+    return this.savePack(lib.cardPacks, pack);
+  }
+  private async savePack(packs: Map<string, CardPack>, next: CardPack) {
+    const { path, raw } = next;
+    const previous = packs.get(path);
+    try {
+      if (previous) await this.store.replace(path, previous.raw, raw);
+      else await this.store.create(path, raw);
+    } catch (error) {
+      // The vault can report an error after applying the write.
       if ((await this.store.read(path).catch(() => undefined)) !== raw) throw error;
-    });
+    }
+    packs.set(path, next);
   }
   async importCards(language: string, confirmed: readonly ConfirmedCard[]) {
     check(language && confirmed.length > 0 && confirmed.length <= importLimit);
@@ -310,7 +351,7 @@ export class LibraryService {
           }
           check(topicId);
           message = "Could not create the card. Check vault access and try again.";
-          await this.createCard(topicId, { front, meanings });
+          await this.createCard(lib, topicId, { front, meanings });
           addedTopics.add(topicId);
           seen.add(card);
           result.added++;
@@ -365,18 +406,14 @@ export class LibraryService {
         if (!meanings.length) continue;
         try {
           if (card) {
-            await this.store.replace(
-              card.path,
-              card.raw,
-              editCard(card.raw, {
-                front: card.front,
-                back: card.back,
-                meanings: [...card.meanings, ...meanings],
-              }),
-            );
+            await this.updateCard(lib, card, {
+              front: card.front,
+              back: card.back,
+              meanings: [...card.meanings, ...meanings],
+            });
             updated++;
           } else {
-            await this.createCard(deck, { front: word, meanings });
+            await this.createCard(lib, deck, { front: word, meanings });
             added++;
           }
         } catch {

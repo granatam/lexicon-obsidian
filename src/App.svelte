@@ -829,7 +829,7 @@
       dirty = true;
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
-        if (dirty && !busy && !pending && !blocked) void refresh();
+        if (dirty && !busy && !pending) void refresh();
       }, 180);
     };
     target.addEventListener("pf-refresh", changed);
