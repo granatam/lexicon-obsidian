@@ -51,6 +51,7 @@
   } = $props();
 
   type Row = Omit<Candidate, "topic"> & {
+    sourceWord: string;
     topicId: string;
     selected: boolean;
     reviewedOverlap: boolean;
@@ -72,6 +73,9 @@
   let creating = $state(false);
   let name = $state("");
   let suggestMissing = $state(false);
+  let checkTranslations = $state(false);
+  let fillExamples = $state(false);
+  let fillHints = $state(false);
   let showPrivacy = $state(false);
   let file = $state.raw<File>();
   let csv = $derived(!!file && isCsv(file));
@@ -114,7 +118,8 @@
           ? row.selected && !exact && (!duplicate || row.reviewedOverlap)
           : valid &&
             !duplicate &&
-            (mode === "all" || (!row.uncertain && !row.meanings.some((m) => m.generated)));
+            (mode === "all" ||
+              (!row.uncertain && !row.meanings.some((m) => m.generated || m.translationReview)));
       if (selected) batch.add(card);
       return { row, card, duplicate, exact, selected, valid, libraryMatch };
     });
@@ -192,6 +197,17 @@
     }
   }
 
+  function currentReview(row: Row, meaning: Row["meanings"][number]) {
+    const review = meaning.translationReview;
+    if (
+      review &&
+      row.word.trim() === row.sourceWord &&
+      meaning.translations.length === review.original.length &&
+      meaning.translations.every((translation, i) => translation.trim() === review.original[i])
+    )
+      return review;
+  }
+
   function cancel() {
     request.cancel();
     notice = csv ? "CSV reading cancelled." : "Extraction cancelled.";
@@ -214,6 +230,9 @@
       language: manualTopic?.studyLanguage ?? language,
       translationLanguage,
       suggestMissing,
+      checkTranslations,
+      fillExamples,
+      fillHints,
       topicNames: candidates?.map(({ name }) => name),
     };
     const cards = await request.run(async (signal): Promise<Candidate[] | undefined> => {
@@ -257,6 +276,7 @@
     }
     rows = cards.map(({ topic: suggested, ...card }) => ({
       ...card,
+      sourceWord: card.word,
       topicId: destination(suggested),
       selected: false,
       reviewedOverlap: false,
@@ -353,6 +373,11 @@
       Check spelling and translations. Select all skips duplicates and incomplete cards. Select a
       possible duplicate individually to keep a distinct meaning.
     </p>
+    {#if checkTranslations}
+      <p class="caption">
+        Suggested corrections are applied only when you choose Apply correction.
+      </p>
+    {/if}
     {#if missingTopic}
       <p class="caption" role="status">Choose a topic for every selected card.</p>
     {/if}
@@ -433,11 +458,13 @@
             </label>
           {/if}
           {#each row.meanings as meaning, i (meaning)}
+            {const review = $derived(currentReview(row, meaning))}
             <div class="meaning-summary">
               {#if row.meanings.length > 1}<strong>Meaning {i + 1}</strong>{/if}
               {#if meaning.generated}<small class="import-warning">
                   AI-generated translation
                 </small>{/if}
+              {#if meaning.exampleGenerated}<small class="caption">AI-generated example</small>{/if}
               {#if row.editing}
                 <MeaningFields bind:meaning={row.meanings[i]} {language} disabled={saving} />
                 {#if row.meanings.length > 1}
@@ -450,8 +477,45 @@
                 {#each meaning.examples as example}<p class="caption">{example}</p>{/each}
                 {#if meaning.context}<p class="caption">{meaning.context}</p>{/if}
               {/if}
+              {#if review}
+                <p class="import-warning">Translation check: {review.issue}</p>
+                {#if review.sourceGloss.length}
+                  <p class="caption">Source gloss: {review.sourceGloss.join(", ")}</p>
+                {/if}
+                {#if review.suggested.length}
+                  <p>Suggested translation: {review.suggested.join(", ")}</p>
+                {/if}
+                <div class="actions">
+                  {#if review.suggested.length}
+                    <button
+                      disabled={saving}
+                      onclick={() => {
+                        meaning.translations = [...review.suggested];
+                        meaning.translationReview = undefined;
+                        meaning.generated = true;
+                        row.reviewedOverlap = false;
+                      }}
+                    >
+                      Apply correction
+                    </button>
+                  {/if}
+                  <button disabled={saving} onclick={() => (meaning.translationReview = undefined)}>
+                    Keep current translation
+                  </button>
+                </div>
+              {/if}
             </div>
           {/each}
+          {#if row.hintGenerated}<small class="caption">AI-generated hint</small>{/if}
+          {#if row.editing}
+            <label class="field">
+              Hint
+              <textarea rows="1" maxlength="8000" disabled={saving} bind:value={row.hint}
+              ></textarea>
+            </label>
+          {:else if row.hint}
+            <p class="caption">Hint: {row.hint}</p>
+          {/if}
           <div class="actions">
             {#if row.editing}
               <button
@@ -616,10 +680,19 @@
     </fieldset>
     {#if aiOptions}
       <fieldset class="import-options" disabled={saving}>
-        <legend>Translation</legend>
+        <legend>Translations, examples and hints</legend>
         <TranslationLanguage value={translationLanguage} change={chooseTranslation} />
         <label class="import-option">
           <input type="checkbox" bind:checked={suggestMissing} /> Fill in missing translations
+        </label>
+        <label class="import-option">
+          <input type="checkbox" bind:checked={checkTranslations} /> Check existing translations
+        </label>
+        <label class="import-option">
+          <input type="checkbox" bind:checked={fillExamples} /> Fill in missing examples
+        </label>
+        <label class="import-option">
+          <input type="checkbox" bind:checked={fillHints} /> Fill in missing hints
         </label>
         <p class="caption">
           Existing glosses in another language are translated for you to review.
@@ -634,8 +707,8 @@
           <div class="caption import-privacy-details">
             <p>
               Your configured ChatGPT model receives the source content, the study and translation
-              languages, and whether to fill in missing translations. Requests use your ChatGPT
-              plan.
+              languages, and the selected options for translations, examples and hints. Requests use
+              your ChatGPT plan.
             </p>
             <p>
               {#if mode === "manual"}

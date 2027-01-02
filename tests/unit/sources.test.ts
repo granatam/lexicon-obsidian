@@ -1,7 +1,14 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { extractFile } from "../../src/ai/sources";
 
-const options = { language: "es", translationLanguage: "en", suggestMissing: false };
+const options = {
+  language: "es",
+  translationLanguage: "en",
+  suggestMissing: false,
+  checkTranslations: false,
+  fillExamples: false,
+  fillHints: false,
+};
 const signal = new AbortController().signal;
 const response = (word: string) =>
   JSON.stringify({
@@ -9,7 +16,19 @@ const response = (word: string) =>
       {
         word,
         uncertain: false,
-        meanings: [{ translations: [], examples: [], generated: false, translatedFrom: [] }],
+        hint: "",
+        hintGenerated: false,
+        meanings: [
+          {
+            translations: [],
+            examples: [],
+            generated: false,
+            translatedFrom: [],
+            translationIssue: "",
+            suggestedTranslations: [],
+            exampleGenerated: false,
+          },
+        ],
       },
     ],
   });

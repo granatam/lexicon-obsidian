@@ -245,6 +245,8 @@ async function openLexicon(page, { mockClock = true } = {}) {
                       const card = (word, answer, uncertain = false, translatedFrom = []) => ({
                         word,
                         uncertain,
+                        hint: input.fillHints && word === "fare" ? "Lo que cuesta un viaje" : "",
+                        hintGenerated: input.fillHints && word === "fare",
                         ...(input.topicNames
                           ? {
                               topicIndex:
@@ -254,17 +256,30 @@ async function openLexicon(page, { mockClock = true } = {}) {
                           : {}),
                         meanings: [
                           {
-                            translations: answer ? [answer] : [],
-                            examples: [],
-                            generated: translatedFrom.length > 0,
+                            translations: answer
+                              ? [answer]
+                              : input.suggestMissing
+                                ? ["perdido"]
+                                : [],
+                            examples:
+                              input.fillExamples && word === "fare" ? ["I paid the fare."] : [],
+                            generated:
+                              translatedFrom.length > 0 || (!answer && input.suggestMissing),
                             translatedFrom,
+                            translationIssue:
+                              input.checkTranslations && word === "fare"
+                                ? "La traducción tiene una errata."
+                                : "",
+                            suggestedTranslations:
+                              input.checkTranslations && word === "fare" ? ["tarifa"] : [],
+                            exampleGenerated: input.fillExamples && word === "fare",
                           },
                         ],
                       });
                       const cards = [
                         card("cab", "taxi"),
-                        card("fare", "tarifa"),
-                        card("fare", "tarifa"),
+                        card("fare", input.checkTranslations ? "tarfia" : "tarifa"),
+                        card("fare", input.checkTranslations ? "tarfia" : "tarifa"),
                         card("platform", "andén", true),
                         card("return", "vuelta", false, ["retour"]),
                         card("lost", ""),
@@ -2635,6 +2650,9 @@ try {
   assert.equal(automaticRequest.language, "en");
   assert.equal(automaticRequest.translationLanguage, "es");
   assert.equal(automaticRequest.suggestMissing, false);
+  assert.equal(automaticRequest.checkTranslations, false);
+  assert.equal(automaticRequest.fillExamples, false);
+  assert.equal(automaticRequest.fillHints, false);
   assert.deepEqual(automaticRequest.topicNames.sort(), ["Travel phrases", "Travel references"]);
   await text("12 extracted · 7 selected");
   await text("Possible duplicate · In vocabulary");
@@ -2728,11 +2746,35 @@ try {
   assert.equal(await translationLanguage.inputValue(), "es");
   assert(await importDialog.getByText(/Your chosen topic name stays local/).isVisible());
   await page.evaluate(() => (window.invalidAI = false));
+  for (const name of [
+    "Fill in missing translations",
+    "Check existing translations",
+    "Fill in missing examples",
+    "Fill in missing hints",
+  ]) {
+    await importDialog.getByRole("checkbox", { name }).check();
+  }
   await button("Extract words").click();
   await heading("Review extracted cards");
   const manualRequest = await page.evaluate(() => window.importRequests.at(-1));
   assert.equal("topicNames" in manualRequest, false);
   assert.equal(manualRequest.translationLanguage, "es");
+  assert.equal(manualRequest.suggestMissing, true);
+  assert.equal(manualRequest.checkTranslations, true);
+  assert.equal(manualRequest.fillExamples, true);
+  assert.equal(manualRequest.fillHints, true);
+  const checkedFare = importDialog
+    .locator(".suggestion-list li")
+    .filter({ hasText: "tarif" })
+    .first();
+  assert(!(await checkedFare.getByRole("checkbox").isChecked()));
+  await checkedFare.getByText("tarfia", { exact: true }).waitFor();
+  await checkedFare.getByText("Suggested translation: tarifa").waitFor();
+  await checkedFare.getByText("AI-generated example").waitFor();
+  await checkedFare.getByText("Hint: Lo que cuesta un viaje").waitFor();
+  await checkedFare.getByRole("button", { name: "Apply correction" }).click();
+  await checkedFare.getByText("tarifa", { exact: true }).waitFor();
+  assert.equal(await checkedFare.getByRole("button", { name: "Apply correction" }).count(), 0);
   assert.deepEqual(
     [...new Set(await page.locator(".ai-import select option:checked").allTextContents())],
     ["Imported on the road"],

@@ -318,7 +318,7 @@ export class LibraryService {
       const result: ImportResult = { added: 0, addedTopics: [], skipped: 0, failures: [] };
       const addedTopics = new Set<string>();
       for (const [index, input] of confirmed.entries()) {
-        let message = "Check the word, translations and examples.";
+        let message = "Check the word, translations, examples and hint.";
         try {
           check(completeCard(input));
           const card = cleanCard(input);
@@ -326,6 +326,9 @@ export class LibraryService {
           const meanings = readMeanings(
             card.meanings.map((meaning) => ({ ...meaning, id: this.id() })),
           );
+          const details = card.hint
+            ? { hint: text(card.hint), example: "", exampleTranslation: "" }
+            : undefined;
           const match = seen.match(card);
           if (match === "exact") {
             result.skipped++;
@@ -351,7 +354,7 @@ export class LibraryService {
           }
           check(topicId);
           message = "Could not create the card. Check vault access and try again.";
-          await this.createCard(lib, topicId, { front, meanings });
+          await this.createCard(lib, topicId, { front, meanings, details });
           addedTopics.add(topicId);
           seen.add(card);
           result.added++;

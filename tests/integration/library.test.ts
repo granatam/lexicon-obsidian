@@ -102,6 +102,7 @@ it("writes confirmed edits as new Markdown cards with independent senses and no 
   const scans = vi.spyOn(store, "paths");
   const edited = {
     ...imported(deck, "  banco  "),
+    hint: "  A place to keep money  ",
     meanings: [
       {
         translations: ["bank", "financial institution"],
@@ -116,7 +117,13 @@ it("writes confirmed edits as new Markdown cards with independent senses and no 
   expect(scans).toHaveBeenCalledOnce();
   const lib = await scan(service);
   const saved = required(lib.cards.find((card) => card.front === "banco"));
-  expect(saved).toMatchObject({ deck, back: "bank", structured: true, meanings: edited.meanings });
+  expect(saved).toMatchObject({
+    deck,
+    back: "bank",
+    structured: true,
+    meanings: edited.meanings,
+    hint: "A place to keep money",
+  });
   expect(saved.meanings[0].id).not.toBe(saved.meanings[1].id);
   expect(saved.path).toBe(`Flashcards/Cards/${deck}/pack-1.md`);
   expect(data.get(saved.path)).toContain("café con leche");

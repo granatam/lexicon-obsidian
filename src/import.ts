@@ -7,7 +7,7 @@ import {
   type MeaningContent,
 } from "./meanings";
 
-type ImportCard = { word: string; meanings: MeaningContent[] };
+type ImportCard = { word: string; meanings: MeaningContent[]; hint?: string };
 export const importLimit = 1000;
 export type ConfirmedCard = ImportCard &
   ({ topicId: string; newTopic?: never } | { topicId?: never; newTopic: string }) & {
@@ -59,9 +59,11 @@ export class ImportIndex {
 }
 
 export function cleanCard(card: ImportCard): ImportCard {
+  const hint = card.hint?.trim();
   return {
     word: card.word.trim(),
     meanings: card.meanings.map(cleanMeaning),
+    ...(hint ? { hint } : {}),
   };
 }
 
